@@ -87,6 +87,24 @@ tailwind.config = {
   --shadow-2:0 4px 16px -4px rgba(120,92,54,.20);
   --shadow-3:0 2px 10px -3px rgba(120,92,54,.22);
 }
+/* Study Café: espresso-and-cream chrome (sidebar, tab bar, menus). The page
+   area takes its colours from the card style via .study-cafe[data-cafe-style]. */
+:root[data-theme="cafe"]{
+  --bg-app:#16100c; --bg-sidebar:#1d1510; --bg-surface:#2a1f17; --bg-surface-2:#20170f; --bg-surface-3:#261b13; --modal-bg:#241a13;
+  --border:#3a2b20; --border-strong:#523e2d;
+  --text-primary:#f6ead8; --text-secondary:#c3a688; --text-tertiary:#e3cfb5; --text-quaternary:#eddcc4; --text-muted:#7e6650;
+  --accent:#d4a373; --accent-strong:#bf8b58; --success:#93c183; --warning:#e3a84e; --danger:#e47c65;
+  --fill:rgba(255,232,205,.06); --fill-hover:rgba(255,232,205,.10); --fill-active:rgba(255,232,205,.14);
+  --hairline:rgba(255,232,205,.08);
+  --glass-rgb:36 26 19;
+  --glass-edge-rgb:255 232 205;
+  --tab-selected:rgba(0,0,0,.32);
+  --accent-ring:rgba(212,163,115,.38);
+  --accent-soft:rgba(212,163,115,.15);
+  --shadow-1:0 1px 2px rgba(0,0,0,.35);
+  --shadow-2:0 6px 18px -6px rgba(0,0,0,.6);
+  --shadow-3:0 4px 14px -4px rgba(0,0,0,.5);
+}
 /* ── glass (iOS 27) ──
    --glass is the user's clarity setting, 0 = Ultra Clear … 1 = Tinted (Admin →
    Appearance; see GlassPref). Everything glass derives from it, so one slider
@@ -312,7 +330,7 @@ input:focus,textarea:focus{outline:none}
    property is resolved where it's declared (:root), not where it's used. */
 .study-cafe{--vibrancy:rgb(var(--glass-rgb) / calc(.30 + var(--glass) * .62));--glass-border:rgb(var(--glass-edge-rgb) / calc(.20 - var(--glass) * .08))}
 .study-cafe[data-cafe-style="paper"]{
-  --bg-surface-2:#f5ead7; --bg-surface-3:#fcf6eb; --modal-bg:#fbf4e7;
+  --bg-app:#efe3cf; --bg-surface:#fffaf2; --bg-surface-2:#f5ead7; --bg-surface-3:#fcf6eb; --modal-bg:#fbf4e7;
   --border:#e2d0b2; --border-strong:#c9ad83;
   --text-primary:#33241a; --text-secondary:#7a5f46; --text-tertiary:#5a4331; --text-quaternary:#45331f; --text-muted:#b19777;
   --accent:#a8642f; --accent-strong:#8c4f22; --accent-ring:rgba(168,100,47,.35); --accent-soft:rgba(168,100,47,.14);
@@ -322,7 +340,7 @@ input:focus,textarea:focus{outline:none}
   --shadow-1:0 1px 2px rgba(60,35,15,.16); --shadow-2:0 12px 28px -12px rgba(40,22,10,.55); --shadow-3:0 10px 30px -10px rgba(40,22,10,.45);
 }
 .study-cafe[data-cafe-style="espresso"]{
-  --bg-surface-2:#231912; --bg-surface-3:#2d2119; --modal-bg:#261b14;
+  --bg-app:#19120d; --bg-surface:#30231a; --bg-surface-2:#231912; --bg-surface-3:#2d2119; --modal-bg:#261b14;
   --border:#3d2d21; --border-strong:#56412f;
   --text-primary:#f6ead8; --text-secondary:#c3a688; --text-tertiary:#e3cfb5; --text-quaternary:#eddcc4; --text-muted:#7e6650;
   --accent:#d4a373; --accent-strong:#bf8b58; --accent-ring:rgba(212,163,115,.38); --accent-soft:rgba(212,163,115,.15);
@@ -332,7 +350,7 @@ input:focus,textarea:focus{outline:none}
   --shadow-1:0 1px 2px rgba(0,0,0,.35); --shadow-2:0 12px 28px -12px rgba(0,0,0,.7); --shadow-3:0 10px 30px -10px rgba(0,0,0,.6);
 }
 .study-cafe[data-cafe-style="frosted"]{
-  --bg-surface-2:rgba(28,20,15,.46); --bg-surface-3:rgba(52,39,29,.50); --modal-bg:#211812;
+  --bg-app:rgba(20,14,10,.6); --bg-surface:rgba(60,45,34,.52); --bg-surface-2:rgba(28,20,15,.46); --bg-surface-3:rgba(52,39,29,.50); --modal-bg:#211812;
   --border:rgba(255,240,222,.16); --border-strong:rgba(255,240,222,.30);
   --text-primary:#fdf6ec; --text-secondary:#dcc8ae; --text-tertiary:#efdfc9; --text-quaternary:#f6ead8; --text-muted:#a08d76;
   --accent:#e6ad6e; --accent-strong:#d19455; --accent-ring:rgba(230,173,110,.40); --accent-soft:rgba(230,173,110,.16);
@@ -347,9 +365,10 @@ input:focus,textarea:focus{outline:none}
 .cafe-scene{position:absolute;background-size:cover;background-position:center;pointer-events:none}
 .cafe-sheet{background:color-mix(in srgb,var(--bg-surface-3) 94%,transparent);border:1px solid var(--border);border-radius:var(--r-xl);box-shadow:0 30px 70px -30px rgba(0,0,0,.65);max-width:1120px;margin:0 auto}
 .study-cafe[data-cafe-style="frosted"] .cafe-sheet{background:rgba(26,19,14,.52)}
-.cafe-sheet,.study-cafe .modal{color:var(--text-primary)}
+.cafe-sheet,.study-cafe .modal,.study-cafe .card,.study-cafe .bulk-bar{color:var(--text-primary)}
 .cafe-on-scene{color:#fff7ec;text-shadow:0 1px 14px rgba(0,0,0,.5)}
 .cafe-on-scene button{text-shadow:none}
+.btn-ghost.cafe-soft-btn{display:inline-flex;align-items:center;gap:6px;background:var(--bg-surface-3);border:1px solid var(--border);color:var(--text-primary)}
 .cafe-name-btn{display:inline-flex;align-items:center;background:none;border:none;color:inherit;opacity:.7;cursor:pointer;font:inherit;padding:3px 5px;border-radius:6px}
 .cafe-name-btn:hover,.cafe-name-btn:focus-visible{opacity:1;background:rgba(255,255,255,.14);outline:none}
 .cafe-name-input{font:inherit;color:inherit;text-shadow:none;background:rgba(255,248,238,.16);border:1px solid rgba(255,248,238,.45);border-radius:6px;padding:2px 8px;width:150px;outline:none}
@@ -371,6 +390,38 @@ input:focus,textarea:focus{outline:none}
 .cafe-board-row:hover .cafe-board-title{text-decoration:underline;text-underline-offset:3px}
 .cafe-board-leader{flex:1;min-width:16px;border-bottom:1.5px dotted rgba(243,239,230,.32);transform:translateY(-4px)}
 .cafe-stat{padding:12px 16px;display:flex;flex-direction:column;gap:2px}
+.cafe-libgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.cafe-libnote{padding:14px 16px 12px 22px}
+/* Notes: list as a paper drawer, editor as a sheet floating on the scene */
+.study-cafe .cafe-panel{background:color-mix(in srgb,var(--bg-surface-2) 90%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2);color:var(--text-primary)}
+.study-cafe .cafe-panel.solid{background:var(--bg-surface-3)}
+.study-cafe .cafe-cal-sheet{margin:14px 12px 14px 14px;border-radius:var(--r-xl);background:var(--bg-surface-3);border:1px solid var(--border);box-shadow:0 30px 70px -30px rgba(0,0,0,.65);color:var(--text-primary)}
+.study-cafe[data-cafe-style="paper"] .cafe-cal-sheet{background:linear-gradient(180deg,#fffaf2,#fbf3e6)}
+.study-cafe[data-cafe-style="frosted"] .cafe-cal-sheet{background:rgba(26,19,14,.58);-webkit-backdrop-filter:blur(22px) saturate(1.3);backdrop-filter:blur(22px) saturate(1.3)}
+@media (max-width:768px){.study-cafe .cafe-cal-sheet{margin:10px 8px 8px}}
+.study-cafe .cafe-editor-sheet{margin:12px 14px 12px 12px;border-radius:var(--r-xl);background:var(--bg-surface-3);border:1px solid var(--border);box-shadow:0 30px 70px -30px rgba(0,0,0,.65);color:var(--text-primary)}
+.study-cafe[data-cafe-style="paper"] .cafe-editor-sheet{background:linear-gradient(180deg,#fffaf2,#fbf3e6)}
+.study-cafe[data-cafe-style="frosted"] .cafe-editor-sheet{background:rgba(26,19,14,.58);-webkit-backdrop-filter:blur(22px) saturate(1.3);backdrop-filter:blur(22px) saturate(1.3)}
+.note-card.cafe-notecard{padding-left:21px;box-shadow:inset 5px 0 0 var(--spine,transparent),var(--shadow-1),inset 0 1px 0 var(--hairline)}
+.note-card.cafe-notecard:hover{box-shadow:inset 5px 0 0 var(--spine,transparent),var(--shadow-2),inset 0 1px 0 var(--hairline)}
+.note-card.cafe-notecard.sel{box-shadow:inset 5px 0 0 var(--spine,transparent),0 0 0 1px var(--accent-ring)}
+.cafe-stats-row{display:grid;gap:10px;grid-template-columns:repeat(4,1fr);margin-bottom:18px}
+@container (max-width:600px){.cafe-stats-row{grid-template-columns:repeat(2,1fr)}}
+/* Spine as an inset edge so it follows the rounded corners — task cards can't
+   clip (overflow:hidden) because their tag picker and on-hold popover overflow. */
+.card.cafe-taskcard{position:relative;overflow:visible;padding:0;box-shadow:inset 6px 0 0 var(--spine,transparent),var(--shadow-1),inset 0 1px 0 var(--hairline);transition:box-shadow var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.card.cafe-taskcard:hover{box-shadow:inset 6px 0 0 var(--spine,transparent),var(--shadow-2);border-color:var(--border-strong)}
+.card.cafe-taskcard.done{opacity:.8}
+.card.cafe-taskcard.sel,.study-cafe .card.cafe-taskcard.sel{background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--bg-surface-3);border-color:var(--accent-ring)}
+.cafe-shelf-link{background:none;border:none;color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer;opacity:.9;padding:0}
+.cafe-shelf-link:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+.cafe-chalk-link{background:none;border:none;color:rgba(243,239,230,.75);font:inherit;font-size:12px;cursor:pointer;padding:0}
+.cafe-chalk-link:hover{color:#f3efe6;text-decoration:underline;text-underline-offset:3px}
+.cafe-chalk-tick{width:15px;height:15px;border-radius:99px;border:1.6px solid rgba(243,239,230,.6);background:none;cursor:pointer;flex-shrink:0;align-self:center;padding:0;transition:background 120ms var(--ease),border-color 120ms var(--ease)}
+.cafe-chalk-tick:hover{border-color:#f3efe6;background:rgba(243,239,230,.18)}
+.cafe-prayer{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 6px;border-radius:var(--r-md);background:var(--fill);border:1px solid var(--border);color:var(--text-primary)}
+.cafe-prayer.next{background:var(--accent-soft);border-color:var(--accent);color:var(--text-primary)}
+.cafe-prayer.next span:last-child{color:var(--accent)}
 /* Top row: stats · Up next · timer. Container queries rather than isMobile so
    a tablet in landscape (sidebar + ~800px of content) reflows too. */
 .cafe-scroll{container-type:inline-size}
@@ -475,7 +526,7 @@ body.pwa-install-banner #app{padding-top:52px}
 <script src="/vendor/prism-csharp.min.js"></script>
 
 <script type="text/babel" data-presets="react">
-const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
+const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext } = React;
 
 /* ── utils ── */
 const uid = () => Math.random().toString(36).slice(2,9);
@@ -1345,13 +1396,25 @@ function tombMissing(prevState, nextState) {
 /* ── themes (device-local — never synced through Sync/Cache/SEED) ── */
 const THEME_KEY = 'folio_theme';
 const THEMES = {
+  cafe:   { label:'Study Café',  swatch:['#1d1510','#f5ead7','#a8642f'] },
   dark:   { label:'Dark',        swatch:['#0a0a0b','#17171b','#818cf8'] },
   ghibli: { label:'Ghibli Café', swatch:['#f2e4c9','#fbf3e2','#7a9e6f'] },
 };
+const DEFAULT_THEME = 'cafe';
 const ThemePref = {
-  get() { try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : 'dark'; } catch { return 'dark'; } },
-  set(id) { try { localStorage.setItem(THEME_KEY, THEMES[id] ? id : 'dark'); } catch {} },
+  get() { try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : DEFAULT_THEME; } catch { return DEFAULT_THEME; } },
+  set(id) { try { localStorage.setItem(THEME_KEY, THEMES[id] ? id : DEFAULT_THEME); } catch {} },
 };
+/* Study Café became the default look. Devices that already had a theme saved
+   (most often the old default, Dark) are switched over once so the new look
+   actually shows up; after that the user's choice in Admin → Appearance sticks. */
+const CAFE_INTRO_KEY = 'folio_theme_cafe_intro';
+try {
+  if (!localStorage.getItem(CAFE_INTRO_KEY)) {
+    localStorage.setItem(THEME_KEY, DEFAULT_THEME);
+    localStorage.setItem(CAFE_INTRO_KEY, '1');
+  }
+} catch {}
 function applyTheme(id) {
   document.documentElement.dataset.theme = id;
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -1724,6 +1787,20 @@ const tagColor = t => isLightTheme()
   ? `hsl(${tagHue(t)},58%,34%)`   /* dark ink on a light ground */
   : `hsl(${tagHue(t)},65%,62%)`;  /* light ink on a dark ground */
 const PRIO = { high:'var(--danger)', medium:'var(--warning)', low:'#22d3ee', none:'var(--text-muted)' };
+/* Library-card spine per priority — the theme's own tones, so it suits every theme. */
+const PRIO_SPINE = { high:'var(--danger)', medium:'var(--warning)', low:'var(--success)', none:'var(--border-strong)' };
+/* Due stamp for a task card: "Done", "Due today", "2d overdue", or the date ("Tomorrow", "Sat 5 Dec"). */
+const taskStamp = t => {
+  if (t.done) return { text:'Done', color:'var(--success)' };
+  if (!t.due) return null;
+  const today = todayKey();
+  if (t.due === today) return { text:'Due today', color:'var(--warning)' };
+  if (t.due < today) {
+    const days = Math.round((parseKey(today) - parseKey(t.due)) / 86400000);
+    return { text:`${days}d overdue`, color:'var(--danger)' };
+  }
+  return { text:friendlyDate(t.due), color:'var(--text-secondary)' };
+};
 
 /* ── tag display helpers ───────────────────────────────────────────────────
    Tags accumulate. A vault with thirty of them used to render all thirty as
@@ -3788,6 +3865,7 @@ function NoteTabs({ notes, openIds, activeId, onSelect, onClose, fullView, onTog
 function NotesView({ state, update, isMobile, fullView, setFullView }) {
   const [search, setSearch] = useState('');
   const [listWidth, setListWidth] = useState(280);
+  const cafeUI = useContext(CafeCtx);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [ctxMenu, setCtxMenu] = useState(null);
   const [dateFilter, setDateFilter] = useState(null); // 'YYYY-MM-DD' or null
@@ -3958,7 +4036,7 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
   /* Mobile: full-screen editor with back button */
   if (isMobile && noteId && selectedNote) {
     return (
-      <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
+      <div className={cafeUI?'cafe-panel solid':undefined} style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
         <div style={{padding:'calc(10px + env(safe-area-inset-top,0px)) 10px 6px',borderBottom:'1px solid var(--border)',display:'flex',alignItems:'center',flexShrink:0}}>
           <button onClick={()=>update('ui',{...state.ui,noteId:null})}
             style={{background:'none',border:'none',color:'var(--accent)',cursor:'pointer',fontSize:14,fontFamily:'Manrope,sans-serif',fontWeight:600,display:'flex',alignItems:'center',gap:5,padding:'11px 8px',margin:'-11px -8px'}}>
@@ -3975,7 +4053,7 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
   }
 
   const listPanel = (
-    <div
+    <div className={cafeUI?'cafe-panel':undefined}
       onDragOver={e=>{ if([...(e.dataTransfer?.types||[])].includes('Files')){ e.preventDefault(); e.dataTransfer.dropEffect='copy'; setDragOver(true);} }}
       onDragLeave={e=>{ if(!e.currentTarget.contains(e.relatedTarget)) setDragOver(false); }}
       onDrop={e=>{
@@ -4003,6 +4081,16 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
         </div>
       )}
       <div style={{padding:'16px 14px 10px',flexShrink:0}}>
+        <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
+          <span style={{fontFamily:'Fraunces,serif',fontSize:21,fontWeight:600,color:'var(--text-primary)',lineHeight:1.1}}>Notes</span>
+          <span style={{fontSize:11,color:'var(--text-secondary)',marginTop:3}}>{state.notes.length} {state.notes.length===1?'note':'notes'}</span>
+          <div style={{flex:1}}/>
+          {cafeUI&&(
+            <button type="button" onClick={cafeUI.openAmbience} className="icon-btn" title="Ambience" aria-label="Ambience" style={{width:30,height:30}}>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+            </button>
+          )}
+        </div>
         <div style={{display:'flex',gap:8,marginBottom:dateFilter?6:10}}>
           <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search notes…" style={{flex:1,borderRadius:'var(--r-pill)',minWidth:0}}/>
           {/* calendar date-filter button */}
@@ -4118,8 +4206,8 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
               const checked = selectedIds.has(n.id);
               return (
                 <div key={n.id}
-                  className={`note-card card fadeUp ${noteId===n.id&&!checked?'sel':''} ${checked?'checked':''}`}
-                  style={{marginBottom:8}}
+                  className={`note-card card cafe-notecard fadeUp ${noteId===n.id&&!checked?'sel':''} ${checked?'checked':''}`}
+                  style={{marginBottom:8,'--spine':spineFor(n.id)}}
                   onClick={()=>{ if(checked){toggleSelect({stopPropagation:()=>{}},n.id);}else{update('ui',{...state.ui,noteId:n.id});} }}
                   onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:n.id});}}>
                   {/* pin/favourite button — visible on hover, or always if pinned */}
@@ -4190,7 +4278,7 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
      so the editor gets the whole page. Only meaningful with a note open —
      otherwise there'd be nothing left on screen. */
   const editorPane = (
-    <div style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+    <div className={cafeUI?'cafe-editor-sheet':undefined} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',overflow:'hidden'}}>
       <NoteTabs notes={state.notes} openIds={openIds} activeId={noteId}
         onSelect={openNote} onClose={closeTab}
         fullView={fullView} onToggleFullView={()=>setFullView(v=>!v)} isMobile={isMobile}/>
@@ -4256,6 +4344,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const [ctxMenu, setCtxMenu] = useState(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [tagFilter, setTagFilter] = useState(() => state.ui.filterTag || '');
+  const cafeUI = useContext(CafeCtx);
   /* The Tags view navigates here with ui.filterTag set. Consume it into this
      view's own filter and clear it, so it applies once rather than pinning the
      screen to that tag for the rest of the session. */
@@ -4379,26 +4468,49 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const visibleIds = groups.flatMap(g=>g.items.map(t=>t.id));
   const allVisibleSelected = visibleIds.length>0 && visibleIds.every(id=>selectedTaskIds.has(id));
   const toggleSelectAll = () => setSelectedTaskIds(allVisibleSelected ? new Set() : new Set(visibleIds));
+  const todayK = todayKey();
+  const live = state.tasks.filter(t => !t.archived);
+  const openCount    = live.filter(t => !t.done).length;
+  const overdueCount = live.filter(t => !t.done && t.due && t.due < todayK).length;
+  const taskStats = [
+    { n:live.filter(t => !t.done && t.due === todayK).length, label:'Due today' },
+    { n:overdueCount, label:'Overdue' },
+    { n:live.filter(t => !t.done && t.due && t.due > todayK).length, label:'Upcoming' },
+    { n:live.filter(t => t.done).length, label:'Done' },
+  ];
 
   return (
-    <div style={{flex:1,overflow:'auto',padding:isMobile?'20px 14px':'28px 32px'}} className="scrollbar">
-      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:allTaskTags.length?10:20}}>
-        <h1 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?22:26,fontWeight:600}}>Tasks</h1>
-        {visibleIds.length>0&&(
-          <button onClick={toggleSelectAll}
-            style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:allVisibleSelected?'var(--accent)':'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:isMobile?11:12,flexShrink:0}}>
-            {allVisibleSelected?'Deselect all':'Select all'}
-          </button>
-        )}
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>
+          <span>{openCount ? `${openCount} open${overdueCount ? ` · ${overdueCount} overdue` : ''}` : 'All caught up'}</span>
+        </>}
+        title="Tasks"
+        subtitle="Everything on your plate, sorted by when it's due."
+        actions={<>
+          {visibleIds.length>0&&(
+            <button type="button" onClick={toggleSelectAll} className={cafeSecondaryCls(cafeUI)}>{allVisibleSelected?'Deselect all':'Select all'}</button>
+          )}
+          <AmbienceButton/>
+        </>}/>
+      <div className="cafe-stats-row">
+        {taskStats.map(st => (
+          <div key={st.label} className="card cafe-stat">
+            <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:st.label==='Overdue'&&st.n?'var(--danger)':'var(--text-primary)', lineHeight:1.1 }}>{st.n}</span>
+            <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{st.label}</span>
+          </div>
+        ))}
       </div>
       {allTaskTags.length>0&&(
-        <div style={{marginBottom:18}}>
+        <div className="card" style={{padding:'8px 12px',marginBottom:14}}>
           <TagFilterBar tags={allTaskTags} counts={taskTagCounts} value={tagFilter} onChange={setTagFilter}/>
         </div>
       )}
 
       {/* add task */}
-      <form onSubmit={addTask} style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',marginBottom:24,background:'var(--bg-surface-2)',border:'1px solid var(--border)',borderRadius:'var(--r-lg)',padding:'9px 10px 9px 16px',boxShadow:'var(--shadow-1),inset 0 1px 0 var(--hairline)'}}>
+      <form onSubmit={addTask} className="card" style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',marginBottom:26,padding:'9px 10px 9px 16px'}}>
         <input className="input" value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="New task…" style={{flex:'1 1 160px',minWidth:0,background:'transparent',border:'none',padding:0,fontSize:14}}/>
         <div style={{display:'flex',gap:8,flexShrink:0,flexWrap:'wrap',...(isMobile?{width:'100%'}:{})}}>
           <select value={newPrio} onChange={e=>setNewPrio(e.target.value)} style={{background:'var(--fill)',border:'1px solid var(--hairline)',borderRadius:'var(--r-pill)',color:PRIO[newPrio],fontSize:12,fontWeight:600,padding:'6px 10px',cursor:'pointer',outline:'none',fontFamily:'Manrope,sans-serif'}}>
@@ -4435,12 +4547,13 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
 
       {groups.map(g=>g.items.length===0?null:(
         <div key={g.label} style={{marginBottom:28}}>
-          <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>{g.label} <span style={{color:'var(--accent)'}}>({g.items.length})</span></div>
+          <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>
           {g.items.map(t=>(
-            <div key={t.id} style={{marginBottom:6}}
+            <div key={t.id} className={`card cafe-taskcard${selectedTaskIds.has(t.id)?' sel':''}${t.done?' done':''}`}
+              style={{marginBottom:8,'--spine':t.blocked&&!t.done?'var(--warning)':PRIO_SPINE[t.priority||'none']}}
               onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
               {editing&&editing.id===t.id ? (
-                <form onSubmit={saveEdit} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8,padding:'8px 12px',borderRadius:8,background:'var(--modal-bg)',border:'1px solid var(--accent)'}}>
+                <form onSubmit={saveEdit} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8,padding:'9px 12px 9px 20px',borderRadius:'var(--r-lg)',boxShadow:'inset 0 0 0 1.5px var(--accent)'}}>
                   <input className="input" autoFocus value={editing.title} onChange={e=>setEditing({...editing,title:e.target.value})}
                     style={{flex:'1 1 140px',minWidth:0,background:'transparent',border:'none',padding:0,fontSize:13.5,color:'var(--text-primary)'}}/>
                   <div style={{display:'flex',gap:6,flexShrink:0,flexWrap:'wrap',...(isMobile?{width:'100%'}:{})}}>
@@ -4471,7 +4584,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                   </div>
                 </form>
               ) : (
-                <div className="task-row" style={{display:'flex',alignItems:'center',gap:9,padding:'10px 13px',borderRadius:'var(--r-md)',background: selectedTaskIds.has(t.id)?'var(--accent-soft)':'var(--bg-surface-2)',border:`1px solid ${selectedTaskIds.has(t.id)?'var(--accent-ring)':t.blocked&&!t.done?'#f59e0b55':'var(--border)'}`,boxShadow:t.blocked&&!t.done?'inset 3px 0 0 var(--warning)':undefined,flexWrap:'wrap',transition:'background var(--dur) var(--ease),border-color var(--dur) var(--ease)'}}>
+                <div className="task-row" style={{display:'flex',alignItems:'center',gap:9,padding:'10px 13px 10px 20px',flexWrap:'wrap'}}>
                   {/* select checkbox — bulk-edit affordance, see .task-sel */}
                   <span className={`tick task-sel${selectedTaskIds.has(t.id)?' on':''}`}
                     onClick={e=>toggleTaskSel(e,t.id)}
@@ -4503,10 +4616,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     </span>
                   )}
                   <div style={{flex:1}}/>
-                  <span style={{width:8,height:8,borderRadius:99,background:PRIO[t.priority||'none'],flexShrink:0}}/>
-                  {t.due&&(()=>{ const over = !t.done && t.due < todayKey(); const soon = !t.done && t.due === todayKey();
-                    return <span style={{fontSize:11,fontWeight:over||soon?600:500,color:over?'var(--danger)':soon?'var(--warning)':'var(--text-secondary)',flexShrink:0,whiteSpace:'nowrap'}}
-                      title={t.due}>{over?'Overdue · ':''}{friendlyDate(t.due)}</span>; })()}
+                  {(()=>{ const st = taskStamp(t);
+                    return st && <span className="cafe-stamp" style={{color:st.color,flexShrink:0,margin:'0 4px'}}
+                      title={t.due ? `Due ${friendlyDate(t.due)}` : undefined}>{st.text}</span>; })()}
                   {t.timeBlock&&<span style={{fontSize:10,color:'var(--warning)',display:'flex',alignItems:'center',gap:2,flexShrink:0}}
                     title={`Time cap: ${t.timeBlock}m${t.timeSpent?` · ${Math.round(t.timeSpent/60)}m spent`:''}`}>
                     <svg style={{width:9,height:9}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -4602,7 +4714,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                 </div>
               )}
               {expanded[t.id]&&(
-                <div style={{paddingLeft:32,marginTop:4}}>
+                <div style={{margin:'0 14px 0 20px',padding:'6px 0 12px',borderTop:'1px solid var(--border)'}}>
                   {/* subtasks */}
                   {t.subtasks.map(s=>(
                     <div key={s.id}>
@@ -4683,32 +4795,36 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
         </div>
       ))}
 
+      {visibleIds.length===0&&(
+        <div className="card" style={{padding:'28px 20px',textAlign:'center',marginBottom:28}}>
+          <div style={{fontFamily:'Fraunces,serif',fontSize:18,fontWeight:600,color:'var(--text-primary)',marginBottom:4}}>{tagFilter?`Nothing tagged ${tagFilter}`:'Your list is clear'}</div>
+          <div style={{fontSize:13,color:'var(--text-secondary)'}}>{tagFilter?'Pick another tag, or clear the filter.':'Add a task above when something comes up.'}</div>
+        </div>
+      )}
+
       {/* archive section */}
       {archivedGroups.length > 0 && (
         <div style={{marginTop:8,marginBottom:8}}>
           <button onClick={()=>setArchiveOpen(v=>!v)}
             style={{display:'flex',alignItems:'center',gap:6,background:'none',border:'none',cursor:'pointer',
-                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--text-muted)',
-                    textTransform:'uppercase',padding:'6px 0',marginBottom:archiveOpen?12:0,fontFamily:'Manrope,sans-serif'}}>
+                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,
+                    textTransform:'uppercase',padding:'6px 0',marginBottom:archiveOpen?12:0,fontFamily:'Manrope,sans-serif'}}
+            className={cafeUI?.onScene?'cafe-on-scene':undefined}>
             <svg style={{width:12,height:12,transform:archiveOpen?'rotate(90deg)':'none',transition:'transform 150ms',flexShrink:0}}
               viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6"/></svg>
             <svg style={{width:11,height:11,flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/>
             </svg>
             Archive
-            <span style={{color:'var(--accent)'}}>({archivedGroups.reduce((n,g)=>n+g.items.length,0)})</span>
+            <span>· {archivedGroups.reduce((n,g)=>n+g.items.length,0)}</span>
           </button>
           {archiveOpen && archivedGroups.map(wg => (
             <div key={wg.key} style={{marginBottom:22}}>
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.08em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:8}}>
-                {wg.label} <span style={{color:'var(--accent)'}}>({wg.items.length})</span>
-              </div>
+              <ShelfLabel style={{marginBottom:8}}>{wg.label} · {wg.items.length}</ShelfLabel>
               {wg.items.map(t=>(
                 <div key={t.id} style={{marginBottom:5}}
                   onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
-                  <div style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px',borderRadius:'var(--r-md)',
-                               background:'var(--bg-surface-2)',border:'1px solid var(--border)',opacity:.72,
-                               transition:'opacity var(--dur) var(--ease)'}}>
+                  <div className="card cafe-taskcard" style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px 9px 20px',opacity:.72,'--spine':'var(--border-strong)'}}>
                     <svg style={{width:11,height:11,color:'var(--text-muted)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/>
                     </svg>
@@ -4760,6 +4876,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
             fn:()=>delTask(ctxMenu.id)},
         ]}/>
       )}
+      </div>
     </div>
   );
 }
@@ -4798,6 +4915,7 @@ function recurLabel(m) {
 }
 
 function CalendarView({ state, update, isMobile }) {
+  const cafeUI = useContext(CafeCtx);
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState(BLANK_FORM);
   const [panelWidth, setPanelWidth] = useState(310);
@@ -4968,7 +5086,8 @@ function CalendarView({ state, update, isMobile }) {
     <div style={{display:'flex',flex:1,overflow:'hidden',flexDirection:isMobile?'column':'row'}}>
 
       {/* ── month grid ── */}
-      <div style={{flex:1,padding:isMobile?'10px 6px':'24px 24px 24px 40px',overflow:isMobile?'visible':'auto',minWidth:0}} className={isMobile?undefined:'scrollbar'}>
+      <div style={{flex:1,padding:isMobile?'10px 6px':'24px 24px 24px 40px',overflow:isMobile?'visible':'auto',minWidth:0}}
+        className={[isMobile?'':'scrollbar', cafeUI?'cafe-cal-sheet':''].join(' ').trim() || undefined}>
         <div style={{display:'flex',alignItems:'center',gap:isMobile?6:16,marginBottom:isMobile?10:20,flexWrap:isMobile?'wrap':'nowrap'}}>
           <button onClick={()=>nav(-1)} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:16,flexShrink:0}}>‹</button>
           <h2 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?16:22,fontWeight:600,flex:1,minWidth:0}}>{MONTHS[month]} {year}</h2>
@@ -4986,6 +5105,12 @@ function CalendarView({ state, update, isMobile }) {
             </svg>
             {notifPerm==='granted' && pushActive && <span style={{fontSize:9,fontWeight:700,letterSpacing:'.04em',textTransform:'uppercase'}}>BG</span>}
           </button>
+          {cafeUI&&(
+            <button type="button" onClick={cafeUI.openAmbience} title="Ambience" aria-label="Ambience"
+              style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 8px',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center'}}>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+            </button>
+          )}
         </div>
         {pushToast && (
           <div style={{display:'flex',alignItems:'center',gap:8,padding:'9px 14px',borderRadius:8,marginBottom:12,
@@ -5031,7 +5156,7 @@ function CalendarView({ state, update, isMobile }) {
       )}
 
       {/* ── day panel ── */}
-      <div style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
+      <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
         <div style={{padding:'20px 16px 12px',borderBottom:'1px solid var(--border)',flexShrink:0}}>
           <div style={{fontFamily:'Fraunces,serif',fontSize:16,fontWeight:600,marginBottom:2}}>
             {selDate===today ? 'Today' : parseKey(selDate).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'})}
@@ -5340,136 +5465,142 @@ function CalendarView({ state, update, isMobile }) {
 }
 
 /* ── TodayView ── */
-function TodayView({ state, update, isMobile }) {
-  const hour = new Date().getHours();
-  const name = profileName(state);
-  const greeting = (hour<12?'Good morning':hour<17?'Good afternoon':'Good evening') + (name ? ` ${name}` : '');
+function TodayView({ state, update, isMobile, pom, setPom }) {
+  const today = todayKey();
   const todayMeetings = state.meetings.filter(m=>occursOnDay(m,new Date())).sort((a,b)=>a.time.localeCompare(b.time));
-  const todayTasks = state.tasks.filter(t=>!t.done&&t.due===todayKey());
+  const todayTasks   = state.tasks.filter(t=>!t.done&&t.due===today);
+  const overdueTasks = state.tasks.filter(t=>!t.done&&t.due&&t.due<today).sort((a,b)=>a.due.localeCompare(b.due));
   const recent = [...state.notes].sort((a,b)=>b.updated-a.updated).slice(0,4);
   const pinned = [...state.notes].filter(n=>n.pinned).sort((a,b)=>b.updated-a.updated);
+  const focusedSecs = (state.studyLog || {})[today]?.secs || 0;
 
   const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
+  const go = (view, extra) => update('ui', { ...state.ui, view, ...extra });
+  const openNote = id => go('notes', { noteId:id });
+  const pad = isMobile ? '20px 16px' : '32px 36px';
+  const nowHM = `${String(new Date().getHours()).padStart(2,'0')}:${String(new Date().getMinutes()).padStart(2,'0')}`;
 
-  return (
-    <div style={{flex:1,overflowY:'auto',overflowX:'hidden',padding:isMobile?'20px 16px':'32px 36px'}} className="scrollbar">
-      <div style={{fontFamily:'Fraunces,serif',fontSize:isMobile?20:28,fontWeight:600,marginBottom:4,wordBreak:'break-word'}}>{greeting}</div>
-      <div style={{color:'var(--text-secondary)',fontSize:13,marginBottom:isMobile?20:32}}>
-        {new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
-      </div>
+  /* Today's menu: meetings in time order, then anything overdue, then tasks due today. */
+  const menu = [
+    ...todayMeetings.map(m => ({ kind:'meeting', key:`m-${m.id}`, m })),
+    ...overdueTasks.map(t => ({ kind:'task', key:`t-${t.id}`, t, over:true })),
+    ...todayTasks.map(t => ({ kind:'task', key:`t-${t.id}`, t })),
+  ];
 
-      <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'1fr 1fr',gap:isMobile?12:20,maxWidth:820}}>
-        {/* tasks */}
-        <div className="card" style={{padding:'18px 20px'}}>
-          <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--accent)',textTransform:'uppercase',marginBottom:12}}>Tasks today</div>
-          {todayTasks.length===0&&<div style={{color:'var(--text-muted)',fontSize:13}}>All clear 🎉</div>}
-          {todayTasks.map(t=>(
-            <div key={t.id} style={{display:'flex',alignItems:'center',gap:9,padding:'6px 0',borderBottom:'1px solid #1f1f2420'}}>
-              <span className={`tick${t.done?' on':''}`} onClick={()=>toggleTask(t.id)} style={{width:15,height:15,borderRadius:4}}>
-                {t.done&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
-              </span>
-              <span style={{flex:1,fontSize:13,color:t.done?'var(--text-muted)':'var(--text-primary)',wordBreak:'break-word',minWidth:0}}>{t.title}</span>
-              <span style={{width:7,height:7,borderRadius:99,background:PRIO[t.priority||'none'],flexShrink:0}}/>
-            </div>
-          ))}
-          <button onClick={()=>update('ui',{...state.ui,view:'tasks'})}
-            style={{marginTop:12,background:'none',border:'none',color:'var(--accent)',fontSize:12,cursor:'pointer',padding:0}}>View all tasks →</button>
+  const stats = [
+    { n:todayTasks.length,    label:'Due today' },
+    { n:todayMeetings.length, label:todayMeetings.length === 1 ? 'Meeting' : 'Meetings' },
+    { n:focusedSecs ? fmtStudy(focusedSecs) : '0m', label:'Focused today' },
+  ];
+
+  const prayer = (() => {
+    if (!state.salah?.enabled || state.salah?.lat === null) return null;
+    const pt = todaySalahTimes;
+    const shown = PRAYER_NAMES.filter(p=>state.salah.prayers?.[p]!==false);
+    if (!shown.length) return null;
+    const st = todaySalahStatus?.state;
+    const next = pt ? shown.find(p => String(pt[p]).slice(0,5) > nowHM) : null;
+    return (
+      <div className="card" style={{ padding:'14px 18px', marginBottom:30 }}>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginBottom:10 }}>
+          <div style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>Prayer times</div>
+          {(st==='stale'||st==='error') && (
+            <button onClick={retrySalah} title={todaySalahStatus?.message||''}
+              style={{background:'none',border:'none',padding:0,cursor:'pointer',fontSize:10.5,color:st==='error'?'var(--danger)':'var(--warning)'}}>
+              {st==='error' ? 'unavailable · retry' : 'offline · retry'}
+            </button>
+          )}
         </div>
-
-        {/* meetings */}
-        <div className="card" style={{padding:'18px 20px'}}>
-          <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--success)',textTransform:'uppercase',marginBottom:12}}>Meetings today</div>
-          {todayMeetings.length===0&&<div style={{color:'var(--text-muted)',fontSize:13}}>No meetings today.</div>}
-          {todayMeetings.map(m=>(
-            <div key={m.id} style={{padding:'6px 0',borderBottom:'1px solid #1f1f2420'}}>
-              <div style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',wordBreak:'break-word'}}>{m.time} · {m.title}</div>
-              {m.attendees&&<div style={{fontSize:11.5,color:'var(--text-secondary)',wordBreak:'break-word'}}>{m.attendees}</div>}
-            </div>
-          ))}
-          <button onClick={()=>update('ui',{...state.ui,view:'calendar',calDate:todayKey()})}
-            style={{marginTop:12,background:'none',border:'none',color:'var(--success)',fontSize:12,cursor:'pointer',padding:0}}>Open calendar →</button>
-        </div>
-
-        {/* prayer times */}
-        {state.salah?.enabled && state.salah?.lat !== null && (()=>{
-          const pt = todaySalahTimes;
-          const shown = PRAYER_NAMES.filter(p=>state.salah.prayers?.[p]!==false);
-          if (!shown.length) return null;
-          const st = todaySalahStatus?.state;
-          /* Nothing cached and nothing fetched yet — say so rather than
-             silently rendering no card at all. */
-          if (!pt && st !== 'error') return (
-            <div className="card" style={{padding:'18px 20px'}}>
-              <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--warning)',textTransform:'uppercase',marginBottom:12}}>Prayer Times</div>
-              <div style={{fontSize:12,color:'var(--text-muted)'}}>Loading timetable…</div>
-            </div>
-          );
-          return (
-            <div className="card" style={{padding:'18px 20px'}}>
-              <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:12}}>
-                <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--warning)',textTransform:'uppercase'}}>Prayer Times</div>
-                {(st==='stale'||st==='error') && (
-                  <button onClick={retrySalah} title={todaySalahStatus?.message||''}
-                    style={{background:'none',border:'none',padding:0,cursor:'pointer',fontSize:10,color:st==='error'?'var(--danger)':'var(--warning)'}}>
-                    {st==='error' ? 'unavailable · retry' : 'offline · retry'}
-                  </button>
-                )}
-              </div>
-              {!pt && <div style={{fontSize:12,color:'var(--text-muted)'}}>No timetable available offline yet.</div>}
-              {pt && shown.map(p=>(
-                <div key={p} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'5px 0',borderBottom:'1px solid #1f1f2420'}}>
-                  <span style={{fontSize:13,color:'var(--text-tertiary)'}}>{PRAYER_LABELS[p]}</span>
-                  <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',fontFamily:'"JetBrains Mono",monospace'}}>{pt[p]}</span>
-                </div>
-              ))}
-            </div>
-          );
-        })()}
-
-        {/* recent notes */}
-        <div className="card" style={{padding:'18px 20px',gridColumn:'1/-1'}}>
-          <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--warning)',textTransform:'uppercase',marginBottom:12}}>Recent notes</div>
-          <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'repeat(2,1fr)',gap:10}}>
-            {recent.map(n=>(
-              <div key={n.id} style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:9,padding:'12px 14px',cursor:'pointer',transition:'border-color 120ms',overflow:'hidden'}}
-                onClick={()=>update('ui',{...state.ui,view:'notes',noteId:n.id})}
-                onMouseEnter={e=>e.currentTarget.style.borderColor='var(--border-strong)'}
-                onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}>
-                <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:4,overflow:'hidden'}}>
-                  <span style={{fontSize:14,flexShrink:0}}>{n.emoji||'📝'}</span>
-                  <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{n.title||'Untitled'}</span>
-                </div>
-                <div style={{fontSize:11.5,color:'var(--text-secondary)',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',overflow:'hidden',wordBreak:'break-word'}}>{notePreview(n.body)}</div>
+        {/* Nothing cached and nothing fetched yet — say so rather than silently rendering no times. */}
+        {!pt && st !== 'error' && <div style={{fontSize:12,color:'var(--text-muted)'}}>Loading timetable…</div>}
+        {!pt && st === 'error' && <div style={{fontSize:12,color:'var(--text-muted)'}}>No timetable available offline yet.</div>}
+        {pt && (
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(92px,1fr))', gap:8 }}>
+            {shown.map(p => (
+              <div key={p} className={`cafe-prayer${p === next ? ' next' : ''}`}>
+                <span style={{ fontSize:11, fontWeight:600, letterSpacing:'.04em' }}>{PRAYER_LABELS[p]}</span>
+                <span style={{ fontSize:15, fontWeight:600, fontFamily:'"JetBrains Mono",monospace' }}>{pt[p]}</span>
+                {p === next && <span style={{ fontSize:9.5, fontWeight:700, letterSpacing:'.1em', textTransform:'uppercase' }}>Next</span>}
               </div>
             ))}
           </div>
-          <button onClick={()=>update('ui',{...state.ui,view:'notes'})}
-            style={{marginTop:12,background:'none',border:'none',color:'var(--warning)',fontSize:12,cursor:'pointer',padding:0}}>All notes →</button>
-        </div>
+        )}
+      </div>
+    );
+  })();
 
-        {/* pinned notes */}
-        {pinned.length>0&&(
-          <div className="card" style={{padding:'18px 20px',gridColumn:'1/-1'}}>
-            <div style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',color:'var(--warning)',textTransform:'uppercase',marginBottom:12,display:'flex',alignItems:'center',gap:6}}>
-              <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              Pinned notes
+  return (
+    <div className="scrollbar cafe-scroll" style={{ flex:1, overflowY:'auto', overflowX:'hidden', padding:pad }}>
+      <div style={{ maxWidth:1120, margin:'0 auto' }}>
+        <CafeHero isMobile={isMobile}
+          eyebrow={<GreetingEyebrow state={state} update={update} isMobile={isMobile}/>}
+          title="Today"
+          subtitle="Your day at a glance — one cup at a time."
+          actions={<AmbienceButton/>}/>
+
+        <div className="cafe-top">
+          <div className="cafe-stats">
+            {stats.map(s => (
+              <div key={s.label} className="card cafe-stat">
+                <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:'var(--text-primary)', lineHeight:1.1 }}>{s.n}</span>
+                <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{s.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="cafe-board">
+            <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:8, marginBottom:6 }}>
+              <div style={{ fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600 }}>Up next</div>
+              <div style={{ fontSize:10, letterSpacing:'.14em', textTransform:'uppercase', opacity:.6 }}>Today's menu</div>
             </div>
-            <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'repeat(2,1fr)',gap:10}}>
-              {pinned.map(n=>(
-                <div key={n.id} style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:9,padding:'12px 14px',cursor:'pointer',transition:'border-color 120ms',overflow:'hidden'}}
-                  onClick={()=>update('ui',{...state.ui,view:'notes',noteId:n.id})}
-                  onMouseEnter={e=>e.currentTarget.style.borderColor='var(--border-strong)'}
-                  onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}>
-                  <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:4,overflow:'hidden'}}>
-                    <span style={{fontSize:14,flexShrink:0}}>{n.emoji||'📝'}</span>
-                    <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{n.title||'Untitled'}</span>
-                  </div>
-                  <div style={{fontSize:11.5,color:'var(--text-secondary)',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',overflow:'hidden',wordBreak:'break-word'}}>{notePreview(n.body)}</div>
-                </div>
-              ))}
+            {menu.length === 0 && <div style={{ fontSize:13, opacity:.75, padding:'8px 0 4px' }}>All clear — enjoy your coffee ☕</div>}
+            {menu.map(item => item.kind === 'meeting' ? (
+              <div key={item.key} className="cafe-board-row" onClick={() => go('calendar', { calDate:today })} title="Open calendar">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flexShrink:0, opacity:.8, alignSelf:'center' }} aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+                  {item.m.title}{item.m.attendees ? <span style={{ opacity:.6 }}> · {item.m.attendees}</span> : null}
+                </span>
+                <span className="cafe-board-leader"/>
+                <span style={{ flexShrink:0, fontSize:12, fontFamily:'"JetBrains Mono",monospace', color:item.m.time < nowHM ? 'rgba(243,239,230,.5)' : '#f3cf7a' }}>{item.m.time}</span>
+              </div>
+            ) : (
+              <div key={item.key} className="cafe-board-row" onClick={() => go('tasks')} title="Open tasks">
+                <button type="button" className="cafe-chalk-tick" aria-label={`Mark "${item.t.title}" done`}
+                  onClick={e => { e.stopPropagation(); toggleTask(item.t.id); }}/>
+                <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{item.t.title}</span>
+                <span className="cafe-board-leader"/>
+                <span style={{ width:6, height:6, borderRadius:99, background:PRIO[item.t.priority || 'none'], flexShrink:0, alignSelf:'center' }}/>
+                <span style={{ flexShrink:0, fontSize:12, color:item.over ? '#f4a28c' : 'rgba(243,239,230,.8)' }}>{item.over ? 'Overdue' : 'Today'}</span>
+              </div>
+            ))}
+            <div style={{ display:'flex', gap:16, marginTop:10, fontSize:12 }}>
+              <button type="button" className="cafe-chalk-link" onClick={() => go('tasks')}>All tasks →</button>
+              <button type="button" className="cafe-chalk-link" onClick={() => go('calendar', { calDate:today })}>Calendar →</button>
             </div>
           </div>
+
+          <StudyTimerCard state={state} update={update} pom={pom} setPom={setPom}/>
+        </div>
+
+        {prayer}
+
+        <ShelfLabel action={<button type="button" className="cafe-shelf-link" onClick={() => go('notes')}>All notes →</button>}>Recent notes</ShelfLabel>
+        {recent.length === 0 ? (
+          <div className="card" style={{ padding:'22px 20px', marginBottom:30, fontSize:13, color:'var(--text-secondary)' }}>No notes yet — start one from Notes.</div>
+        ) : (
+          <div className="cafe-libgrid" style={{ marginBottom:30 }}>
+            {recent.map(n => <LibNoteCard key={n.id} note={n} onOpen={() => openNote(n.id)}/>)}
+          </div>
+        )}
+
+        {pinned.length > 0 && (
+          <>
+            <ShelfLabel>Pinned</ShelfLabel>
+            <div className="cafe-libgrid" style={{ marginBottom:30 }}>
+              {pinned.map(n => <LibNoteCard key={n.id} note={n} stamp="Pinned" onOpen={() => openNote(n.id)}/>)}
+            </div>
+          </>
         )}
       </div>
     </div>
@@ -5487,6 +5618,7 @@ const plural = (n, noun) => n === 1 ? noun : noun === 'entry' ? 'entries' : noun
 
 /* ── FoldersView — full-page folder management ── */
 function FoldersView({ state, update, isMobile }) {
+  const cafeUI = useContext(CafeCtx);
   const folders = state.folders || [];
   const [expandedFolders, setExpandedFolders] = useState(() => new Set());
   const [addingRootFolder, setAddingRootFolder] = useState(false);
@@ -5600,8 +5732,8 @@ function FoldersView({ state, update, isMobile }) {
       <div>
         {/* main row */}
         <div style={{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',
-          paddingLeft:12+indent,borderRadius:10,background:'var(--bg-surface-2)',
-          border:'1px solid var(--border)',marginBottom:4,minHeight:50,flexWrap:'wrap'}}>
+          paddingLeft:12+indent,borderRadius:10,background:'var(--bg-surface-2)',color:'var(--text-primary)',
+          border:'1px solid var(--border)',marginBottom:4,minHeight:50,flexWrap:'wrap',boxShadow:'var(--shadow-1)'}}>
           {/* chevron */}
           {hasChildren ? (
             <button onClick={()=>toggleExpand(node.id)} style={{background:'none',border:'none',cursor:'pointer',
@@ -5811,34 +5943,25 @@ function FoldersView({ state, update, isMobile }) {
   };
 
   return (
-    <div style={{flex:1,overflow:'auto',padding:isMobile?'18px 14px 80px':'28px 32px'}} className="scrollbar">
-      {/* header */}
-      <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:12,marginBottom:22,flexWrap:'wrap'}}>
-        <div>
-          <h1 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?22:26,fontWeight:600}}>Folders</h1>
-          <div style={{fontSize:12.5,color:'var(--text-secondary)',marginTop:3}}>
-            {folders.length} folder{folders.length!==1?'s':''}
-            {totalNotes > 0 ? ' · ' + totalNotes + ' note' + (totalNotes!==1?'s':'') : ''}
-          </div>
-        </div>
-        <div style={{display:'flex',gap:8,alignItems:'center',flexShrink:0}}>
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px 80px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>{folders.length} folder{folders.length!==1?'s':''}{totalNotes > 0 ? ' · ' + totalNotes + ' note' + (totalNotes!==1?'s':'') : ''}</span></>}
+        title="Folders"
+        subtitle="Your notes, shelved by subject."
+        actions={<>
           {allExpandable.length > 0 && (
-            <button onClick={()=>setExpandedFolders(allExpanded ? new Set() : new Set(allExpandable))}
-              style={{background:'var(--fill)',border:'1px solid var(--border)',color:'var(--text-secondary)',
-                fontSize:12,padding:'6px 12px',borderRadius:8,cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>
+            <button type="button" onClick={()=>setExpandedFolders(allExpanded ? new Set() : new Set(allExpandable))} className={cafeSecondaryCls(cafeUI)}>
               {allExpanded ? 'Collapse all' : 'Expand all'}
             </button>
           )}
-          <button onClick={()=>{setAddingRootFolder(true);setNewFolderName('');setAddingSubId(null);setPickerOpenId(null);}}
-            style={{background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',color:'var(--accent)',
-              fontSize:13,fontWeight:600,padding:'7px 14px',borderRadius:8,cursor:'pointer',
-              display:'flex',alignItems:'center',gap:6,fontFamily:'Manrope,sans-serif',flexShrink:0}}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:14,height:14}}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            New Folder
+          <AmbienceButton/>
+          <button type="button" onClick={()=>{setAddingRootFolder(true);setNewFolderName('');setAddingSubId(null);setPickerOpenId(null);}}
+            className="btn-primary" style={{display:'inline-flex',alignItems:'center',gap:6}}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:13,height:13}}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            New folder
           </button>
-        </div>
-      </div>
-
+        </>}/>
       {/* empty state */}
       {folders.length === 0 && !addingRootFolder && (
         <div style={{textAlign:'center',padding:'60px 20px',color:'var(--text-muted)'}}>
@@ -5886,11 +6009,13 @@ function FoldersView({ state, update, isMobile }) {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
 
 function TagsView({ state, update, isMobile }) {
+  const cafeUI = useContext(CafeCtx);
   const [query, setQuery]   = useState('');
   const [sort, setSort]     = useState('used'); /* 'used' | 'az' */
   const [source, setSource] = useState('all');  /* see TAG_SOURCES */
@@ -5961,28 +6086,22 @@ function TagsView({ state, update, isMobile }) {
       : openTag(t);
 
   return (
-    <div style={{flex:1,overflow:'auto',padding:isMobile?'18px 16px':'28px 32px'}} className="scrollbar">
-      <div style={{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:16,flexWrap:'wrap',marginBottom:18}}>
-        <div>
-          <h1 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?22:26,fontWeight:600}}>Tags</h1>
-          <div style={{fontSize:12.5,color:'var(--text-secondary)',marginTop:3}}>
-            {inSource.length} tag{inSource.length!==1?'s':''} · {totalUses} {plural(totalUses, src.noun)}
-          </div>
-        </div>
-        {ranked.length > 1 && (
-          <div className="seg" role="group" aria-label="Sort tags">
-            <button aria-pressed={sort==='used'} onClick={()=>setSort('used')}>Most used</button>
-            <button aria-pressed={sort==='az'}   onClick={()=>setSort('az')}>A–Z</button>
-          </div>
-        )}
-      </div>
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg><span>{inSource.length} tag{inSource.length!==1?'s':''} · {totalUses} {plural(totalUses, src.noun)}</span></>}
+        title="Tags"
+        subtitle="Everything you've labelled, in one place."
+        actions={<AmbienceButton/>}/>
 
       {ranked.length === 0 ? (
-        <div style={{color:'var(--text-muted)',fontSize:13}}>No tags yet. Add tags to your notes.</div>
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>No tags yet. Add tags to your notes.</div>
       ) : (<>
         {/* Where a tag is used is usually the question — a task tag and a note
-            tag do different jobs even when they share a name. */}
-        <div className="no-scrollbar" style={{display:'flex',gap:6,marginBottom:18,overflowX:'auto',paddingBottom:2}}>
+            tag do different jobs even when they share a name. Sources, sort and
+            the filter share one card so they read on any scene. */}
+        <div className="card" style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',padding:'10px 12px',marginBottom:22}}>
+        <div className="no-scrollbar" style={{display:'flex',gap:6,overflowX:'auto',paddingBottom:2,flex:'1 1 auto',minWidth:0}}>
           {TAG_SOURCES.map(o => {
             const n = o.key ? ranked.filter(c => c[o.key] > 0).length : ranked.length;
             const on = source === o.id;
@@ -5995,9 +6114,14 @@ function TagsView({ state, update, isMobile }) {
             );
           })}
         </div>
-
+        {ranked.length > 1 && (
+          <div className="seg" role="group" aria-label="Sort tags" style={{flexShrink:0}}>
+            <button aria-pressed={sort==='used'} onClick={()=>setSort('used')}>Most used</button>
+            <button aria-pressed={sort==='az'}   onClick={()=>setSort('az')}>A–Z</button>
+          </div>
+        )}
         {inSource.length > 8 && (
-          <div style={{position:'relative',maxWidth:340,marginBottom:22}}>
+          <div style={{position:'relative',flex:'1 1 220px',maxWidth:340}}>
             <svg style={{position:'absolute',left:11,top:'50%',transform:'translateY(-50%)',width:13,height:13,color:'var(--text-muted)',pointerEvents:'none'}}
               viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -6012,10 +6136,11 @@ function TagsView({ state, update, isMobile }) {
             )}
           </div>
         )}
+        </div>
 
         {featured.length > 0 && (
           <div style={{marginBottom:26}}>
-            <div style={{fontSize:10,fontWeight:700,letterSpacing:'.09em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Most used</div>
+            <div className={cafeUI?.onScene?'cafe-on-scene':undefined} style={{fontSize:10.5,fontWeight:700,letterSpacing:'.09em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,textTransform:'uppercase',marginBottom:10}}>Most used</div>
             <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr 1fr':'repeat(auto-fill,minmax(190px,1fr))',gap:10}}>
               {featured.map(c => (
                 <div key={c.tag} style={{position:'relative'}}>
@@ -6058,7 +6183,7 @@ function TagsView({ state, update, isMobile }) {
         {rest.length > 0 && (
           <div>
             {featured.length > 0 && (
-              <div style={{fontSize:10,fontWeight:700,letterSpacing:'.09em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>
+              <div className={cafeUI?.onScene?'cafe-on-scene':undefined} style={{fontSize:10.5,fontWeight:700,letterSpacing:'.09em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,textTransform:'uppercase',marginBottom:10}}>
                 Everything else
               </div>
             )}
@@ -6112,6 +6237,7 @@ function TagsView({ state, update, isMobile }) {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -6292,8 +6418,13 @@ function JournalView({ state, update, isMobile }) {
   const cardLabel = { fontSize:11,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:10 };
 
   return (
-    <div style={{flex:1,overflowY:'auto',overflowX:'hidden',padding:isMobile?'20px 16px':'32px 36px'}} className="scrollbar">
-      <h1 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?22:26,fontWeight:600,marginBottom:20}}>Journal</h1>
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflowY:'auto',overflowX:'hidden',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:900,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>{entries.length} {entries.length===1?'entry':'entries'}{streak?` · ${streak}-day streak`:''}</span></>}
+        title="Journal"
+        subtitle="A quiet page for your thoughts."
+        actions={<AmbienceButton/>}/>
 
       {/* insight cards */}
       <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'repeat(3,1fr)',gap:14,maxWidth:900,marginBottom:22}}>
@@ -6369,15 +6500,11 @@ function JournalView({ state, update, isMobile }) {
         </div>
       </div>
 
-      {/* tag filter bar — filter entries by journal tags */}
-      {allJournalTags.length > 0 && (
-        <div style={{maxWidth:900,marginBottom:14}}>
+      {/* tag filter + search + time range, on one card */}
+      <div className="card" style={{maxWidth:900,marginBottom:18,display:'flex',flexDirection:'column',gap:10,padding:'12px 14px'}}>
+        {allJournalTags.length > 0 && (
           <TagFilterBar tags={allJournalTags} counts={journalTagCounts} value={tagFilter} onChange={setTagFilter}/>
-        </div>
-      )}
-
-      {/* search + time range */}
-      <div style={{maxWidth:900,marginBottom:18,display:'flex',flexDirection:'column',gap:8}}>
+        )}
         <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search entries by text…"/>
         {search.trim() && (
           <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
@@ -6397,7 +6524,7 @@ function JournalView({ state, update, isMobile }) {
       {/* entries feed */}
       {grouped.map(({label,items})=>(
         <div key={label} style={{marginBottom:22,maxWidth:900}}>
-          <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>{label}</div>
+          <ShelfLabel>{label}</ShelfLabel>
           {items.map(e=>{
             const mood = moodById(e.mood);
             const isEditing = editingId===e.id;
@@ -6451,10 +6578,10 @@ function JournalView({ state, update, isMobile }) {
         </div>
       ))}
       {entries.length===0 && (
-        <div style={{color:'var(--text-muted)',fontSize:13}}>No entries yet — write your first one above.</div>
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>No entries yet — write your first one above.</div>
       )}
       {entries.length>0 && grouped.length===0 && (search.trim()||tagFilter) && (
-        <div style={{color:'var(--text-muted)',fontSize:13}}>
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>
           No entries match{search.trim()?` "${search}"`:''}
           {tagFilter ? ` tagged ${tagFilter}` : ''}
           {search.trim() && timeRange!=='all' ? ` in this time range` : ''}.
@@ -6464,10 +6591,11 @@ function JournalView({ state, update, isMobile }) {
           this is the expected state right after a new week starts, not an
           error, so it reads as a plain status rather than a dead end. */}
       {entries.length>0 && grouped.length===0 && !search.trim() && (
-        <div style={{color:'var(--text-muted)',fontSize:13}}>
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>
           {weekLabel(weekStart,weekEnd)==='This week' ? 'No entries yet this week.' : `No entries for ${weekLabel(weekStart,weekEnd)}.`}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -7606,6 +7734,7 @@ function GlassSetting({ value, onChange }) {
 }
 
 function AppearanceSettings({ theme, onChangeTheme, glass, onChangeGlass, background, onChangeBackground }) {
+  const cafeUI = useContext(CafeCtx);
   return (
     <div style={{display:'flex',flexDirection:'column',gap:22,maxWidth:640}}>
       <div style={{fontSize:12,color:'var(--text-secondary)'}}>Applies to this device only — not synced.</div>
@@ -7625,6 +7754,11 @@ function AppearanceSettings({ theme, onChangeTheme, glass, onChangeGlass, backgr
             </div>
           ))}
         </div>
+        {theme==='cafe' && (
+          <div style={{fontSize:12,color:'var(--text-secondary)',marginTop:10,lineHeight:1.5}}>
+            Each section has its own scene, and one card style runs through them all — change them with the Ambience button at the top of any page.
+          </div>
+        )}
       </div>
 
       <div className="divider"/>
@@ -7638,7 +7772,16 @@ function AppearanceSettings({ theme, onChangeTheme, glass, onChangeGlass, backgr
 
       <div>
         <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Background</div>
-        <BackgroundSection background={background} onChange={onChangeBackground}/>
+        {theme==='cafe' ? (
+          <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+            <div style={{fontSize:12.5,color:'var(--text-secondary)',lineHeight:1.5,flex:'1 1 260px'}}>
+              In Study Café, each section's scene takes the place of the background image (and the cover banners). Switch theme to use them again.
+            </div>
+            {cafeUI && <button type="button" className="btn-ghost" onClick={cafeUI.openAmbience}>Open Ambience</button>}
+          </div>
+        ) : (
+          <BackgroundSection background={background} onChange={onChangeBackground}/>
+        )}
       </div>
     </div>
   );
@@ -8829,8 +8972,12 @@ function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, g
   return (
     <div style={{flex:1,minHeight:0,overflow:'auto'}} className="scrollbar">
       <div style={{maxWidth:760,margin:'0 auto',padding: isMobile ? '20px 16px 40px' : '32px 40px 60px'}}>
-        <div style={{fontFamily:'Fraunces,serif',fontSize:22,fontWeight:600,marginBottom:4}}>Admin</div>
-        <div style={{fontSize:13,color:'var(--text-secondary)',marginBottom:20}}>Notifications, sync, and how Folio looks.</div>
+        <CafeHero isMobile={isMobile}
+          eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></>}
+          title="Admin"
+          subtitle="Notifications, sync, and how Folio looks."
+          actions={<AmbienceButton/>}/>
+        <div className="cafe-sheet" style={{padding:isMobile?'14px 16px 18px':'18px 26px 26px'}}>
 
         <div style={{display:'flex',gap:4,borderBottom:'1px solid var(--border)',marginBottom:24,overflowX:'auto'}}>
           {ADMIN_TABS.map(t=>(
@@ -8846,6 +8993,7 @@ function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, g
         {tab==='appearance'    && <AppearanceSettings theme={theme} onChangeTheme={changeTheme} glass={glass} onChangeGlass={changeGlass} background={background} onChangeBackground={changeBackground}/>}
         {tab==='sync'          && <SyncSettings onConnected={onConnected} onSync={onSync} syncStatus={syncStatus}/>}
         {tab==='data'          && <DataSettings state={state} hydrate={hydrate} replaceState={replaceState}/>}
+        </div>
       </div>
     </div>
   );
@@ -9271,74 +9419,399 @@ function trackUnsplashDownload(r) {
   }).catch(()=>{});
 }
 
-/* ── StudentView ── */
-function StudentView({ state, update, isMobile, pom, setPom }) {
-  const courses = state.courses || [];
-  const [selectedId, setSelectedId] = useState(null);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({});
-  const [expandedMods, setExpandedMods] = useState(new Set());
-  const [addingModule, setAddingModule] = useState(false);
-  const [moduleInput, setModuleInput] = useState('');
-  const [addingLesson, setAddingLesson] = useState(null);
-  const [lessonInput, setLessonInput] = useState('');
-  const [showAddAssign, setShowAddAssign] = useState(false);
-  const [assignForm, setAssignForm] = useState({});
-  const [ambOpen, setAmbOpen]           = useState(false);
-  const [ambUrl, setAmbUrl]             = useState('');
-  const [ambQuery, setAmbQuery]         = useState('');
-  const [ambResults, setAmbResults]     = useState([]);
-  const [ambSearching, setAmbSearching] = useState(false);
-  const [ambMsg, setAmbMsg]             = useState(null);
+/* ── Café UI kit ──
+   Shared by every page while the Study Café theme is on, and by the Student Hub
+   in any theme. CafeFrame paints the current section's scene behind the page and
+   owns the Ambience panel; pages read it through CafeCtx (null when no frame). */
+const CafeCtx = React.createContext(null);
+
+/* Each section can have its own scene. Sections that haven't picked one follow
+   the Student Hub's, which lives in the base scene/dim/blur fields of studyCafe. */
+const sectionAmbience = (cafe, section) =>
+  (section !== 'student' && cafe.scenes?.[section]) || { scene:cafe.scene, dim:cafe.dim, blur:cafe.blur };
+
+/* Where today falls in a course's date range. Compared as YYYY-MM-DD keys
+   (local today), not Date objects — new Date('YYYY-MM-DD') is UTC midnight,
+   which is a day off on the start/end date itself in many timezones. */
+const coursePhase = c => {
+  const today = todayKey();
+  if (c.startDate && today < c.startDate) return 'upcoming';
+  if (c.endDate && today > c.endDate) return 'overdue';
+  return 'underway';
+};
+/* Only courses actually underway can be picked as a study focus: active,
+   started, and not past their end date. */
+const studyableCourses = courses => courses.filter(c => (c.status || 'active') === 'active' && coursePhase(c) === 'underway');
+
+/* Logged study time plus the focus phase running right now (it's only banked
+   when the phase ends or is skipped/ended), so the number moves while you
+   study. When the phase ends, logStudy and the pom change land in the same
+   render, so it never double-counts. */
+function courseStudySecsOf(state, pom, id) {
+  const running = pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
+    ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+  return Object.values(state.studyLog || {}).reduce((s, d) => s + (d.byCourse?.[id] || 0), 0) + running;
+}
+
+const AMB_LABEL = { fontSize:11, fontWeight:700, letterSpacing:'.06em', color:'var(--text-muted)', textTransform:'uppercase', marginBottom:8 };
+
+function CafeFrame({ state, update, section, isMobile, children }) {
+  const cafe = studyCafePrefs(state);
+  const amb  = sectionAmbience(cafe, section);
+  const hasOwnScene = section !== 'student' && !!cafe.scenes?.[section];
+  const [open, setOpen]           = useState(false);
+  const [url, setUrl]             = useState('');
+  const [query, setQuery]         = useState('');
+  const [results, setResults]     = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [msg, setMsg]             = useState(null);
   /* Slider positions while dragging — committed on release so a drag doesn't
      rewrite the whole cached state blob on every pixel. */
-  const [ambDraft, setAmbDraft]         = useState(null);
-  const [timerCourse, setTimerCourse]   = useState('');
-  const [editingName, setEditingName]   = useState(false);
-  const [notifPerm, setNotifPerm]       = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
+  const [draft, setDraft]         = useState(null);
 
-  const cafe = studyCafePrefs(state);
-  const dim  = ambDraft?.dim  ?? cafe.dim;
-  const blur = ambDraft?.blur ?? cafe.blur;
-  const sceneCss = studySceneCss(cafe.scene);
+  const dim  = draft?.dim  ?? amb.dim;
+  const blur = draft?.blur ?? amb.blur;
+  const sceneCss = studySceneCss(amb.scene);
   const onScene  = !!sceneCss;
-  const setCafe  = patch => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), ...patch }));
-  const commitDraft = () => { if (ambDraft) { setCafe(ambDraft); setAmbDraft(null); } };
+  const label    = SECTION_LABELS[section] || 'This page';
 
-  const runAmbSearch = async q => {
-    const query = (q ?? ambQuery).trim();
-    if (!query) return;
-    setAmbQuery(query); setAmbSearching(true); setAmbMsg(null);
-    const { results, msg } = await searchUnsplash(query);
-    setAmbResults(results); setAmbMsg(msg); setAmbSearching(false);
+  const setCafe = patch => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), ...patch }));
+  const setAmb  = patch => update('studyCafe', prev => {
+    const cur = { ...STUDY_CAFE_DEFAULT, ...(prev || {}) };
+    if (section === 'student') return { ...cur, ...patch };
+    return { ...cur, scenes:{ ...(cur.scenes || {}), [section]:{ ...sectionAmbience(cur, section), ...patch } } };
+  });
+  const useEverywhere = () => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), scene:amb.scene, dim:amb.dim, blur:amb.blur, scenes:{} }));
+  const followHub = () => update('studyCafe', prev => {
+    const cur = { ...STUDY_CAFE_DEFAULT, ...(prev || {}) };
+    const scenes = { ...(cur.scenes || {}) };
+    delete scenes[section];
+    return { ...cur, scenes };
+  });
+  const commitDraft = () => { if (draft) { setAmb(draft); setDraft(null); } };
+  const close = () => { commitDraft(); setOpen(false); };
+
+  const runSearch = async q => {
+    const term = (q ?? query).trim();
+    if (!term) return;
+    setQuery(term); setSearching(true); setMsg(null);
+    const r = await searchUnsplash(term);
+    setResults(r.results); setMsg(r.msg); setSearching(false);
   };
-  const pickPhoto = scene => setCafe({ scene, dim: Math.max(cafe.dim, 30) });
-  const applyAmbUrl = () => {
-    const url = ambUrl.trim();
-    if (!/^https:\/\//i.test(url)) { setAmbMsg('Use an https:// image link.'); return; }
-    setAmbMsg(null);
-    pickPhoto({ type:'image', url, source:'url', attribution:null });
+  const pickPhoto = scene => setAmb({ scene, dim:Math.max(amb.dim, 30) });
+  const applyUrl = () => {
+    const u = url.trim();
+    if (!/^https:\/\//i.test(u)) { setMsg('Use an https:// image link.'); return; }
+    setMsg(null);
+    pickPhoto({ type:'image', url:u, source:'url', attribution:null });
   };
-  const pickAmbResult = r => {
+  const pickResult = r => {
     pickPhoto({ type:'image', url:r.fullUrl, source:'unsplash', attribution:r.photographer });
     trackUnsplashDownload(r);
   };
 
-  /* ── study timer — drives the app-wide pom, so alerts and push keep working ── */
+  const ctx = useMemo(() => ({ onScene, openAmbience:() => setOpen(true) }), [onScene]);
+
+  return (
+    <CafeCtx.Provider value={ctx}>
+      <div className="study-cafe" data-cafe-style={cafe.style}
+        style={{ position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden' }}>
+        {onScene && (
+          <div aria-hidden="true" className="cafe-scene"
+            style={{ inset:blur ? -blur * 2 : 0, backgroundImage:sceneCss, filter:blur ? `blur(${blur}px)` : 'none' }}/>
+        )}
+        {onScene && dim > 0 && (
+          <div aria-hidden="true" className="cafe-scene" style={{ inset:0, background:`rgba(18,12,8,${dim / 100})` }}/>
+        )}
+        <div style={{ position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column' }}>
+          {children}
+        </div>
+        {amb.scene?.source === 'unsplash' && amb.scene.attribution?.name && (
+          <div style={{ position:'absolute', right:12, bottom:isMobile ? 84 : 10, fontSize:11, color:'rgba(255,255,255,.8)', textShadow:'0 1px 3px rgba(0,0,0,.6)', fontFamily:'Manrope,sans-serif', zIndex:1 }}>
+            Photo by{' '}
+            <a href={`${amb.scene.attribution.profileUrl}?utm_source=folio&utm_medium=referral`} target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>{amb.scene.attribution.name}</a>
+            {' '}on{' '}
+            <a href="https://unsplash.com/?utm_source=folio&utm_medium=referral" target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>Unsplash</a>
+          </div>
+        )}
+
+        {open && (
+          <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) close(); }}>
+            <div className="modal fadeUp" style={{ width:540, maxWidth:'95vw', maxHeight:'90vh', overflowY:'auto' }}>
+              <div style={{ padding:'18px 22px', borderBottom:'1px solid var(--border)', display:'flex', justifyContent:'space-between', alignItems:'center', position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
+                <div>
+                  <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600, color:'var(--text-primary)' }}>Ambience · {label}</div>
+                  <div style={{ fontSize:12, color:'var(--text-secondary)', marginTop:2 }}>
+                    {section === 'student' ? 'Set the scene — other sections follow it until you give them their own'
+                      : hasOwnScene ? `${label} has its own scene` : `${label} follows the Student Hub's scene — pick one to give it its own`}
+                  </div>
+                </div>
+                <button onClick={close} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:20, lineHeight:1 }}>×</button>
+              </div>
+
+              <div style={{ padding:'18px 22px', display:'flex', flexDirection:'column', gap:20 }}>
+                <div>
+                  <div style={AMB_LABEL}>Scene</div>
+                  <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(110px,1fr))', gap:8 }}>
+                    {STUDY_SCENES.map(s => (
+                      <div key={s.id} onClick={() => setAmb({ scene:{ type:'preset', id:s.id } })}
+                        className={`cafe-tile${amb.scene?.type === 'preset' && amb.scene.id === s.id ? ' sel' : ''}`}
+                        style={{ backgroundImage:s.css }}>
+                        <span className="cafe-tile-label">{s.name}</span>
+                      </div>
+                    ))}
+                    {amb.scene?.type === 'image' && (
+                      <div className="cafe-tile sel" style={{ backgroundImage:sceneCss }}>
+                        <span className="cafe-tile-label">Your photo</span>
+                      </div>
+                    )}
+                    <div onClick={() => setAmb({ scene:null })} className={`cafe-tile${!amb.scene ? ' sel' : ''}`}
+                      style={{ background:'var(--fill)', display:'flex', alignItems:'center', justifyContent:'center', textAlign:'center', padding:6, fontSize:11.5, fontWeight:600, color:'var(--text-secondary)' }}>
+                      No scene
+                    </div>
+                  </div>
+                  <div style={{ display:'flex', gap:6, flexWrap:'wrap', marginTop:10 }}>
+                    <button type="button" className="cafe-chip" onClick={useEverywhere}>Use this scene in every section</button>
+                    {hasOwnScene && <button type="button" className="cafe-chip" onClick={followHub}>Follow the Student Hub instead</button>}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={AMB_LABEL}>Your own photo</div>
+                  <form onSubmit={e => { e.preventDefault(); runSearch(); }} style={{ display:'flex', gap:8, marginBottom:8 }}>
+                    <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search Unsplash…" className="input" style={{ flex:1 }}/>
+                    <button type="submit" className="btn-ghost" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+                  </form>
+                  <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:10 }}>
+                    {STUDY_PHOTO_IDEAS.map(q => (
+                      <button key={q} type="button" className="cafe-chip" onClick={() => runSearch(q)}>{q}</button>
+                    ))}
+                  </div>
+                  {results.length > 0 && (
+                    <div className="scrollbar" style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(96px,1fr))', gap:8, maxHeight:230, overflowY:'auto', marginBottom:10 }}>
+                      {results.map(r => (
+                        <div key={r.id} title={r.photographer?.name} onClick={() => pickResult(r)}
+                          className={`cafe-tile${amb.scene?.url === r.fullUrl ? ' sel' : ''}`}
+                          style={{ backgroundImage:`url(${r.thumbUrl})` }}/>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display:'flex', gap:8 }}>
+                    <input value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') applyUrl(); }}
+                      placeholder="…or paste an image link (https://)" className="input" style={{ flex:1 }}/>
+                    <button type="button" className="btn-primary" onClick={applyUrl}>Apply</button>
+                  </div>
+                  {msg && <div style={{ fontSize:12, color:'var(--text-secondary)', marginTop:8 }}>{msg}</div>}
+                </div>
+
+                {onScene && (
+                  <div>
+                    <div style={AMB_LABEL}>Mood</div>
+                    <label style={{ display:'block', marginBottom:12 }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--text-tertiary)', marginBottom:4 }}><span>Dim the lights</span><span>{dim}%</span></div>
+                      <input type="range" min="0" max="85" value={dim} className="cafe-range"
+                        onChange={e => setDraft(d => ({ ...(d || {}), dim:+e.target.value }))}
+                        onPointerUp={commitDraft} onKeyUp={commitDraft} onTouchEnd={commitDraft}/>
+                    </label>
+                    <label style={{ display:'block' }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--text-tertiary)', marginBottom:4 }}><span>Soft focus</span><span>{blur}px</span></div>
+                      <input type="range" min="0" max="16" value={blur} className="cafe-range"
+                        onChange={e => setDraft(d => ({ ...(d || {}), blur:+e.target.value }))}
+                        onPointerUp={commitDraft} onKeyUp={commitDraft} onTouchEnd={commitDraft}/>
+                    </label>
+                  </div>
+                )}
+
+                <div>
+                  <div style={AMB_LABEL}>Cards · every section</div>
+                  <div className="cafe-seg">
+                    {STUDY_CARD_STYLES.map(s => (
+                      <button key={s.id} type="button" className={cafe.style === s.id ? 'sel' : ''} onClick={() => setCafe({ style:s.id })}>
+                        <span style={{ width:'100%', height:34, borderRadius:8, background:s.swatch, border:'1px solid var(--border)' }}/>
+                        {s.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label style={{ display:'flex', alignItems:'center', gap:10, fontSize:13, color:'var(--text-primary)', cursor:'pointer' }}>
+                  <input type="checkbox" checked={cafe.showUpNext} onChange={e => setCafe({ showUpNext:e.target.checked })}
+                    style={{ accentColor:'var(--accent)', width:16, height:16 }}/>
+                  Show the “Up next” board on the Student Hub
+                </label>
+
+                <div style={{ display:'flex', justifyContent:'space-between', gap:8, paddingTop:4 }}>
+                  <button type="button" className="btn-ghost" onClick={() => { setDraft(null); update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, timerPreset:(prev || {}).timerPreset || STUDY_CAFE_DEFAULT.timerPreset })); }}>Reset all sections</button>
+                  <button type="button" className="btn-primary" onClick={close}>Done</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </CafeCtx.Provider>
+  );
+}
+
+/* The Ambience button for a page header. Renders nothing outside a CafeFrame
+   (other themes, apart from the Student Hub, don't have scenes). */
+function AmbienceButton() {
+  const ctx = useContext(CafeCtx);
+  if (!ctx) return null;
+  return (
+    <button type="button" onClick={ctx.openAmbience} className={ctx.onScene ? 'cafe-glass-btn' : 'btn-ghost cafe-soft-btn'}>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+      Ambience
+    </button>
+  );
+}
+
+/* Secondary header button that reads well on a scene and off it. */
+const cafeSecondaryCls = ctx => ctx?.onScene ? 'cafe-glass-btn' : 'btn-ghost cafe-soft-btn';
+
+/* Page header in the hub's style: small eyebrow line, big serif title,
+   subtitle, actions on the right. On a scene the text switches to light. */
+function CafeHero({ eyebrow, title, subtitle, actions, isMobile, style }) {
+  const ctx = useContext(CafeCtx);
+  return (
+    <div className={ctx?.onScene ? 'cafe-on-scene' : undefined}
+      style={{ display:'flex', alignItems:isMobile ? 'flex-start' : 'flex-end', flexDirection:isMobile ? 'column' : 'row', gap:isMobile ? 14 : 12, justifyContent:'space-between', marginBottom:isMobile ? 18 : 26, ...style }}>
+      <div style={{ minWidth:0 }}>
+        {eyebrow && (
+          <div style={{ display:'flex', alignItems:'center', flexWrap:'wrap', gap:6, fontSize:12.5, fontWeight:600, opacity:.85, marginBottom:4 }}>{eyebrow}</div>
+        )}
+        <div style={{ fontFamily:'Fraunces,serif', fontSize:isMobile ? 26 : 34, fontWeight:600, lineHeight:1.1, wordBreak:'break-word' }}>{title}</div>
+        {subtitle && <div style={{ fontSize:13, opacity:.78, marginTop:5 }}>{subtitle}</div>}
+      </div>
+      {actions && <div style={{ display:'flex', gap:8, flexShrink:0, flexWrap:'wrap' }}>{actions}</div>}
+    </div>
+  );
+}
+
+/* Small uppercase section label ("On the desk"), light when it sits on a scene. */
+function ShelfLabel({ children, action, style }) {
+  const ctx = useContext(CafeCtx);
+  return (
+    <div className={ctx?.onScene ? 'cafe-on-scene' : undefined}
+      style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:8, marginBottom:12, ...style }}>
+      <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.09em', textTransform:'uppercase', opacity:.85 }}>{children}</span>
+      {action}
+    </div>
+  );
+}
+
+const CAFE_CUP = (
+  <svg className="cafe-cup" viewBox="0 0 32 32" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path className="steam s1" d="M11 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path className="steam s2" d="M15.5 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path className="steam s3" d="M20 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path d="M6 13h18v6a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7z"/>
+    <path d="M24 15h1.5a3 3 0 0 1 0 6H23"/>
+  </svg>
+);
+
+/* "☕ Good afternoon, <name> ✎ · Thursday 26 November" — the name is editable in
+   place and synced via state.profile (shared with every greeting in the app). */
+function GreetingEyebrow({ state, update, isMobile }) {
+  const [editing, setEditing] = useState(false);
+  const hour     = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const userName = profileName(state);
+  const save = v => {
+    const name = v.trim().slice(0, 40);
+    if (name !== userName) update('profile', p => ({ ...(p || {}), name }));
+    setEditing(false);
+  };
+  return (
+    <>
+      {CAFE_CUP}
+      <span>{greeting}{editing ? ',' : userName ? `, ${userName}` : ''}</span>
+      {editing ? (
+        <input autoFocus defaultValue={userName} maxLength={40} placeholder="Your name" aria-label="Your name"
+          className="cafe-name-input"
+          onBlur={e => save(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') { e.currentTarget.value = userName; e.currentTarget.blur(); }
+          }}/>
+      ) : (
+        <button type="button" className="cafe-name-btn" onClick={() => setEditing(true)}
+          aria-label={userName ? 'Change your name' : 'Add your name'} title={userName ? 'Change your name' : 'Add your name'}>
+          {userName
+            ? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            : '+ Add your name'}
+        </button>
+      )}
+      <span style={isMobile ? { flexBasis:'100%', paddingLeft:26 } : undefined}>
+        {isMobile ? '' : '· '}{new Date().toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long' })}
+      </span>
+    </>
+  );
+}
+
+/* "just now" / "5m ago" / "3h ago" / "2d ago" / "12 Nov" */
+const fmtAgo = ts => {
+  const d = Date.now() - (Number(ts) || 0);
+  if (d < 60e3) return 'just now';
+  if (d < 3600e3) return `${Math.floor(d / 60e3)}m ago`;
+  if (d < 86400e3) return `${Math.floor(d / 3600e3)}h ago`;
+  if (d < 7 * 86400e3) return `${Math.floor(d / 86400e3)}d ago`;
+  return new Date(ts).toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+};
+
+/* Book-spine colours for library cards — a muted café palette, picked per item
+   from its id so each note keeps its colour, like books on a shelf. */
+const LIB_SPINES = ['#a8642f', '#6b8f71', '#8a5a83', '#4f7ca8', '#b5704f', '#7a7f3e', '#9a4f4f'];
+const spineFor = id => {
+  let h = 0;
+  for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return LIB_SPINES[Math.abs(h) % LIB_SPINES.length];
+};
+
+/* A note as a library card: spine, serif title, two-line preview, edited time. */
+function LibNoteCard({ note, onOpen, stamp }) {
+  return (
+    <div className="card cafe-course cafe-libnote" onClick={onOpen}>
+      <span className="cafe-spine" style={{ background:spineFor(note.id) }}/>
+      <div style={{ display:'flex', alignItems:'flex-start', gap:10, marginBottom:6 }}>
+        <div style={{ flex:1, minWidth:0, fontFamily:'Fraunces,serif', fontWeight:600, fontSize:15, lineHeight:1.25, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{note.title || 'Untitled'}</div>
+        {stamp && <span className="cafe-stamp" style={{ color:'var(--accent)', flexShrink:0 }}>{stamp}</span>}
+      </div>
+      <div style={{ fontSize:12, color:'var(--text-secondary)', lineHeight:1.5, display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical', overflow:'hidden', wordBreak:'break-word', minHeight:36 }}>{notePreview(note.body) || 'Empty note'}</div>
+      <div style={{ marginTop:10, fontSize:11, color:'var(--text-muted)', display:'flex', gap:8, flexWrap:'wrap' }}>
+        <span>Edited {fmtAgo(note.updated)}</span>
+        {(note.tags || []).slice(0, 2).map(t => <span key={t}>{t}</span>)}
+      </div>
+    </div>
+  );
+}
+
+/* Library-card date stamp for anything with a due/end date. */
+const dueStamp = (key, doneLabel) => {
+  if (doneLabel) return { text:doneLabel, color:'var(--success)' };
+  if (!key) return null;
+  const today = todayKey();
+  if (key === today) return { text:'Due today', color:'var(--warning)' };
+  const days = Math.round((new Date(key + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
+  if (days < 0) return { text:`${-days}d overdue`, color:'var(--danger)' };
+  return { text:`${days}d left`, color:days < 3 ? 'var(--warning)' : 'var(--text-secondary)' };
+};
+
+/* The study timer card (Student Hub, Today, and compact on a course page).
+   Drives the app-wide pom, so alerts and Web Push keep working. */
+function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) {
+  const [timerCourse, setTimerCourse] = useState('');
+  const [notifPerm, setNotifPerm]     = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
+  const courses     = state.courses || [];
+  const cafe        = studyCafePrefs(state);
+  const setCafe     = patch => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), ...patch }));
   const timerPreset = STUDY_TIMER_PRESETS.find(p => p.id === cafe.timerPreset) || STUDY_TIMER_PRESETS[0];
   const pomTask     = pom?.taskId ? (state.tasks || []).find(t => t.id === pom.taskId) : null;
-  const studyLog    = state.studyLog || {};
-  const todayStudy  = studyLog[todayKey()] || { secs:0, sessions:0 };
-  /* Logged time plus the focus phase running right now (it's only banked when
-     the phase ends or is skipped/ended), so the number moves while you study.
-     When the phase ends, logStudy and the pom change land in the same render,
-     so it never double-counts. */
-  const runningStudySecs = id =>
-    pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
-      ? Math.max(0, pom.workSecs - pom.remaining) : 0;
-  const courseStudySecs = id =>
-    Object.values(studyLog).reduce((s, d) => s + (d.byCourse?.[id] || 0), 0) + runningStudySecs(id);
+  const todayStudy  = (state.studyLog || {})[todayKey()] || { secs:0, sessions:0 };
+  const studyable   = studyableCourses(courses);
+  /* A previously picked course can drop out of the list (dates edited, paused,
+     midnight rollover) — fall back to General study rather than keep a stale id. */
+  const timerCourseId = studyable.some(c => c.id === timerCourse) ? timerCourse : '';
 
   const startStudy = courseId => {
     if (pom) pomStop(pom, setPom, state.tasks, update, pomTask);
@@ -9362,6 +9835,179 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       schedulePomodoroNotification(buildPomNotif(pom, pomTask));
     }
   };
+
+  const alertHint = notifPerm === 'default' && (
+    <button type="button" onClick={enableTimerAlerts} className="cafe-chip" style={{ alignSelf:'center' }}>
+      🔔 Alert me when it ends
+    </button>
+  );
+  const sessions = todayStudy.sessions;
+  const courseSecs = fixedCourseId ? courseStudySecsOf(state, pom, fixedCourseId) : 0;
+  const studyLine = (
+    <span style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
+      {fixedCourseId
+        ? (courseSecs > 0 ? `Studied ${fmtStudy(courseSecs)} so far` : 'Not studied yet')
+        : (todayStudy.secs > 0 ? `Focused today · ${fmtStudy(todayStudy.secs)}${sessions ? ` · ${sessions} session${sessions !== 1 ? 's' : ''}` : ''}` : 'No focus time yet today')}
+    </span>
+  );
+
+  if (!pom) {
+    const title = (
+      <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/></svg>
+        <span style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>{compact ? 'Study this course' : 'Study timer'}</span>
+      </div>
+    );
+    const presets = (
+      <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        {STUDY_TIMER_PRESETS.map(p => (
+          <button key={p.id} type="button" className={`cafe-chip${p.id === timerPreset.id ? ' sel' : ''}`}
+            onClick={() => setCafe({ timerPreset:p.id })} title={`${p.work} min focus, ${p.brk} min break, ${p.long} min long break after every ${STUDY_LONG_EVERY} sessions`}>
+            {p.name} · {p.work}/{p.brk}
+          </button>
+        ))}
+      </div>
+    );
+    const startBtn = (
+      <button type="button" className="btn-primary cafe-btn-ico" onClick={() => startStudy(fixedCourseId ?? timerCourseId)}>
+        {CAFE_PLAY}Start {timerPreset.work}m focus
+      </button>
+    );
+    if (compact) return (
+      <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:14, flexWrap:'wrap', marginBottom:24 }}>
+        <div style={{ display:'flex', flexDirection:'column', gap:3, marginRight:'auto' }}>{title}{studyLine}</div>
+        {presets}
+        {startBtn}
+      </div>
+    );
+    return (
+      <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', gap:12 }}>
+        <div style={{ display:'flex', flexDirection:'column', gap:3 }}>{title}{studyLine}</div>
+        <select value={timerCourseId} onChange={e => setTimerCourse(e.target.value)} className="input" aria-label="What are you studying?">
+          <option value="">General study</option>
+          {studyable.map(c => (
+            <option key={c.id} value={c.id}>{c.emoji || '📚'} {c.title}</option>
+          ))}
+        </select>
+        {studyable.length === 0 && courses.some(c => c.status !== 'completed') && (
+          <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-4 }}>
+            No courses underway right now — only active courses within their dates can be picked.
+          </span>
+        )}
+        {presets}
+        <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6 }}>
+          Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions
+        </span>
+        {startBtn}
+        {alertHint}
+      </div>
+    );
+  }
+
+  const isCap    = pom.mode === 'cap';
+  const isWork   = pom.phase === 'work';
+  const total    = pomPhaseSecs(pom);
+  const progress = total > 0 ? (total - pom.remaining) / total : 0;
+  const tint     = isCap || pom.awaitingStart ? 'var(--warning)' : isWork ? 'var(--accent)' : 'var(--success)';
+  const status   = isCap ? 'Time cap'
+    : pom.awaitingStart ? (isWork ? 'Break over — ready to focus' : (pom.long ? 'Focus done — time for a long break' : 'Focus done — take a break'))
+    : pom.paused ? 'Paused'
+    : isWork ? 'Focusing' : (pom.long ? 'On a long break ☕☕' : 'On a break ☕');
+  const skipLabel = isWork ? (pomBreakAfter(pom, pom.sessionsDone + 1).isLong ? 'Skip to long break' : 'Skip to break') : 'Skip to focus';
+  /* where this focus session / break sits in the cycle that ends in a long break */
+  const cycleN    = pom.longEvery;
+  const cycleLine = !isCap && cycleN
+    ? (isWork ? `Session ${pom.sessionsDone % cycleN + 1} of ${cycleN}`
+      : pom.long ? 'Cycle complete — rest up'
+      : `Session ${(pom.sessionsDone - 1) % cycleN + 1} of ${cycleN} done`)
+    : null;
+  const name = pomTask?.title || pom.label || 'Focus';
+  const size = compact ? 76 : 132, r = compact ? 32 : 57, sw = compact ? 6 : 8;
+  const circ = 2 * Math.PI * r;
+  const ring = (
+    <svg className="cafe-timer-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flexShrink:0 }}
+      role="img" aria-label={`${fmtClock(pom.remaining)} remaining`}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--fill-active)" strokeWidth={sw}/>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={tint} strokeWidth={sw}
+        strokeDasharray={circ} strokeDashoffset={circ * (1 - progress)} strokeLinecap="round"
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}/>
+      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" fill="var(--text-primary)"
+        fontSize={compact ? 16 : 28} fontWeight="600" fontFamily="Fraunces,serif">{fmtClock(pom.remaining)}</text>
+    </svg>
+  );
+  /* Full card: main action on its own row, Skip + End side by side beneath it, so a
+     long label ("Start long break") never strands End on a line by itself.
+     Compact (course page): one wrapping row. */
+  const primaryBtn = (
+    <button type="button" className="btn-primary cafe-btn-ico" style={compact ? undefined : { gridColumn:'1 / -1' }}
+      onClick={() => pomPlayClick(pom, setPom, pomTask)}>
+      {pom.awaitingStart || pom.paused ? CAFE_PLAY : CAFE_PAUSE}
+      {pom.awaitingStart ? `Start ${isWork ? 'focus' : (pom.long ? 'long break' : 'break')}` : pom.paused ? 'Resume' : 'Pause'}
+    </button>
+  );
+  const skipBtn = !isCap && (
+    <button type="button" className="cafe-icon-btn" onClick={() => pomSkip(pom, setPom, state.tasks, update, pomTask)}
+      title={skipLabel}>Skip</button>
+  );
+  const endBtn = (
+    <button type="button" className="cafe-icon-btn" style={!compact && isCap ? { gridColumn:'1 / -1' } : undefined}
+      onClick={() => pomStop(pom, setPom, state.tasks, update, pomTask)} title="End session">End</button>
+  );
+  const controls = compact
+    ? <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>{primaryBtn}{skipBtn}{endBtn}</div>
+    : <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, width:'100%' }}>{primaryBtn}{skipBtn}{endBtn}</div>;
+  const cups = !isCap && pom.sessionsDone > 0 && (
+    <div style={{ display:'flex', gap:3, justifyContent:compact ? 'flex-start' : 'center', fontSize:12 }}
+      title={`${pom.sessionsDone} focus session${pom.sessionsDone !== 1 ? 's' : ''} this sitting`}>
+      {Array.from({ length:Math.min(pom.sessionsDone, 8) }, (_, i) => <span key={i}>☕</span>)}
+    </div>
+  );
+  const header = (
+    <div style={{ minWidth:0, maxWidth:'100%' }}>
+      <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.1em', textTransform:'uppercase', color:tint }}>{status}</div>
+      <div style={{ fontSize:13.5, fontWeight:600, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', marginTop:2 }} title={name}>{name}</div>
+      {cycleLine && <div style={{ fontSize:11, color:'var(--text-secondary)', marginTop:2 }}>{cycleLine}</div>}
+    </div>
+  );
+  if (compact) return (
+    <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
+      {ring}
+      <div style={{ flex:1, minWidth:180, display:'flex', flexDirection:'column', gap:8 }}>{header}{controls}{cups}</div>
+      {alertHint}
+    </div>
+  );
+  return (
+    <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
+      {header}
+      {ring}
+      {controls}
+      {cups}
+      {studyLine}
+      {alertHint}
+    </div>
+  );
+}
+
+/* ── StudentView ── */
+function StudentView({ state, update, isMobile, pom, setPom }) {
+  const courses = state.courses || [];
+  const [selectedId, setSelectedId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState({});
+  const [expandedMods, setExpandedMods] = useState(new Set());
+  const [addingModule, setAddingModule] = useState(false);
+  const [moduleInput, setModuleInput] = useState('');
+  const [addingLesson, setAddingLesson] = useState(null);
+  const [lessonInput, setLessonInput] = useState('');
+  const [showAddAssign, setShowAddAssign] = useState(false);
+  const [assignForm, setAssignForm] = useState({});
+
+  const cafe    = studyCafePrefs(state);
+  const cafeUI  = useContext(CafeCtx);
+  const onScene = !!cafeUI?.onScene;
+
+  const courseStudySecs = id => courseStudySecsOf(state, pom, id);
 
   const selected = courses.find(c => c.id === selectedId) || null;
 
@@ -9470,16 +10116,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     completed: { label:'Completed', color:'var(--accent)',   bg:'rgba(167,139,250,.15)'  },
   };
 
-  /* Where today falls in a course's date range. Compared as YYYY-MM-DD keys
-     (local today), not Date objects — new Date('YYYY-MM-DD') is UTC midnight,
-     which is a day off on the start/end date itself in many timezones. */
-  const coursePhase = c => {
-    const today = todayKey();
-    if (c.startDate && today < c.startDate) return 'upcoming';
-    if (c.endDate && today > c.endDate) return 'overdue';
-    return 'underway';
-  };
-
   const effectiveStatusInfo = c => {
     const phase = coursePhase(c);
     if (phase === 'upcoming')
@@ -9488,13 +10124,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       return { label:'Reschedule', color:'var(--danger)', bg:'rgba(239,68,68,.12)' };
     return STATUS_INFO[c.status] || STATUS_INFO.active;
   };
-
-  /* Only courses actually underway can be picked as a study focus: active,
-     started, and not past their end date. */
-  const studyable = courses.filter(c => (c.status || 'active') === 'active' && coursePhase(c) === 'underway');
-  /* A previously picked course can drop out of the list (dates edited, paused,
-     midnight rollover) — fall back to General study rather than keep a stale id. */
-  const timerCourseId = studyable.some(c => c.id === timerCourse) ? timerCourse : '';
 
   const inp = { background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-primary)', fontSize:13, padding:'7px 11px', outline:'none', fontFamily:'Manrope,sans-serif', width:'100%', boxSizing:'border-box' };
   const pad = isMobile ? '20px 16px' : '32px 36px';
@@ -9562,296 +10191,21 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     </div>
   );
 
-  const ambLabel = { fontSize:11, fontWeight:700, letterSpacing:'.06em', color:'var(--text-muted)', textTransform:'uppercase', marginBottom:8 };
-  const closeAmb = () => { commitDraft(); setAmbOpen(false); };
-
-  const ambienceJsx = !ambOpen ? null : (
-    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) closeAmb(); }}>
-      <div className="modal fadeUp" style={{ width:540, maxWidth:'95vw', maxHeight:'90vh', overflowY:'auto' }}>
-        <div style={{ padding:'18px 22px', borderBottom:'1px solid var(--border)', display:'flex', justifyContent:'space-between', alignItems:'center', position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
-          <div>
-            <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600, color:'var(--text-primary)' }}>Ambience</div>
-            <div style={{ fontSize:12, color:'var(--text-secondary)', marginTop:2 }}>Set the scene for a study session</div>
-          </div>
-          <button onClick={closeAmb} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:20, lineHeight:1 }}>×</button>
-        </div>
-
-        <div style={{ padding:'18px 22px', display:'flex', flexDirection:'column', gap:20 }}>
-          <div>
-            <div style={ambLabel}>Scene</div>
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(110px,1fr))', gap:8 }}>
-              {STUDY_SCENES.map(s => (
-                <div key={s.id} onClick={() => setCafe({ scene:{ type:'preset', id:s.id } })}
-                  className={`cafe-tile${cafe.scene?.type==='preset' && cafe.scene.id===s.id ? ' sel' : ''}`}
-                  style={{ backgroundImage:s.css }}>
-                  <span className="cafe-tile-label">{s.name}</span>
-                </div>
-              ))}
-              {cafe.scene?.type==='image' && (
-                <div className="cafe-tile sel" style={{ backgroundImage:sceneCss }}>
-                  <span className="cafe-tile-label">Your photo</span>
-                </div>
-              )}
-              <div onClick={() => setCafe({ scene:null })} className={`cafe-tile${!cafe.scene ? ' sel' : ''}`}
-                style={{ background:'var(--fill)', display:'flex', alignItems:'center', justifyContent:'center', textAlign:'center', padding:6, fontSize:11.5, fontWeight:600, color:'var(--text-secondary)' }}>
-                App background
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div style={ambLabel}>Your own photo</div>
-            <form onSubmit={e => { e.preventDefault(); runAmbSearch(); }} style={{ display:'flex', gap:8, marginBottom:8 }}>
-              <input value={ambQuery} onChange={e => setAmbQuery(e.target.value)} placeholder="Search Unsplash…" className="input" style={{ flex:1 }}/>
-              <button type="submit" className="btn-ghost" disabled={ambSearching}>{ambSearching ? 'Searching…' : 'Search'}</button>
-            </form>
-            <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:10 }}>
-              {STUDY_PHOTO_IDEAS.map(q => (
-                <button key={q} type="button" className="cafe-chip" onClick={() => runAmbSearch(q)}>{q}</button>
-              ))}
-            </div>
-            {ambResults.length > 0 && (
-              <div className="scrollbar" style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(96px,1fr))', gap:8, maxHeight:230, overflowY:'auto', marginBottom:10 }}>
-                {ambResults.map(r => (
-                  <div key={r.id} title={r.photographer?.name} onClick={() => pickAmbResult(r)}
-                    className={`cafe-tile${cafe.scene?.url===r.fullUrl ? ' sel' : ''}`}
-                    style={{ backgroundImage:`url(${r.thumbUrl})` }}/>
-                ))}
-              </div>
-            )}
-            <div style={{ display:'flex', gap:8 }}>
-              <input value={ambUrl} onChange={e => setAmbUrl(e.target.value)} onKeyDown={e => { if (e.key==='Enter') applyAmbUrl(); }}
-                placeholder="…or paste an image link (https://)" className="input" style={{ flex:1 }}/>
-              <button type="button" className="btn-primary" onClick={applyAmbUrl}>Apply</button>
-            </div>
-            {ambMsg && <div style={{ fontSize:12, color:'var(--text-secondary)', marginTop:8 }}>{ambMsg}</div>}
-          </div>
-
-          {onScene && (
-            <div>
-              <div style={ambLabel}>Mood</div>
-              <label style={{ display:'block', marginBottom:12 }}>
-                <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--text-tertiary)', marginBottom:4 }}><span>Dim the lights</span><span>{dim}%</span></div>
-                <input type="range" min="0" max="85" value={dim} className="cafe-range"
-                  onChange={e => setAmbDraft(d => ({ ...(d || {}), dim:+e.target.value }))}
-                  onPointerUp={commitDraft} onKeyUp={commitDraft} onTouchEnd={commitDraft}/>
-              </label>
-              <label style={{ display:'block' }}>
-                <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--text-tertiary)', marginBottom:4 }}><span>Soft focus</span><span>{blur}px</span></div>
-                <input type="range" min="0" max="16" value={blur} className="cafe-range"
-                  onChange={e => setAmbDraft(d => ({ ...(d || {}), blur:+e.target.value }))}
-                  onPointerUp={commitDraft} onKeyUp={commitDraft} onTouchEnd={commitDraft}/>
-              </label>
-            </div>
-          )}
-
-          <div>
-            <div style={ambLabel}>Cards</div>
-            <div className="cafe-seg">
-              {STUDY_CARD_STYLES.map(s => (
-                <button key={s.id} type="button" className={cafe.style===s.id ? 'sel' : ''} onClick={() => setCafe({ style:s.id })}>
-                  <span style={{ width:'100%', height:34, borderRadius:8, background:s.swatch, border:'1px solid var(--border)' }}/>
-                  {s.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label style={{ display:'flex', alignItems:'center', gap:10, fontSize:13, color:'var(--text-primary)', cursor:'pointer' }}>
-            <input type="checkbox" checked={cafe.showUpNext} onChange={e => setCafe({ showUpNext:e.target.checked })}
-              style={{ accentColor:'var(--accent)', width:16, height:16 }}/>
-            Show the “Up next” board
-          </label>
-
-          <div style={{ display:'flex', justifyContent:'space-between', gap:8, paddingTop:4 }}>
-            <button type="button" className="btn-ghost" onClick={() => { setAmbDraft(null); update('studyCafe', { ...STUDY_CAFE_DEFAULT }); }}>Reset to default</button>
-            <button type="button" className="btn-primary" onClick={closeAmb}>Done</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
   /* Plain function, not a component — a nested component would remount (and
-     drop input focus on iOS) on every keystroke, see CourseModal history. */
+     drop input focus on iOS) on every keystroke, see CourseModal history.
+     The scene, Ambience panel and photo credit come from the app-level CafeFrame. */
   const shell = content => (
-    <div className="study-cafe" data-cafe-style={cafe.style}
-      style={{ position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden' }}>
-      {onScene && (
-        <div aria-hidden="true" className="cafe-scene"
-          style={{ inset: blur ? -blur * 2 : 0, backgroundImage:sceneCss, filter: blur ? `blur(${blur}px)` : 'none' }}/>
-      )}
-      {onScene && dim > 0 && (
-        <div aria-hidden="true" className="cafe-scene" style={{ inset:0, background:`rgba(18,12,8,${dim / 100})` }}/>
-      )}
+    <>
       <div className="scrollbar cafe-scroll" style={{ position:'relative', flex:1, overflowY:'auto', overflowX:'hidden', padding:pad }}>
         {content}
       </div>
-      {cafe.scene?.source==='unsplash' && cafe.scene.attribution?.name && (
-        <div style={{ position:'absolute', right:12, bottom:isMobile ? 84 : 10, fontSize:11, color:'rgba(255,255,255,.8)', textShadow:'0 1px 3px rgba(0,0,0,.6)', fontFamily:'Manrope,sans-serif' }}>
-          Photo by{' '}
-          <a href={`${cafe.scene.attribution.profileUrl}?utm_source=folio&utm_medium=referral`} target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>{cafe.scene.attribution.name}</a>
-          {' '}on{' '}
-          <a href="https://unsplash.com/?utm_source=folio&utm_medium=referral" target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>Unsplash</a>
-        </div>
-      )}
       {courseModalJsx}
-      {ambienceJsx}
-    </div>
+    </>
   );
 
-  /* Also a plain function, for the same remount reason as shell. */
-  const timerJsx = (compact, fixedCourseId) => {
-    const alertHint = notifPerm === 'default' && (
-      <button type="button" onClick={enableTimerAlerts} className="cafe-chip" style={{ alignSelf:'center' }}>
-        🔔 Alert me when it ends
-      </button>
-    );
-    const sessions = todayStudy.sessions;
-    const studyLine = (
-      <span style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
-        {fixedCourseId
-          ? (courseStudySecs(fixedCourseId) > 0 ? `Studied ${fmtStudy(courseStudySecs(fixedCourseId))} so far` : 'Not studied yet')
-          : (todayStudy.secs > 0 ? `Focused today · ${fmtStudy(todayStudy.secs)}${sessions ? ` · ${sessions} session${sessions !== 1 ? 's' : ''}` : ''}` : 'No focus time yet today')}
-      </span>
-    );
-
-    if (!pom) {
-      const title = (
-        <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/></svg>
-          <span style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>{compact ? 'Study this course' : 'Study timer'}</span>
-        </div>
-      );
-      const presets = (
-        <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
-          {STUDY_TIMER_PRESETS.map(p => (
-            <button key={p.id} type="button" className={`cafe-chip${p.id === timerPreset.id ? ' sel' : ''}`}
-              onClick={() => setCafe({ timerPreset:p.id })} title={`${p.work} min focus, ${p.brk} min break, ${p.long} min long break after every ${STUDY_LONG_EVERY} sessions`}>
-              {p.name} · {p.work}/{p.brk}
-            </button>
-          ))}
-        </div>
-      );
-      const startBtn = (
-        <button type="button" className="btn-primary cafe-btn-ico" onClick={() => startStudy(fixedCourseId ?? timerCourseId)}>
-          {CAFE_PLAY}Start {timerPreset.work}m focus
-        </button>
-      );
-      if (compact) return (
-        <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:14, flexWrap:'wrap', marginBottom:24 }}>
-          <div style={{ display:'flex', flexDirection:'column', gap:3, marginRight:'auto' }}>{title}{studyLine}</div>
-          {presets}
-          {startBtn}
-        </div>
-      );
-      return (
-        <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', gap:12 }}>
-          <div style={{ display:'flex', flexDirection:'column', gap:3 }}>{title}{studyLine}</div>
-          <select value={timerCourseId} onChange={e => setTimerCourse(e.target.value)} className="input" aria-label="What are you studying?">
-            <option value="">General study</option>
-            {studyable.map(c => (
-              <option key={c.id} value={c.id}>{c.emoji || '📚'} {c.title}</option>
-            ))}
-          </select>
-          {studyable.length === 0 && courses.some(c => c.status !== 'completed') && (
-            <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-4 }}>
-              No courses underway right now — only active courses within their dates can be picked.
-            </span>
-          )}
-          {presets}
-          <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6 }}>
-            Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions
-          </span>
-          {startBtn}
-          {alertHint}
-        </div>
-      );
-    }
-
-    const isCap    = pom.mode === 'cap';
-    const isWork   = pom.phase === 'work';
-    const total    = pomPhaseSecs(pom);
-    const progress = total > 0 ? (total - pom.remaining) / total : 0;
-    const tint     = isCap || pom.awaitingStart ? 'var(--warning)' : isWork ? 'var(--accent)' : 'var(--success)';
-    const status   = isCap ? 'Time cap'
-      : pom.awaitingStart ? (isWork ? 'Break over — ready to focus' : (pom.long ? 'Focus done — time for a long break' : 'Focus done — take a break'))
-      : pom.paused ? 'Paused'
-      : isWork ? 'Focusing' : (pom.long ? 'On a long break ☕☕' : 'On a break ☕');
-    const skipLabel = isWork ? (pomBreakAfter(pom, pom.sessionsDone + 1).isLong ? 'Skip to long break' : 'Skip to break') : 'Skip to focus';
-    /* where this focus session / break sits in the cycle that ends in a long break */
-    const cycleN    = pom.longEvery;
-    const cycleLine = !isCap && cycleN
-      ? (isWork ? `Session ${pom.sessionsDone % cycleN + 1} of ${cycleN}`
-        : pom.long ? 'Cycle complete — rest up'
-        : `Session ${(pom.sessionsDone - 1) % cycleN + 1} of ${cycleN} done`)
-      : null;
-    const name = pomTask?.title || pom.label || 'Focus';
-    const size = compact ? 76 : 132, r = compact ? 32 : 57, sw = compact ? 6 : 8;
-    const circ = 2 * Math.PI * r;
-    const ring = (
-      <svg className="cafe-timer-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flexShrink:0 }}
-        role="img" aria-label={`${fmtClock(pom.remaining)} remaining`}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--fill-active)" strokeWidth={sw}/>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={tint} strokeWidth={sw}
-          strokeDasharray={circ} strokeDashoffset={circ * (1 - progress)} strokeLinecap="round"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}/>
-        <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" fill="var(--text-primary)"
-          fontSize={compact ? 16 : 28} fontWeight="600" fontFamily="Fraunces,serif">{fmtClock(pom.remaining)}</text>
-      </svg>
-    );
-    /* Full card: main action on its own row, Skip + End side by side beneath it, so a
-       long label ("Start long break") never strands End on a line by itself.
-       Compact (course page): one wrapping row. */
-    const primaryBtn = (
-      <button type="button" className="btn-primary cafe-btn-ico" style={compact ? undefined : { gridColumn:'1 / -1' }}
-        onClick={() => pomPlayClick(pom, setPom, pomTask)}>
-        {pom.awaitingStart || pom.paused ? CAFE_PLAY : CAFE_PAUSE}
-        {pom.awaitingStart ? `Start ${isWork ? 'focus' : (pom.long ? 'long break' : 'break')}` : pom.paused ? 'Resume' : 'Pause'}
-      </button>
-    );
-    const skipBtn = !isCap && (
-      <button type="button" className="cafe-icon-btn" onClick={() => pomSkip(pom, setPom, state.tasks, update, pomTask)}
-        title={skipLabel}>Skip</button>
-    );
-    const endBtn = (
-      <button type="button" className="cafe-icon-btn" style={!compact && isCap ? { gridColumn:'1 / -1' } : undefined}
-        onClick={() => pomStop(pom, setPom, state.tasks, update, pomTask)} title="End session">End</button>
-    );
-    const controls = compact
-      ? <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>{primaryBtn}{skipBtn}{endBtn}</div>
-      : <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, width:'100%' }}>{primaryBtn}{skipBtn}{endBtn}</div>;
-    const cups = !isCap && pom.sessionsDone > 0 && (
-      <div style={{ display:'flex', gap:3, justifyContent:compact ? 'flex-start' : 'center', fontSize:12 }}
-        title={`${pom.sessionsDone} focus session${pom.sessionsDone !== 1 ? 's' : ''} this sitting`}>
-        {Array.from({ length:Math.min(pom.sessionsDone, 8) }, (_, i) => <span key={i}>☕</span>)}
-      </div>
-    );
-    const header = (
-      <div style={{ minWidth:0, maxWidth:'100%' }}>
-        <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.1em', textTransform:'uppercase', color:tint }}>{status}</div>
-        <div style={{ fontSize:13.5, fontWeight:600, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', marginTop:2 }} title={name}>{name}</div>
-        {cycleLine && <div style={{ fontSize:11, color:'var(--text-secondary)', marginTop:2 }}>{cycleLine}</div>}
-      </div>
-    );
-    if (compact) return (
-      <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
-        {ring}
-        <div style={{ flex:1, minWidth:180, display:'flex', flexDirection:'column', gap:8 }}>{header}{controls}{cups}</div>
-        {alertHint}
-      </div>
-    );
-    return (
-      <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
-        {header}
-        {ring}
-        {controls}
-        {cups}
-        {studyLine}
-        {alertHint}
-      </div>
-    );
-  };
+  const timerJsx = (compact, fixedCourseId) => (
+    <StudyTimerCard state={state} update={update} pom={pom} setPom={setPom} compact={compact} fixedCourseId={fixedCourseId}/>
+  );
 
   /* ── Detail view ── */
   if (selected) {
@@ -10112,17 +10466,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const upNext      = [...openAssigns].sort((x, y) => x.a.due.localeCompare(y.a.due)).slice(0, 4);
   const dueSoon     = openAssigns.filter(x => x.a.due <= weekAhead).length;
   const lessonsDone = courses.reduce((s, c) => s + doneLessons(c), 0);
-  const hour        = new Date().getHours();
-  const greeting    = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const userName    = profileName(state);
-  const saveName    = v => {
-    const name = v.trim().slice(0, 40);
-    if (name !== userName) update('profile', p => ({ ...(p || {}), name }));
-    setEditingName(false);
-  };
-  const heroCls     = onScene ? 'cafe-on-scene' : undefined;
   const showBoard   = cafe.showUpNext && courses.length > 0;
-  const shelfLabel  = { fontSize:10.5, fontWeight:700, letterSpacing:'.09em', textTransform:'uppercase', marginBottom:12, opacity:.85 };
   const gridCols    = isMobile ? '1fr' : 'repeat(auto-fill,minmax(290px,1fr))';
 
   const courseCard = c => {
@@ -10204,52 +10548,17 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
   return shell(
     <div style={{ maxWidth:1120, margin:'0 auto' }}>
-      <div className={heroCls} style={{ display:'flex', alignItems:isMobile ? 'flex-start' : 'flex-end', flexDirection:isMobile ? 'column' : 'row', gap:isMobile ? 14 : 12, justifyContent:'space-between', marginBottom:isMobile ? 18 : 26 }}>
-        <div>
-          <div style={{ display:'flex', alignItems:'center', flexWrap:'wrap', gap:6, fontSize:12.5, fontWeight:600, opacity:.85, marginBottom:4 }}>
-            <svg className="cafe-cup" viewBox="0 0 32 32" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path className="steam s1" d="M11 9c-1.2-1.4 1.2-2.6 0-4"/>
-              <path className="steam s2" d="M15.5 9c-1.2-1.4 1.2-2.6 0-4"/>
-              <path className="steam s3" d="M20 9c-1.2-1.4 1.2-2.6 0-4"/>
-              <path d="M6 13h18v6a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7z"/>
-              <path d="M24 15h1.5a3 3 0 0 1 0 6H23"/>
-            </svg>
-            <span>{greeting}{editingName ? ',' : userName ? `, ${userName}` : ''}</span>
-            {editingName ? (
-              <input autoFocus defaultValue={userName} maxLength={40} placeholder="Your name" aria-label="Your name"
-                className="cafe-name-input"
-                onBlur={e => saveName(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                  if (e.key === 'Escape') { e.currentTarget.value = userName; e.currentTarget.blur(); }
-                }}/>
-            ) : (
-              <button type="button" className="cafe-name-btn" onClick={() => setEditingName(true)}
-                aria-label={userName ? 'Change your name' : 'Add your name'} title={userName ? 'Change your name' : 'Add your name'}>
-                {userName
-                  ? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                  : '+ Add your name'}
-              </button>
-            )}
-            <span style={isMobile ? { flexBasis:'100%', paddingLeft:26 } : undefined}>
-              {isMobile ? '' : '· '}{new Date().toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long' })}
-            </span>
-          </div>
-          <div style={{ fontFamily:'Fraunces,serif', fontSize:isMobile ? 26 : 34, fontWeight:600, lineHeight:1.1 }}>Student Hub</div>
-          <div style={{ fontSize:13, opacity:.78, marginTop:5 }}>Pull up a chair — your courses, lessons and deadlines.</div>
-        </div>
-        <div style={{ display:'flex', gap:8, flexShrink:0 }}>
-          <button onClick={() => setAmbOpen(true)} className={onScene ? 'cafe-glass-btn' : 'btn-ghost'}
-            style={onScene ? undefined : { display:'inline-flex', alignItems:'center', gap:6, background:'var(--bg-surface-3)', border:'1px solid var(--border)', color:'var(--text-primary)' }}>
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
-            Ambience
-          </button>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<GreetingEyebrow state={state} update={update} isMobile={isMobile}/>}
+        title="Student Hub"
+        subtitle="Pull up a chair — your courses, lessons and deadlines."
+        actions={<>
+          <AmbienceButton/>
           <button onClick={openAdd} className="btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:6 }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:13, height:13 }} aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Add course
           </button>
-        </div>
-      </div>
+        </>}/>
 
       {courses.length === 0 ? (
         <div className="cafe-top no-board">
@@ -10278,7 +10587,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
       {active.length > 0 && (
         <>
-          <div className={heroCls} style={shelfLabel}>On the desk</div>
+          <ShelfLabel>On the desk</ShelfLabel>
           <div style={{ display:'grid', gridTemplateColumns:gridCols, gap:14, marginBottom:30 }}>
             {active.map(courseCard)}
           </div>
@@ -10287,7 +10596,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
       {completed.length > 0 && (
         <>
-          <div className={heroCls} style={shelfLabel}>Finished — back on the shelf</div>
+          <ShelfLabel>Finished — back on the shelf</ShelfLabel>
           <div style={{ display:'grid', gridTemplateColumns:gridCols, gap:12 }}>
             {completed.map(courseCard)}
           </div>
@@ -10379,7 +10688,8 @@ function App() {
   const changeGlass = n => { GlassPref.set(n); setGlass(n); };
 
   /* ── background image/gif: device-local, applied via CSS vars ── */
-  useEffect(() => { applyBackground(background); }, [background]);
+  /* In Study Café each section's scene replaces the background image. */
+  useEffect(() => { applyBackground(theme === 'cafe' ? null : background); }, [background, theme]);
   const changeBackground = pref => { BackgroundPref.set(pref); setBackground(pref); };
 
   /* ── section cover banners: synced via state.banners, one per main nav section ── */
@@ -10729,6 +11039,17 @@ function App() {
 
   const views = { today:TodayView, notes:NotesView, journal:JournalView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView };
   const View  = views[state.ui.view] || TodayView;
+  const section = views[state.ui.view] ? state.ui.view : 'today';
+  /* The café frame (scene + Ambience) wraps every page in the Study Café theme,
+     and the Student Hub in every theme, as it always had its own look. */
+  const cafeActive = theme === 'cafe' || section === 'student';
+  const viewEl = (
+    <View state={state} update={update} isMobile={isMobile} pom={pom} setPom={setPom}
+      fullView={fullView} setFullView={setFullView}
+      hydrate={hydrate} replaceState={replaceState}
+      theme={theme} changeTheme={changeTheme} glass={glass} changeGlass={changeGlass} background={background} changeBackground={changeBackground}
+      syncStatus={syncStatus} onSync={syncNow} onConnected={handleSyncConnected} flushSave={flushSave}/>
+  );
 
   const notesFullView = isNotesFullView(fullView, state, isMobile);
   /* On mobile, opening a note already goes full-bleed (see the isMobile branch
@@ -10750,22 +11071,21 @@ function App() {
           onSync={syncNow} collapsed={!sidebarOpen} onToggle={()=>setSidebarOpen(v=>!v)}/>
       )}
       <div className="main">
-        {!notesFullView && !mobileNoteOpen && state.ui.view!=='admin'
+        {/* Cover banners belong to the other themes — in Study Café each section's scene replaces them. */}
+        {!notesFullView && !mobileNoteOpen && state.ui.view!=='admin' && theme!=='cafe'
           && !(state.ui.view==='student' && studyCafePrefs(state).scene) && (
           <SectionBanner sectionId={state.ui.view} banner={state.banners?.[state.ui.view]} onChange={v=>changeBanner(state.ui.view,v)} isMobile={isMobile}/>
         )}
         <div style={{flex:1,minHeight:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
-          <View state={state} update={update} isMobile={isMobile} pom={pom} setPom={setPom}
-            fullView={fullView} setFullView={setFullView}
-            hydrate={hydrate} replaceState={replaceState}
-            theme={theme} changeTheme={changeTheme} glass={glass} changeGlass={changeGlass} background={background} changeBackground={changeBackground}
-            syncStatus={syncStatus} onSync={syncNow} onConnected={handleSyncConnected} flushSave={flushSave}/>
+          {cafeActive ? (
+            <CafeFrame state={state} update={update} section={section} isMobile={isMobile}>{viewEl}</CafeFrame>
+          ) : viewEl}
         </div>
       </div>
       {!notesFullView && (
         <MobileNav state={state} update={update} syncStatus={syncStatus}/>
       )}
-      {background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
+      {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
       {installBanner && <InstallBanner/>}
       {ytImportError && (
         <div className="card" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',zIndex:60,padding:'10px 14px',display:'flex',gap:10,alignItems:'center',fontSize:13,color:'var(--danger)'}}>
