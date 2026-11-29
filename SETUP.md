@@ -1,7 +1,31 @@
 # Folio — deployment & setup
 
 Everything except the two steps below deploys automatically when you
-`git push` (Cloudflare Pages builds from the repo; there is no build step).
+`git push` (Cloudflare Pages serves the repo as-is; there is no build step
+on Cloudflare's side).
+
+---
+
+## 0. Editing the app
+
+The app's source is `src/app.jsx`. The page loads the compiled `/app.js`, so
+after any change:
+
+```
+npm install        # once
+npm run build      # src/app.jsx → app.js (esbuild: JSX only, nothing else changes)
+```
+
+and commit **both** files. Also bump `CACHE` in `sw.js` so installed copies
+pick the new version up.
+
+Why it's compiled rather than turned into JS in the browser: the
+Content-Security-Policy in `_headers` allows scripts only from Folio's own
+files (`script-src 'self'`, plus YouTube's player API) — no inline script, no
+`eval`. That's what stops injected HTML from ever running script. In-browser
+Babel needed both, so it had to go (it was also 3 MB to download and run on
+every launch). Don't add inline `<script>` blocks or `onclick="…"` attributes
+to `index.html`; put code in `src/app.jsx` or a file like `boot.js`.
 
 ---
 

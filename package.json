@@ -1,6 +1,10 @@
 {
+  "scripts": {
+    "build": "esbuild src/app.jsx --outfile=app.js --loader:.jsx=jsx --jsx-factory=React.createElement --jsx-fragment=React.Fragment --target=esnext --minify --charset=utf8 --legal-comments=none"
+  },
   "devDependencies": {
-    "wrangler": "^4.98.0"
+    "wrangler": "^4.98.0",
+    "esbuild": "0.27.3"
   },
   "allowScripts": {
     "esbuild@0.27.3": true,

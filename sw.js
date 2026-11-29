@@ -1,4 +1,4 @@
-const CACHE = 'folio-v65';
+const CACHE = 'folio-v67';
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
    localStorage, so the sync token (needed to re-register a subscription with
@@ -58,7 +58,10 @@ const SHELL = [
   '/icons/apple-touch-icon.png',
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
-  '/vendor/babel.min.js',
+  /* the app, compiled ahead of time — no in-browser Babel any more */
+  '/app.js',
+  '/boot.js',
+  '/tw-config.js',
   '/vendor/tailwind.min.js',
   '/vendor/prism-tomorrow.min.css',
   '/vendor/prism.min.js',
