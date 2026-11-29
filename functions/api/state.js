@@ -144,6 +144,29 @@ function mergeStudyLog(a, b) {
   return out;
 }
 
+/* Tag tombstones {tag, deletedAt}: a renamed or deleted tag would otherwise
+   come straight back through the union below from any device that still had
+   it. Latest tombstone per tag wins; pruned after TOMBSTONE_TTL_MS. A
+   tombstoned tag is dropped from the list unless a note, task or journal
+   entry still uses it (items merge per item and decide; the list follows).
+   Mirrors mergeTagTombstones()/liveTagList() in src/app.jsx. */
+function mergeTagTombstones(a, b, now) {
+  const by = new Map();
+  for (const t of [...(a || []), ...(b || [])]) {
+    if (!t || typeof t.tag !== 'string') continue;
+    const cur = by.get(t.tag);
+    if (!cur || (Number(t.deletedAt) || 0) > (Number(cur.deletedAt) || 0)) by.set(t.tag, t);
+  }
+  return [...by.values()].filter(t => now - (Number(t.deletedAt) || 0) <= TOMBSTONE_TTL_MS);
+}
+function liveTagList(tags, tombs, s) {
+  if (!tombs.length) return tags;
+  const used = new Set();
+  for (const key of ['notes', 'tasks', 'journal']) for (const it of s[key] || []) for (const t of it.tags || []) used.add(t);
+  const dead = new Set(tombs.map(t => t.tag));
+  return tags.filter(t => !dead.has(t) || used.has(t));
+}
+
 export function mergeState(existing, incoming, now = Date.now()) {
   /* Catch-all default for any key not handled explicitly below — notably
      kanbanCols, a small rarely-edited array with no per-item timestamps, for
@@ -162,8 +185,12 @@ export function mergeState(existing, incoming, now = Date.now()) {
   /* folders: no tombstones, so keep both sides' entries. */
   out.folders = unionById(existing.folders, incoming.folders);
 
-  /* tags: flat strings with no delete concept — union, matching the client. */
-  out.tags = [...new Set([...(existing.tags || []), ...(incoming.tags || [])])];
+  /* tags: union, matching the client — minus names removed via a tag tombstone
+     that nothing uses any more (see mergeTagTombstones). Runs after the item
+     merges above, since "still used" is judged on the merged items. */
+  const tagTombs = mergeTagTombstones(existing.tagsDeleted, incoming.tagsDeleted, now);
+  if (tagTombs.length || existing.tagsDeleted || incoming.tagsDeleted) out.tagsDeleted = tagTombs;
+  out.tags = liveTagList([...new Set([...(existing.tags || []), ...(incoming.tags || [])])], tagTombs, out);
 
   /* Shallow per-key merges, not whole-object swaps: a device pushing a partial
      or stale settings object (e.g. one recovered from a failed load) must not

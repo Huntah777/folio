@@ -1,0 +1,10687 @@
+/* Folio app source. Compiled to /app.js by `npm run build` (esbuild: JSX →
+   React.createElement, nothing else changed). Edit this file, rebuild, and
+   commit both — the page loads /app.js, so the strict CSP can forbid inline
+   and eval'd script. */
+const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext } = React;
+
+/* ── utils ── */
+const uid = () => Math.random().toString(36).slice(2,9);
+/* Returns fid + all descendant folder IDs (used for nested-folder filtering) */
+const getFolderDescIds = (fid, folders) => {
+  const result = [fid];
+  const add = id => folders.filter(f => f.parentId === id).forEach(f => { result.push(f.id); add(f.id); });
+  add(fid);
+  return result;
+};
+/* Build a tree from flat folder array; each node gets a `children` array */
+const buildFolderTree = folders => {
+  const byParent = {};
+  folders.forEach(f => {
+    const pid = f.parentId || null;
+    if (!byParent[pid]) byParent[pid] = [];
+    byParent[pid].push(f);
+  });
+  const build = pid => (byParent[pid] || []).map(f => ({...f, children: build(f.id)}));
+  return build(null);
+};
+/* Flat sorted list for <select> pickers: [{id, name, depth}] */
+const flattenFolderTree = (nodes, depth = 0) =>
+  nodes.flatMap(n => [{id:n.id, name:n.name, depth, color:n.color, icon:n.icon}, ...flattenFolderTree(n.children, depth+1)]);
+
+const FOLDER_COLORS = [
+  {id:'slate',  hex:'#6B7280'},{id:'red',    hex:'#EF4444'},{id:'orange', hex:'#F97316'},
+  {id:'amber',  hex:'#F59E0B'},{id:'green',  hex:'#22C55E'},{id:'teal',   hex:'#14B8A6'},
+  {id:'sky',    hex:'#0EA5E9'},{id:'violet', hex:'#8B5CF6'},{id:'pink',   hex:'#EC4899'},
+  {id:'rose',   hex:'#F43F5E'},
+];
+const FOLDER_ICON_OPTS = [
+  {id:'none'},
+  {id:'star',     d:'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z'},
+  {id:'heart',    d:'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z'},
+  {id:'home',     d:'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10'},
+  {id:'work',     d:'M20 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zM16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2'},
+  {id:'book',     d:'M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'},
+  {id:'code',     d:'M16 18l6-6-6-6M8 6l-6 6 6 6'},
+  {id:'tag',      d:'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01'},
+  {id:'zap',      d:'M13 2L3 14h9l-1 8 10-12h-9l1-8z'},
+  {id:'globe',    d:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'},
+  {id:'user',     d:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'},
+  {id:'shield',   d:'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'},
+  {id:'music',    d:'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'},
+  {id:'lock',     d:'M19 11H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zM7 11V7a5 5 0 0 1 10 0v4'},
+  {id:'leaf',     d:'M17 8C8 10 5.9 16.17 3.82 22c3.22-1 6.37-2 9.18-4 2.97-2.1 5-5.71 5-9.5C18 7.82 17.5 7 17 8z'},
+  {id:'flag',     d:'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7'},
+];
+const FolderIconSvg = ({color, iconId, size=20}) => {
+  const {hex} = FOLDER_COLORS.find(c=>c.id===color) || FOLDER_COLORS[0];
+  const ic = FOLDER_ICON_OPTS.find(i=>i.id===iconId);
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} style={{flexShrink:0,display:'block'}}>
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" fill={hex}/>
+      <path d="M2 5a2 2 0 0 1 2-2h5l2 3h11v1H2V5z" fill="rgba(255,255,255,0.18)"/>
+      {ic?.d&&<g transform="translate(5.5,7.5) scale(0.54)" fill="none" stroke="rgba(255,255,255,0.95)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={ic.d}/></g>}
+    </svg>
+  );
+};
+/* decode a URI-encoded [url:title|url] token part, tolerating older unencoded values already in storage */
+const decodeUrlPart = s => { try { return decodeURIComponent(s); } catch { return s; } };
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const DAY_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const fmtKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const todayKey = () => fmtKey(new Date());
+const fmtBytes = n => {
+  const b = Number(n) || 0;
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(0) + ' KB';
+  return (b / (1024 * 1024)).toFixed(1) + ' MB';
+};
+const parseKey = s => { const [y,m,d]=s.split('-').map(Number); return new Date(y,m-1,d); };
+/* "Today" / "Tomorrow" / "Sat 30 Aug" instead of 2026-08-30. A due date is
+   read as a distance from now, so the raw ISO string makes you do the
+   subtraction yourself on every row. Overdue is called out by name because
+   it's the one case where the exact date matters less than the fact. */
+/* Markdown source makes a poor preview: "# Title - point" is the syntax
+   showing through, not the note. Strips the marks and collapses whitespace so
+   a card shows the sentence you actually wrote. */
+const notePreview = (body, len = 140) => (body || '')
+  .replace(/```[\s\S]*?```/g, ' [code] ')
+  .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+  .replace(/^\s{0,3}>\s?/gm, '')
+  .replace(/^\s*[-*+]\s+\[[ xX]\]\s*/gm, '')
+  .replace(/^\s*[-*+]\s+/gm, '')
+  .replace(/^\s*\d+\.\s+/gm, '')
+  .replace(/[*_~`]/g, '')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .slice(0, len);
+
+const friendlyDate = key => {
+  if (!key) return '';
+  const diff = Math.round((parseKey(key) - parseKey(todayKey())) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  const d = parseKey(key);
+  const withYear = d.getFullYear() !== new Date().getFullYear();
+  return d.toLocaleDateString('en-GB', { weekday: diff > -7 && diff < 7 ? 'short' : undefined,
+    day:'numeric', month:'short', ...(withYear ? { year:'numeric' } : {}) });
+};
+
+/* ── week helpers (Monday-start) — used by the Journal week view/nav ── */
+/* Monday of the week containing `d`. Date.getDay() is 0=Sun..6=Sat, so Sunday
+   needs a 6-day look-back rather than the usual `1 - day`. */
+function mondayOf(d) {
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff);
+}
+/* The Monday–Sunday range (as 'YYYY-MM-DD' keys) containing dateKey. */
+function weekRangeKeys(dateKey) {
+  const mon = mondayOf(parseKey(dateKey));
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  return { startKey: fmtKey(mon), endKey: fmtKey(sun), mon, sun };
+}
+/* "This week" for the week containing today, otherwise a compact date range —
+   collapsing the month/year when both ends share one, so it doesn't sprawl
+   into "3 Mar 2025 – 9 Mar 2025" for the common case. */
+function weekLabel(startKey, endKey) {
+  if (startKey === weekRangeKeys(todayKey()).startKey) return 'This week';
+  const s = parseKey(startKey), e = parseKey(endKey);
+  const sameMonth = s.getMonth() === e.getMonth() && s.getFullYear() === e.getFullYear();
+  const sameYear  = s.getFullYear() === e.getFullYear();
+  const dayOnly   = d => d.toLocaleDateString('en-GB', { day:'numeric' });
+  const dayMonth  = d => d.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+  const full      = d => d.toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' });
+  if (sameMonth) return `${dayOnly(s)}–${full(e)}`;
+  if (sameYear)  return `${dayMonth(s)} – ${full(e)}`;
+  return `${full(s)} – ${full(e)}`;
+}
+
+/* Parses a typed DD/MM/YYYY (day first, matching the en-GB formatting used
+   throughout the app) into a Date, or null if it isn't one. Separator is
+   flexible (/, -, or .) and day/month accept one or two digits, but the
+   rollover check is what actually matters: `new Date(1999,1,30)` doesn't
+   throw, it silently becomes March 2nd, which would otherwise send someone
+   who mistypes a date to a different day than the one they typed. */
+function parseTypedDateDMY(str) {
+  const m = String(str).trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (!m) return null;
+  const d = Number(m[1]), mo = Number(m[2]);
+  let y = Number(m[3]);
+  if (m[3].length === 2) y += y < 50 ? 2000 : 1900; // '99' -> 1999, '25' -> 2025
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return dt;
+}
+
+/* ── security ── */
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024; /* 2 MB per uploaded image */
+const MAX_PDF_BYTES   = 25 * 1024 * 1024; /* 25 MB per PDF — matches /api/files */
+/* Extracted text lands in the note body, which syncs inside the 5 MB state
+   blob shared by the entire app. A long book would swallow that budget on its
+   own, so the extraction is truncated and the note says so. */
+const MAX_PDF_TEXT    = 200 * 1024;
+const safeHttpUrl = url => {
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const u = new URL(url.trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.href;
+  } catch { return null; }
+};
+const safeImageSrc = src => {
+  if (!src || typeof src !== 'string') return null;
+  const s = src.trim();
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/i.test(s)) return s;
+  return safeHttpUrl(s);
+};
+/* A CSS url() for an image: only http(s) or data:image, with anything that
+   could close the quoted string escaped. null when the address isn't usable. */
+const cssUrl = src => {
+  const s = safeImageSrc(src);
+  return s ? `url("${s.replace(/["\\\n\r]/g, encodeURIComponent)}")` : null;
+};
+/* Links typed by hand ("example.com") get https:// rather than being refused;
+   anything that isn't http(s) after that — javascript:, data:… — is dropped. */
+const safeTypedUrl = url => {
+  if (!url || typeof url !== 'string' || !url.trim()) return null;
+  const u = url.trim();
+  return safeHttpUrl(/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : 'https://' + u.replace(/^\/+/, ''));
+};
+
+/* ── markdown renderer ── */
+function escH(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function inlineMd(raw) {
+  let s = escH(raw);
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/__(.+?)__/g, '<strong>$1</strong>');
+  s = s.replace(/\*([^\s*\n][^*\n]*?)\*/g, '<em>$1</em>');
+  s = s.replace(/_([^\s_\n][^_\n]*?)_/g, '<em>$1</em>');
+  s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
+  return s;
+}
+function renderMd(text) {
+  if (!text || !text.trim()) return '';
+  const lines = text.split('\n');
+  const out = []; let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    if (/^### /.test(ln)) { out.push('<h3 class="md-h3">'+inlineMd(ln.slice(4))+'</h3>'); i++; continue; }
+    if (/^## /.test(ln))  { out.push('<h2 class="md-h2">'+inlineMd(ln.slice(3))+'</h2>'); i++; continue; }
+    if (/^# /.test(ln))   { out.push('<h1 class="md-h1">'+inlineMd(ln.slice(2))+'</h1>'); i++; continue; }
+    if (/^---+\s*$/.test(ln)) { out.push('<hr class="md-hr">'); i++; continue; }
+    if (/^> /.test(ln)) { out.push('<blockquote class="md-quote">'+inlineMd(ln.slice(2))+'</blockquote>'); i++; continue; }
+    if (/^\s*[-*] /.test(ln)) {
+      out.push('<ul class="md-ul">');
+      while (i < lines.length && /^\s*[-*] /.test(lines[i])) {
+        const lm = lines[i].match(/^(\s*)[-*] (\[x\] |\[ \] )?(.*)/i);
+        if (!lm) { i++; break; }
+        const depth = Math.floor(lm[1].length / 2);
+        const isDone = lm[2] && /x/i.test(lm[2]);
+        const isTodo = !!lm[2];
+        const body = inlineMd(lm[3]);
+        if (isTodo) {
+          out.push(`<li class="md-todo" style="padding-left:${depth*16}px"><span class="tick${isDone?' on':''}" style="flex-shrink:0;margin-top:3px">${isDone?'<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>':''}</span><span style="${isDone?'text-decoration:line-through;color:var(--text-muted)':'color:var(--text-quaternary)'}">${body}</span></li>`);
+        } else {
+          out.push(`<li class="md-li" style="padding-left:${depth*16}px"><span class="md-bullet">●</span><span>${body}</span></li>`);
+        }
+        i++;
+      }
+      out.push('</ul>');
+      continue;
+    }
+    if (!ln.trim()) { out.push('<div class="md-gap"></div>'); i++; continue; }
+    out.push('<p class="md-p">'+inlineMd(ln)+'</p>');
+    i++;
+  }
+  return out.join('');
+}
+
+/* ── push notification constants ── */
+const VAPID_PUBLIC_KEY  = 'BMg79Dc4KgbVAa253omi5oER5VpB3ErcDnjaR5lgmIinGMVlUpe4-LUgfuQrTb9a3urAaLnDZgQ_vtE4OvVLcPA';
+
+function vapidKeyBytes() {
+  const pad = VAPID_PUBLIC_KEY.length % 4;
+  const b64 = (pad ? VAPID_PUBLIC_KEY + '='.repeat(4 - pad) : VAPID_PUBLIC_KEY)
+    .replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+/* A service worker has no localStorage, but it needs the sync token to
+   re-register a subscription from `pushsubscriptionchange` — which can fire
+   with no window ever open. CacheStorage is the one thing both contexts can
+   read/write, so the token is mirrored there any time it changes, plus once
+   on every app launch to back-fill devices that connected before this
+   existed. Mirror of AUTH_CACHE/AUTH_KEY in sw.js — keep both in sync. */
+const AUTH_CACHE = 'folio-auth';
+const AUTH_KEY   = '/__auth_token';
+async function mirrorTokenToSW(token) {
+  try {
+    const cache = await caches.open(AUTH_CACHE);
+    if (token) await cache.put(AUTH_KEY, new Response(token));
+    else await cache.delete(AUTH_KEY);
+  } catch {}
+}
+
+/* Written by sw.js every time it actually fires a notification (push or
+   local timer) — read-only from this side. A CacheStorage entry rather than
+   anything server-side because it needs to capture notifications delivered
+   with no window open, and it's purely a per-device diagnostic, not data
+   worth syncing. Mirror of NOTIF_LOG_CACHE/NOTIF_LOG_KEY in sw.js. */
+const NOTIF_LOG_CACHE = 'folio-notif-log';
+const NOTIF_LOG_KEY   = '/__notif_log';
+async function readNotificationLog() {
+  try {
+    const cache = await caches.open(NOTIF_LOG_CACHE);
+    const res = await cache.match(NOTIF_LOG_KEY);
+    return res ? await res.json() : [];
+  } catch { return []; }
+}
+
+/* ── notification scheduling (meetings + salah unified) ──
+   This builds the LOCAL, in-page schedule only: the service worker's setTimeout
+   timers, which fire while the app is actually open and give sub-minute
+   accuracy. Background delivery is not driven from here — the cron Worker
+   re-derives the same plan from the synced state row every minute (see
+   push-worker/src/index.js) so notifications keep arriving on every device
+   even when the app hasn't been opened for weeks. The two produce identical
+   notification ids on purpose, so a locally-timed alert and a pushed one
+   collapse onto the same tag instead of buzzing twice. */
+async function buildSchedule(meetings, salah) {
+  const now = Date.now();
+  const checkDays = Array.from({ length: 14 }, (_, i) => new Date(now + i * 86400000));
+  const OFFSETS = [[15, '15 min'], [5, '5 min']];
+
+  // Build a flat event list — meetings and salah treated identically
+  const events = [];
+
+  for (const m of meetings) {
+    const [h, min] = (m.time || '00:00').split(':').map(Number);
+    for (const day of checkDays) {
+      if (!occursOnDay(m, day)) continue;
+      const dt = new Date(day); dt.setHours(h, min, 0, 0);
+      events.push({ id: `meeting-${m.id}-${fmtKey(day)}`, title: m.title, sub: m.attendees || '', at: dt.getTime(), type: 'meeting' });
+    }
+  }
+
+  /* salah.notify === false mutes prayer alerts while the times stay on screen. */
+  if (salah?.enabled && salah.lat != null && salah.notify !== false) {
+    /* The 14-day window spans at most two months, so this is one or two
+       requests — and normally zero, since the month is already cached. It used
+       to be 14 separate per-day calls every time the schedule was rebuilt. */
+    const months = [...new Set(checkDays.map(d => fmtKey(d).slice(0, 7)))];
+    const loaded = await Promise.all(
+      months.map(mKey => loadSalahMonth(`${mKey}-01`, salah).catch(() => null))
+    );
+    const days = Object.assign({}, ...loaded.map(r => r?.days || {}));
+    checkDays.forEach((day) => {
+      const pt = salahDayFrom(days, fmtKey(day), salah); if (!pt) return;
+      for (const p of PRAYER_NAMES) {
+        if (salah.prayers?.[p] === false) continue;
+        const t = pt[p]; if (!t || t === '--:--') continue;
+        const [h, min] = t.split(':').map(Number);
+        const dt = new Date(day); dt.setHours(h, min, 0, 0);
+        events.push({ id: `salah-${p}-${fmtKey(day)}`, title: PRAYER_LABELS[p], sub: '', at: dt.getTime(), type: 'salah', prayer: p });
+      }
+    });
+  }
+
+  // Single loop: reminders + at-time for every event
+  const notifications = [];
+  for (const evt of events) {
+    for (const [offset, label] of OFFSETS) {
+      const fireAt = evt.at - offset * 60 * 1000;
+      if (fireAt > now) notifications.push({
+        id: `${evt.id}-${offset}`,
+        title: evt.title,
+        body: `In ${label}${evt.sub ? ' · ' + evt.sub : ''}`,
+        fireAt, type: evt.type,
+        ...(evt.prayer ? { prayer: evt.prayer } : {}),
+      });
+    }
+    if (evt.at > now) notifications.push({
+      id: `${evt.id}-0`,
+      title: evt.title,
+      body: evt.type === 'salah' ? 'Prayer time' : `Starting now${evt.sub ? ' · ' + evt.sub : ''}`,
+      fireAt: evt.at,
+      type: evt.type === 'salah' ? 'salah_athan' : 'meeting',
+      ...(evt.prayer ? { prayer: evt.prayer } : {}),
+    });
+  }
+
+  return notifications;
+}
+
+/* True if an existing subscription was created under the VAPID key this build
+   still uses. A subscription tied to a stale key (e.g. the key was rotated
+   server-side) otherwise just sits there looking healthy while every push to
+   it silently fails — there's no browser-side error for that. */
+function subMatchesVapidKey(sub) {
+  const key = sub?.options?.applicationServerKey;
+  if (!key) return false;
+  const a = new Uint8Array(key);
+  const b = vapidKeyBytes();
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/* Registers this device's push subscription with the server. Registration is
+   ALL the client does now — the server derives what to send. Re-running this
+   is cheap and also refreshes `updated_at`, which is the liveness signal the
+   worker's stale-subscription cleanup relies on, so a device that's genuinely
+   in use is never garbage-collected. */
+async function registerPush() {
+  try {
+    const token = localStorage.getItem('folio_token');
+    if (!token || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !subMatchesVapidKey(sub)) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKeyBytes(),
+      });
+    }
+    const res = await fetch('/api/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function activatePush() {
+  return registerPush();
+}
+
+async function scheduleNotifications(state) {
+  /* Local timers for while the page is open… */
+  if (('Notification' in window) && Notification.permission === 'granted' && navigator.serviceWorker?.controller) {
+    const schedule = await buildSchedule(state?.meetings || [], state?.salah);
+    navigator.serviceWorker.controller.postMessage({ type: 'SCHEDULE_NOTIFICATIONS', notifications: schedule });
+  }
+  /* …and make sure the server still knows about this device. */
+  registerPush();
+}
+
+/* Routes an immediate notification through the SW so it works on iOS PWA where
+   new Notification() is blocked and the controller may be null on first load. */
+async function showNotificationViaSW(title, body, tag) {
+  const ctrl = navigator.serviceWorker?.controller;
+  const t = tag || 'folio';
+  if (ctrl) {
+    ctrl.postMessage({ type: 'SHOW_NOTIFICATION', title, body: body || '', tag: t });
+    return true;
+  }
+  const reg = await navigator.serviceWorker?.ready.catch(() => null);
+  if (!reg?.showNotification) return false;
+  await reg.showNotification(title, {
+    body: body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
+    tag: t, renotify: true, vibrate: [200, 100, 200],
+  });
+  return true;
+}
+
+/* ── storage + sync ── */
+const STORE     = 'folio_v1';
+const TOKEN_KEY = 'folio_token';
+const ENDPOINT  = '/api/state';
+/* Upper bound on how long a {lazy:true} update (see App's update) may sit
+   unsynced. localStorage has it immediately either way. */
+const LAZY_SAVE_MS = 20000;
+
+/* The server merges every PUT into the stored blob (functions/api/state.js), so
+   a save can no longer clobber another device's concurrent edit. This client
+   still merges too — on load, to reconcile the offline cache against remote. */
+const Sync = {
+  _etag: null,       /* last seen server version, for conditional GETs */
+  getToken() { try { const t = localStorage.getItem(TOKEN_KEY); return t ? t.trim() : null; } catch { return null; } },
+  /* Changing the token can point at a different store, so drop the cached
+     version with it — otherwise a stale If-None-Match could draw a 304 for
+     state this client has never actually seen. */
+  setToken(t) {
+    this._etag = null;
+    try { const v = t ? String(t).trim() : ''; v ? localStorage.setItem(TOKEN_KEY,v) : localStorage.removeItem(TOKEN_KEY); mirrorTokenToSW(v || null); } catch {}
+  },
+  configured() { return !!this.getToken(); },
+  /* Returns null when the server reports the state is unchanged (304), so a
+     foreground wake on an idle account costs one tiny request instead of
+     re-downloading (and re-applying) megabytes of notes on mobile data. */
+  async load({ conditional = false } = {}) {
+    const token = this.getToken();
+    if (!token) throw new Error('NO_TOKEN');
+    const headers = { Authorization:`Bearer ${token}` };
+    if (conditional && this._etag) headers['If-None-Match'] = this._etag;
+    const r = await fetch(ENDPOINT, { headers, cache: 'no-store' });
+    if (r.status === 401) throw new Error('UNAUTHORIZED');
+    if (r.status === 304) return null;
+    if (!r.ok) throw new Error(`HTTP_${r.status}`);
+    this._etag = r.headers.get('ETag') || this._etag;
+    return r.json();
+  },
+  /* wantMerged asks the server to echo the merged blob back. Worth it on an
+     explicit sync (it folds in whatever another device wrote without a second
+     round-trip); wasteful on the routine debounced save, which would otherwise
+     re-download every note-with-image on every keystroke pause. */
+  async save(state, opts={}) {
+    const token = this.getToken();
+    if (!token) throw new Error('NO_TOKEN');
+    const url = ENDPOINT + (opts.wantMerged ? '?return=merged' : '');
+    const r = await fetch(url, {
+      method: 'PUT',
+      headers: { Authorization:`Bearer ${token}`, 'Content-Type':'application/json' },
+      body: JSON.stringify(state),
+      ...(opts.keepalive ? { keepalive: true } : {}),
+    });
+    if (r.status === 401) throw new Error('UNAUTHORIZED');
+    if (!r.ok) throw new Error(`HTTP_${r.status}`);
+    /* Track the version we just created so the next conditional GET is accurate. */
+    this._etag = r.headers.get('ETag') || this._etag;
+    return r.json().catch(()=>({}));
+  },
+};
+
+const Cache = {
+  read() { try { const v=localStorage.getItem(STORE); return v?JSON.parse(v):null; } catch { return null; } },
+  write(s) { try { localStorage.setItem(STORE,JSON.stringify(s)); } catch {} },
+};
+
+/* ── binary attachments (R2 via /api/files) ──
+   Notes carry only { id, key, name, size, type } — the bytes live in R2 and
+   never enter the synced state blob. Downloads are fetched with the sync
+   token and handed to the viewer as a blob: URL, because an <iframe>/<embed>
+   src cannot carry an Authorization header. */
+const Files = {
+  _urls: new Map(),   /* key → blob: URL, so re-opening a note doesn't refetch */
+
+  async upload(file) {
+    const token = Sync.getToken();
+    if (!token) throw new Error('NO_TOKEN');
+    const r = await fetch('/api/files', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': file.type || 'application/pdf',
+        'X-File-Name': encodeURIComponent(file.name || 'document.pdf'),
+      },
+      body: file,
+    });
+    if (r.status === 401) throw new Error('UNAUTHORIZED');
+    if (r.status === 501) throw new Error('NO_BUCKET');
+    if (!r.ok) {
+      const msg = await r.json().then(d => d.error).catch(() => null);
+      throw new Error(msg || `HTTP_${r.status}`);
+    }
+    return r.json();
+  },
+
+  /* Returns a blob: URL for the stored object, cached per key. */
+  async url(key) {
+    if (this._urls.has(key)) return this._urls.get(key);
+    const token = Sync.getToken();
+    if (!token) throw new Error('NO_TOKEN');
+    const id = String(key).replace(/^f\//, '');
+    const r = await fetch(`/api/files/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (r.status === 401) throw new Error('UNAUTHORIZED');
+    if (!r.ok) throw new Error(`HTTP_${r.status}`);
+    const url = URL.createObjectURL(await r.blob());
+    this._urls.set(key, url);
+    return url;
+  },
+
+  async remove(key) {
+    const token = Sync.getToken();
+    if (!token || !key) return;
+    const id = String(key).replace(/^f\//, '');
+    const cached = this._urls.get(key);
+    if (cached) { URL.revokeObjectURL(cached); this._urls.delete(key); }
+    try {
+      await fetch(`/api/files/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    } catch {}
+  },
+};
+
+/* ── pdf.js ──
+   Loaded from /vendor so the PWA keeps working offline. Deliberately left out
+   of the service worker's precache SHELL: it's ~1.4 MB and would slow every
+   cold start for a feature most sessions never touch. The runtime cache-first
+   handler picks it up the first time a PDF is actually opened. */
+/* ── mermaid ──
+   Vendored (3.3 MB) so diagrams still render offline in the PWA, and lazy-
+   loaded for the same reason pdf.js is: most sessions never open a note with a
+   diagram in it, so it stays out of the service worker's precache SHELL and is
+   fetched the first time one is actually rendered. */
+let _mermaid = null;
+function mermaidLib() {
+  if (_mermaid) return _mermaid;
+  _mermaid = new Promise((resolve, reject) => {
+    if (window.mermaid) return resolve(window.mermaid);
+    const s = document.createElement('script');
+    s.src = '/vendor/mermaid.min.js';
+    s.onload = () => window.mermaid ? resolve(window.mermaid) : reject(new Error('mermaid failed to load'));
+    s.onerror = () => reject(new Error('mermaid failed to load'));
+    document.head.appendChild(s);
+  });
+  return _mermaid;
+}
+
+/* Render one diagram to SVG. securityLevel 'strict' matters even though the
+   content is your own: it sanitises HTML in labels and disables click
+   directives, so a diagram pasted from somewhere else can't inject markup. */
+async function renderMermaid(code, id) {
+  const m = await mermaidLib();
+  m.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    theme: document.documentElement.dataset.theme === 'ghibli' ? 'default' : 'dark',
+    fontFamily: 'Manrope, sans-serif',
+  });
+  const { svg } = await m.render(id, code);
+  return svg;
+}
+
+let _pdfjs = null;
+function pdfjs() {
+  if (_pdfjs) return _pdfjs;
+  _pdfjs = new Promise((resolve, reject) => {
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.js';
+      return resolve(window.pdfjsLib);
+    }
+    const s = document.createElement('script');
+    s.src = '/vendor/pdf.min.js';
+    s.onload = () => {
+      if (!window.pdfjsLib) return reject(new Error('pdf.js failed to load'));
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.js';
+      resolve(window.pdfjsLib);
+    };
+    s.onerror = () => reject(new Error('pdf.js failed to load'));
+    document.head.appendChild(s);
+  });
+  return _pdfjs;
+}
+
+/* Deleting a note must also drop its attachments from R2, or the bucket
+   accumulates orphans no UI can ever reach again. Best-effort by design: a
+   failed cleanup should never block the delete the user asked for. */
+const purgeNoteFiles = (notes, ids) => {
+  const set = ids instanceof Set ? ids : new Set([ids]);
+  for (const n of notes || []) {
+    if (!set.has(n.id)) continue;
+    for (const f of n.files || []) Files.remove(f.key);
+    /* Recording audio lives in R2 too (a list of segment objects). */
+    for (const m of n.media || []) for (const p of m.parts || []) Files.remove(p.key);
+  }
+};
+
+/* Upload failures are worth naming precisely — "upload failed" would hide the
+   one cause the user can actually fix (no bucket bound yet). */
+const pdfErrorLabel = (err) => {
+  const m = err?.message;
+  if (m === 'NO_BUCKET')     return 'PDF storage not set up yet — create the R2 bucket (see README)';
+  if (m === 'UNAUTHORIZED')  return 'Not authorised — check your sync token';
+  if (m === 'NO_TOKEN')      return 'Set up sync first — PDFs are stored in your Cloudflare account';
+  return m || 'Upload failed';
+};
+
+/* Pull the text out of a PDF for search. Page breaks are kept as headings so
+   a long extraction stays navigable once it's in the note body. */
+async function extractPdfText(data, onProgress) {
+  const lib = await pdfjs();
+  /* getDocument consumes (detaches) the buffer it's given, so hand it a copy —
+     the same bytes are also uploaded and rendered. */
+  /* isEvalSupported:false — pdf.js 3.x can be made to run script from a crafted
+     PDF's font data when it's allowed to eval (CVE-2024-4367). */
+  const doc = await lib.getDocument({ data: data.slice(0), isEvalSupported: false }).promise;
+  const out = [];
+  let total = 0, truncated = false;
+  for (let p = 1; p <= doc.numPages; p++) {
+    onProgress?.(p, doc.numPages);
+    const page = await doc.getPage(p);
+    const content = await page.getTextContent();
+    const text = content.items.map(i => i.str).join(' ').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const chunk = `\n\n## Page ${p}\n\n${text}`;
+    if (total + chunk.length > MAX_PDF_TEXT) { truncated = true; break; }
+    out.push(chunk);
+    total += chunk.length;
+  }
+  try { await doc.destroy(); } catch {}
+  return {
+    text: out.join('').trim(),
+    pages: doc.numPages,
+    truncated,
+  };
+}
+
+/* ── note text ── */
+/* The note-body parser used by NoteEditor for rendering. Same marker grammar as rebuildBody. */
+function parseBody(body) {
+  const parts = []; const rest = body || '';
+  const re = /```(\w+)?\n([\s\S]*?)```|\[url:(.*?)\|(.*?)\]|\[img:([^\]]+)\]|\[pdf:([^\]]+)\]/g; let m; let last = 0;
+  while ((m = re.exec(rest)) !== null) {
+    if (m.index > last) parts.push({ type:'text', content:rest.slice(last, m.index) });
+    if (m[0].startsWith('```'))
+      parts.push({ type:'code', lang:m[1] || 'plaintext', content:m[2].replace(/\n$/, '') });
+    else if (m[5] !== undefined)
+      parts.push({ type:'image', id:m[5] });
+    else if (m[6] !== undefined)
+      parts.push({ type:'pdf', id:m[6] });
+    else
+      parts.push({ type:'link', title:decodeUrlPart(m[3] || ''), url:decodeUrlPart(m[4] || '') });
+    last = m.index + m[0].length;
+  }
+  if (last < rest.length) parts.push({ type:'text', content:rest.slice(last) });
+  if (!parts.length) return [{ type:'text', content:'' }];
+  if (parts[0].type !== 'text') parts.unshift({ type:'text', content:'' });
+  if (parts[parts.length - 1].type !== 'text') parts.push({ type:'text', content:'' });
+  return parts;
+}
+
+const _attachmentText = new Map();   /* R2 key → extracted text, per session */
+async function attachmentText(f) {
+  if (_attachmentText.has(f.key)) return _attachmentText.get(f.key);
+  const url = await Files.url(f.key);
+  const blob = await (await fetch(url)).blob();
+  const text = f.type === 'application/pdf'
+    ? (await extractPdfText(await blob.arrayBuffer())).text
+    : await blob.text();
+  _attachmentText.set(f.key, text);
+  return text;
+}
+
+/* Strip a WebVTT / SRT caption file (e.g. YouTube "Show transcript" or a
+   downloaded .vtt) down to its spoken text. */
+function captionsToText(raw) {
+  return String(raw || '')
+    .replace(/^WEBVTT.*$/m, '')
+    .split(/\r?\n/)
+    .filter(l => !/^\s*\d+\s*$/.test(l) && !/-->/.test(l) && !/^(NOTE|STYLE|Kind:|Language:)/.test(l.trim()))
+    .map(l => l.replace(/<[^>]+>/g, '').replace(/^\s*\d{1,2}:\d{2}(:\d{2})?\s*/, '').trim())
+    .filter(Boolean)
+    .filter((l, i, a) => l !== a[i - 1])
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+/* ── media: transcripts with timestamps, YouTube links, saving a source ──
+   A transcript is stored as plain text, one phrase per line, each optionally
+   prefixed "[m:ss]" or "[h:mm:ss]". That one format is what clicking a line
+   to seek uses and what a human sees in the note — no JSON sidecar to keep
+   in step. */
+const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+function parseYouTubeId(input) {
+  const s = String(input || '').trim();
+  if (YT_ID_RE.test(s)) return s;
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { return null; }
+  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    if (u.pathname === '/watch') id = u.searchParams.get('v');
+    else { const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([^/?]+)/); if (m) id = m[1]; }
+  }
+  return id && YT_ID_RE.test(id) ? id : null;
+}
+
+const fmtClock = sec => {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+};
+const clockToSec = c => String(c).split(':').reduce((a, p) => a * 60 + (+p), 0);
+const STAMP_LINE = /^\[(\d{1,2}(?::\d{2}){1,2})\][ \t]*(.*)$/;
+
+const formatTranscript = lines =>
+  lines.map(l => l.t == null ? l.text : `[${fmtClock(l.t)}] ${l.text}`).join('\n');
+const parseTranscript = text => String(text || '').split(/\r?\n/).map(l => {
+  const m = l.match(STAMP_LINE);
+  return m ? { t: clockToSec(m[1]), text: m[2] } : { t: null, text: l };
+}).filter(l => l.text.trim());
+
+/* Pasted text → [{t, text}]. Understands: WebVTT/SRT caption files; the
+   transcript panel copied from YouTube (a timestamp on its own line, or
+   "0:12 text" on one line); and plain text, which keeps its own lines. */
+function parsePastedTranscript(raw) {
+  const src = String(raw || '').replace(/\r/g, '');
+  if (/-->/.test(src)) {
+    const lines = [];
+    for (const block of src.split(/\n{2,}/)) {
+      const ls = block.split('\n');
+      const i = ls.findIndex(l => /-->/.test(l));
+      if (i < 0) continue;
+      const m = ls[i].match(/(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,]\d+)?\s*-->/);
+      if (!m) continue;
+      const text = ls.slice(i + 1).join(' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      if (text) lines.push({ t: (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]), text });
+    }
+    /* YouTube auto-captions repeat the previous cue. */
+    return lines.filter((l, i, a) => !i || l.text !== a[i - 1].text);
+  }
+  const STAMP = /^(\d{1,2}(?::\d{2}){1,2})$/, INLINE = /^(\d{1,2}(?::\d{2}){1,2})\s+(\S.*)$/;
+  const timed = [];
+  let t = null, buf = [];
+  const flush = () => { if (buf.length) { timed.push({ t, text: buf.join(' ').replace(/\s+/g, ' ').trim() }); buf = []; } };
+  for (const rawLine of src.split('\n')) {
+    const l = rawLine.trim();
+    if (!l) continue;
+    let m;
+    if ((m = l.match(STAMP))) { flush(); t = clockToSec(m[1]); }
+    else if ((m = l.match(INLINE))) { flush(); t = clockToSec(m[1]); buf.push(m[2]); }
+    else buf.push(l);
+  }
+  flush();
+  if (timed.some(l => l.t != null)) return timed.filter(l => l.text);
+  return src.split('\n').map(l => ({ t: null, text: l.trim() })).filter(l => l.text);
+}
+
+/* Which transcript file belongs to a media item. New items carry the key of the
+   transcript saved with them; notes made before that (or a lone transcript)
+   fall back to the note's first text file — unless some item is keyed, in which
+   case an unkeyed one has no transcript rather than borrowing another's. */
+function mediaTranscriptFile(note, item) {
+  const files = (note?.files || []).filter(f => f.type === 'text/plain');
+  if (item?.transcriptKey) return files.find(f => f.key === item.transcriptKey) || null;
+  return (note?.media || []).some(m => m.transcriptKey) ? null : (files[0] || null);
+}
+
+const fileSafe = s => (String(s || '').replace(/[^\w\- ]+/g, '').trim() || 'transcript').slice(0, 80);
+
+/* The transcript lives in R2 as text/plain — an hour of speech is ~50 KB,
+   too much to keep in the synced blob. */
+async function uploadTranscriptFile(title, lines) {
+  const transcript = formatTranscript(lines);
+  const meta = await Files.upload(new File([transcript], `${fileSafe(title)}.txt`, { type:'text/plain' }));
+  _attachmentText.set(meta.key, transcript);
+  return { id: uid(), key: meta.key, name: meta.name, size: meta.size, type:'text/plain', uploadedAt: Date.now() };
+}
+
+/* A source (recording, video, captions) becomes a note. `media` items
+   ({kind:'audio'|'youtube', …}) are what the floating player plays. Falls
+   back to the note body when R2 isn't set up. */
+async function createTranscriptNote({ update, title, lines = [], folderId = null, emoji = '🎙️', media = [] }) {
+  const now = Date.now();
+  const note = { id: uid(), emoji, title: title || 'Lecture', body:'', tags:[], links:[], images:[], files:[], media, folderId, created: now, updated: now };
+  if (lines.length) {
+    try {
+      note.files = [await uploadTranscriptFile(title, lines)];
+      note.media = note.media.map(m => ({ ...m, transcriptKey: note.files[0].key }));
+    } catch {
+      note.body = `## Transcript\n\n${formatTranscript(lines)}`;
+    }
+  }
+  update('notes', prev => [note, ...prev]);
+  return note;
+}
+
+/* ── per-item last-write-wins merge with soft-delete tombstones ──
+   Used for notes/tasks/meetings/journal during sync merges. For every id seen in any
+   of the four inputs, whichever has the LATEST timestamp wins: a newer edit beats an
+   older tombstone (so editing something after an unaware device deleted it effectively
+   undeletes it — expected last-write-wins behavior, not a bug), and a newer tombstone
+   beats an older edit (so a delete that's genuinely the most recent action sticks).
+   Tombstones older than TOMBSTONE_TTL_MS are pruned so they don't grow unbounded. */
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+function mergeById(localItems, remoteItems, localTombstones, remoteTombstones) {
+  const winners = new Map();
+  const consider = (id, ts, kind, value) => {
+    const cur = winners.get(id);
+    if (!cur || ts >= cur.ts) winners.set(id, { ts, kind, value }); // local wins exact ties (processed 2nd)
+  };
+  (remoteItems||[]).forEach(it => consider(it.id, it.updated||0, 'item', it));
+  (localItems||[]).forEach(it => consider(it.id, it.updated||0, 'item', it));
+  (remoteTombstones||[]).forEach(t => consider(t.id, t.deletedAt||0, 'tomb', t));
+  (localTombstones||[]).forEach(t => consider(t.id, t.deletedAt||0, 'tomb', t));
+  const items = [], tombstones = [];
+  const now = Date.now();
+  for (const w of winners.values()) {
+    if (w.kind === 'item') items.push(w.value);
+    else if (now - (w.value.deletedAt||0) <= TOMBSTONE_TTL_MS) tombstones.push(w.value);
+  }
+  return { items, tombstones };
+}
+
+/* ── tags: rename / remove, and keeping a removed name gone across devices ──
+   The tag list is union-merged (client and server), so a renamed or deleted
+   tag would come straight back from any device that still had it. A removal
+   leaves a tombstone {tag, deletedAt}; a merged list drops a tombstoned tag
+   unless a note, task or journal entry still uses it — the items merge per
+   item and decide, the list follows. Mirrors functions/api/state.js. */
+function mergeTagTombstones(a, b, now = Date.now()) {
+  const by = new Map();
+  for (const t of [...(a || []), ...(b || [])]) {
+    if (!t || typeof t.tag !== 'string') continue;
+    const cur = by.get(t.tag);
+    if (!cur || (Number(t.deletedAt) || 0) > (Number(cur.deletedAt) || 0)) by.set(t.tag, t);
+  }
+  return [...by.values()].filter(t => now - (Number(t.deletedAt) || 0) <= TOMBSTONE_TTL_MS);
+}
+function liveTagList(tags, tombs, s) {
+  if (!tombs.length) return tags;
+  const used = new Set();
+  for (const key of ['notes', 'tasks', 'journal']) for (const it of s[key] || []) for (const t of it.tags || []) used.add(t);
+  const dead = new Set(tombs.map(t => t.tag));
+  return tags.filter(t => !dead.has(t) || used.has(t));
+}
+/* Tag text as the tag editor makes it: "#", no spaces. */
+const normTag = raw => {
+  const t = String(raw || '').trim().replace(/^#+/, '').trim().replace(/\s+/g, '-');
+  return t ? '#' + t : null;
+};
+/* Rename `from` to `to` everywhere (or remove it when `to` is null). Changed
+   items get updated + 1 rather than now: enough to win the per-item merge over
+   copies that haven't seen the change, without reshuffling "recently edited". */
+function retagEverywhere(state, update, from, to) {
+  const swap = tags => [...new Set((tags || []).flatMap(t => t === from ? (to ? [to] : []) : [t]))];
+  ['notes', 'tasks', 'journal'].forEach(key => update(key, prev => (prev || []).map(it =>
+    (it.tags || []).includes(from) ? { ...it, tags:swap(it.tags), updated:(Number(it.updated) || 0) + 1 } : it)));
+  update('tags', prev => swap(prev));
+  update('tagsDeleted', prev => [
+    ...(prev || []).filter(d => d.tag !== from && d.tag !== to),
+    { tag:from, deletedAt:Date.now() },
+  ]);
+  if (state.ui.filterTag === from) update('ui', ui => ({ ...ui, filterTag:to || '' }));
+}
+
+/* Collections that carry soft-delete tombstones — see mergeById above. */
+const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses'];
+
+/* Restoring a full-state backup (Admin → Data → Import) is a deliberate
+   "make the app look like this snapshot" action, unlike a routine sync merge
+   where absence never means delete (a device just hasn't heard about the
+   item yet). Anything the imported snapshot dropped needs an explicit
+   tombstone here, or it would simply survive the next sync merge instead of
+   propagating as a delete — the exact resurrection bug c76ba11 already fixed
+   for normal deletes. */
+function tombMissing(prevState, nextState) {
+  const now = Date.now();
+  const out = { ...nextState };
+  TOMBSTONE_COLLECTIONS.forEach(key => {
+    const tKey = key + 'Deleted';
+    const nextIds = new Set((nextState[key]||[]).map(x=>x.id));
+    const missing = (prevState[key]||[]).filter(x=>!nextIds.has(x.id));
+    if (!missing.length) return;
+    out[tKey] = [...(nextState[tKey]||[]), ...missing.map(x=>({id:x.id, deletedAt:now}))];
+  });
+  return out;
+}
+
+/* ── themes (device-local — never synced through Sync/Cache/SEED) ── */
+const THEME_KEY = 'folio_theme';
+const THEMES = {
+  cafe:   { label:'Study Café',  swatch:['#1d1510','#f5ead7','#a8642f'] },
+  dark:   { label:'Dark',        swatch:['#0a0a0b','#17171b','#818cf8'] },
+  ghibli: { label:'Ghibli Café', swatch:['#f2e4c9','#fbf3e2','#7a9e6f'] },
+};
+const DEFAULT_THEME = 'cafe';
+const ThemePref = {
+  get() { try { const t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : DEFAULT_THEME; } catch { return DEFAULT_THEME; } },
+  set(id) { try { localStorage.setItem(THEME_KEY, THEMES[id] ? id : DEFAULT_THEME); } catch {} },
+};
+/* Study Café became the default look. Devices that already had a theme saved
+   (most often the old default, Dark) are switched over once so the new look
+   actually shows up; after that the user's choice in Admin → Appearance sticks. */
+const CAFE_INTRO_KEY = 'folio_theme_cafe_intro';
+try {
+  if (!localStorage.getItem(CAFE_INTRO_KEY)) {
+    localStorage.setItem(THEME_KEY, DEFAULT_THEME);
+    localStorage.setItem(CAFE_INTRO_KEY, '1');
+  }
+} catch {}
+function applyTheme(id) {
+  document.documentElement.dataset.theme = id;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', THEMES[id]?.swatch[0] || '#0a0a0b');
+  /* Mermaid bakes its palette into the generated SVG, so diagrams can't follow
+     a CSS variable change — they have to be re-rendered. */
+  try { window.dispatchEvent(new CustomEvent('folio-theme-change')); } catch {}
+}
+
+/* ── glass clarity (device-local — never synced) ──
+   Web apps can't read iOS's own Liquid Glass slider, so Folio has its own:
+   0 = Ultra Clear … 100 = Tinted. Stored as a whole number; applied as the
+   --glass CSS variable that every glass surface derives from. */
+const GLASS_KEY = 'folio_glass';
+const GLASS_DEFAULT = 72;
+const GlassPref = {
+  get() {
+    try {
+      const v = localStorage.getItem(GLASS_KEY);
+      if (v === null) return GLASS_DEFAULT;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : GLASS_DEFAULT;
+    } catch { return GLASS_DEFAULT; }
+  },
+  set(n) { try { localStorage.setItem(GLASS_KEY, String(Math.max(0, Math.min(100, Math.round(n))))); } catch {} },
+};
+function applyGlass(n) {
+  document.documentElement.style.setProperty('--glass', String(Math.max(0, Math.min(100, n)) / 100));
+}
+
+/* ── open note tabs + full view (device-local — never synced) ──
+   Deliberately NOT part of state.ui, which syncs: which notes you have open is
+   a per-device workspace, and syncing it would rearrange your laptop's tabs
+   every time you opened a note on your phone. Same reasoning as theme and
+   background above. */
+const TABS_KEY     = 'folio_note_tabs';
+const FULLVIEW_KEY = 'folio_note_fullview';
+/* A cap, because tabs are opened implicitly (any note you view becomes one) and
+   an unbounded strip would eventually be unusable. Oldest is evicted first. */
+const MAX_NOTE_TABS = 12;
+const NoteTabsPref = {
+  get() {
+    try {
+      const v = JSON.parse(localStorage.getItem(TABS_KEY));
+      return Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(-MAX_NOTE_TABS) : [];
+    } catch { return []; }
+  },
+  set(ids) { try { localStorage.setItem(TABS_KEY, JSON.stringify(ids.slice(-MAX_NOTE_TABS))); } catch {} },
+};
+const FullViewPref = {
+  get() { try { return localStorage.getItem(FULLVIEW_KEY) === '1'; } catch { return false; } },
+  set(on) { try { on ? localStorage.setItem(FULLVIEW_KEY, '1') : localStorage.removeItem(FULLVIEW_KEY); } catch {} },
+};
+/* Full view only actually applies on the notes view with a live note open —
+   stripping the chrome off any other screen would leave nothing on it and no
+   way back. Shared by the render and the body-class effect so the two can't
+   disagree about when it's active.
+   Desktop-only: on mobile the note editor is already full-bleed (see the
+   isMobile branch in NotesView), so this flag would only strip the bottom
+   nav bar and the note-list back button's headroom — turning "hide the
+   sidebar" into "strand the user with no way to close the note." A stale
+   'true' left over in localStorage from a stray tap is ignored on mobile
+   rather than honoured. */
+const isNotesFullView = (fullView, state, isMobile) =>
+  !isMobile && !!fullView && state?.ui?.view === 'notes' && !!state?.ui?.noteId
+  && (state?.notes || []).some(n => n.id === state.ui.noteId);
+
+/* ── background image/gif (device-local — never synced through Sync/Cache/SEED) ── */
+const BG_KEY = 'folio_background';
+const BackgroundPref = {
+  get() { try { return JSON.parse(localStorage.getItem(BG_KEY)); } catch { return null; } }, // {url, source:'url'|'unsplash', attribution:{name,profileUrl}|null} | null
+  set(pref) { try { pref ? localStorage.setItem(BG_KEY, JSON.stringify(pref)) : localStorage.removeItem(BG_KEY); } catch {} },
+};
+function applyBackground(pref) {
+  const root = document.documentElement.style;
+  const css = cssUrl(pref?.url);
+  root.setProperty('--app-bg-image', css || 'none');
+  root.setProperty('--app-bg-scrim', css ? 'color-mix(in srgb, var(--bg-app) 55%, transparent)' : 'transparent');
+}
+
+/* ── section cover banners, Notion-style — synced via state.banners like notes/tasks ── */
+/* legacy device-local key from before banners synced; read once to migrate, never written again */
+const BANNERS_KEY = 'folio_banners';
+const LegacyBannerPrefs = {
+  get() { try { return JSON.parse(localStorage.getItem(BANNERS_KEY)) || {}; } catch { return {}; } },
+};
+/* Name used in greetings — synced via state.profile so it follows you between devices. */
+const DEFAULT_PROFILE_NAME = 'Abdul-Malik';
+const profileName = state => (state?.profile?.name ?? DEFAULT_PROFILE_NAME).trim();
+const SECTION_LABELS = { today:'Today', notes:'Notes', journal:'Journal', tasks:'Tasks', calendar:'Calendar', tags:'Tags', folders:'Folders', student:'Student', admin:'Admin' };
+const BANNER_GRADIENTS = [
+  'linear-gradient(135deg,#667eea,#764ba2)',
+  'linear-gradient(135deg,#f093fb,#f5576c)',
+  'linear-gradient(135deg,#4facfe,#00f2fe)',
+  'linear-gradient(135deg,#43e97b,#38f9d7)',
+  'linear-gradient(135deg,#fa709a,#fee140)',
+  'linear-gradient(135deg,#30cfd0,#330867)',
+  'linear-gradient(135deg,#a8edea,#fed6e3)',
+  'linear-gradient(135deg,#ff9a9e,#fecfef)',
+  'linear-gradient(135deg,#0f2027,#203a43,#2c5364)',
+  'linear-gradient(135deg,#232526,#414345)',
+];
+
+/* ── seed ── */
+const SEED = () => ({
+  notes: [],
+  tasks: [],
+  meetings: [],
+  folders: [],
+  journal: [],
+  /* Notes may carry `files: [{id, key, name, size, type}]` — PDF attachments.
+     Only this metadata syncs; the bytes live in R2 (see the Files helper), because
+     the whole state blob is capped at 5 MB. */
+  /* tombstones — {id, deletedAt} records so a stale save from another device can't
+     resurrect something deleted elsewhere; see mergeById() */
+  notesDeleted: [],
+  tasksDeleted: [],
+  meetingsDeleted: [],
+  journalDeleted: [],
+  tags: ['#getting-started','#work','#personal','#ideas','#meeting'],
+  salah: { enabled:false, lat:null, lng:null, method:'mwl', asr:'standard',
+           prayers:{fajr:true,sunrise:false,dhuhr:true,asr:true,maghrib:true,isha:true},
+           /* per-prayer minute adjustments — see salahOffsets() */
+           offsets:{fajr:0,sunrise:0,dhuhr:0,asr:0,maghrib:0,isha:0} },
+  banners: {},
+  courses: [],
+  coursesDeleted: [],
+  /* `timezone` is the IANA zone the cron Worker builds notification times in —
+     a Worker has no implicit local timezone, so without this every reminder
+     would land at the UTC-equivalent time. Set automatically from the browser
+     on load; see the timezone effect in App(). */
+  ui: { view:'today', noteId: null, calDate: todayKey(), filterTag:'', folderId: null, timezone: null },
+});
+
+/* ── Salah (prayer time) — AlAdhan API ── */
+const SALAH_METHODS = {
+  mwl:     { name:'Muslim World League',                id:3 },
+  isna:    { name:'ISNA (North America)',               id:2 },
+  egypt:   { name:'Egyptian General Authority',         id:5 },
+  makkah:  { name:"Umm Al-Qura (Makkah)",              id:4 },
+  karachi: { name:'University of Karachi',               id:1 },
+  tehran:  { name:'Geophysics Inst. Tehran',             id:7 },
+};
+const PRAYER_NAMES  = ['fajr','sunrise','dhuhr','asr','maghrib','isha'];
+const PRAYER_LABELS = { fajr:'Fajr', sunrise:'Sunrise (Shuruq)', dhuhr:'Dhuhr', asr:'Asr', maghrib:'Maghrib', isha:'Isha' };
+/* Aladhan returns capitalised keys; Folio uses lowercase internally. */
+const ALADHAN_KEY = { fajr:'Fajr', sunrise:'Sunrise', dhuhr:'Dhuhr', asr:'Asr', maghrib:'Maghrib', isha:'Isha' };
+
+const SALAH_MONTH_PFX = 'folio_salah_cal_';
+/* Keys from the superseded one-request-per-day scheme: folio_salah_<date>_… */
+const SALAH_LEGACY_DAY_RE = /^folio_salah_\d{4}-\d{2}-\d{2}_/;
+/* Budgeted so a dead network resolves to a definite error in ~17s rather than
+   hanging: two tries, each hard-capped, one short backoff. */
+const SALAH_TIMEOUT_MS    = 8000;
+const SALAH_ATTEMPTS      = 2;
+/* A month's timetable is fixed, but re-validate daily so a changed method or a
+   corrected upstream table doesn't sit stale for weeks. */
+const SALAH_REVALIDATE_MS = 24 * 60 * 60 * 1000;
+const SALAH_OFFSET_LIMIT  = 60;
+
+const salahMethodId = m => (SALAH_METHODS[m] || SALAH_METHODS.mwl).id;
+const salahSchoolId = a => (a === 'hanafi' ? 1 : 0);
+
+/* Per-prayer adjustment in minutes — e.g. praying Dhuhr with a jama'ah that
+   starts 5 minutes after the calculated time. Applied to the API response
+   rather than through Aladhan's `tune` parameter, so changing an offset never
+   invalidates a cached timetable. */
+function salahOffsets(salah) {
+  const out = {};
+  for (const p of PRAYER_NAMES) {
+    const v = Number(salah?.offsets?.[p]);
+    out[p] = Number.isFinite(v) ? Math.max(-SALAH_OFFSET_LIMIT, Math.min(SALAH_OFFSET_LIMIT, Math.round(v))) : 0;
+  }
+  return out;
+}
+
+/* Aladhan returns "HH:MM (TZ)" → "HH:MM" with the offset applied. Clamped into
+   the day: an offset is meant to be a nudge, and letting one spill past
+   midnight would silently move a prayer to the wrong date. */
+function salahHM(raw, offsetMin) {
+  if (!raw) return null;
+  const [h, m] = String(raw).split(' ')[0].split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  const mins = Math.max(0, Math.min(24 * 60 - 1, h * 60 + m + (Number(offsetMin) || 0)));
+  return `${String(Math.floor(mins / 60)).padStart(2,'0')}:${String(mins % 60).padStart(2,'0')}`;
+}
+
+/* Aladhan's monthly calendar → { 'YYYY-MM-DD': rawTimings }. One request covers
+   a whole month, so ordinary day-to-day use needs no network at all and a blip
+   on any given morning can't leave the app without prayer times. */
+function parseSalahCalendar(payload) {
+  const days = {};
+  for (const entry of payload?.data || []) {
+    /* gregorian.date is DD-MM-YYYY */
+    const [d, mo, y] = String(entry?.date?.gregorian?.date || '').split('-');
+    if (!y || !mo || !d || !entry?.timings) continue;
+    days[`${y}-${mo}-${d}`] = entry.timings;
+  }
+  return days;
+}
+
+const monthCacheKey = (lat, lon, y, mo, m, s) =>
+  `${SALAH_MONTH_PFX}${y}-${String(mo).padStart(2,'0')}_${Number(lat).toFixed(3)}_${Number(lon).toFixed(3)}_m${m}_s${s}`;
+
+/* Drop timetables for other months/locations so localStorage doesn't grow
+   without bound, and sweep away the old per-day keys. */
+function pruneSalahCache(keepKeys) {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (SALAH_LEGACY_DAY_RE.test(k)) { localStorage.removeItem(k); continue; }
+      if (k.startsWith(SALAH_MONTH_PFX) && !keepKeys.includes(k)) localStorage.removeItem(k);
+    }
+  } catch {}
+}
+
+/* One month of prayer times, with a hard timeout and a retry. fetch() alone has
+   no timeout: a request that never settles is what leaves the UI saying
+   "fetching…" forever with nothing to act on. */
+async function fetchSalahMonth({ lat, lon, y, mo, method, school }) {
+  let lastErr = new Error('unreachable');
+  for (let attempt = 0; attempt < SALAH_ATTEMPTS; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, 800 * 2 ** (attempt - 1)));
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), SALAH_TIMEOUT_MS);
+    try {
+      const r = await fetch(
+        `https://api.aladhan.com/v1/calendar/${y}/${mo}?latitude=${lat}&longitude=${lon}&method=${method}&school=${school}`,
+        { signal: ctl.signal },
+      );
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const days = parseSalahCalendar(await r.json());
+      if (!Object.keys(days).length) throw new Error('empty timetable');
+      return days;
+    } catch (e) {
+      lastErr = e?.name === 'AbortError' ? new Error('timed out') : e;
+    } finally { clearTimeout(timer); }
+  }
+  throw lastErr;
+}
+
+/* Resolve the month covering `dateKey`, preferring cache. Returns
+   { days, at, source } or throws when there's nothing usable at all. */
+async function loadSalahMonth(dateKey, { lat, lng, method, asr }, { force = false } = {}) {
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) throw new Error('No location set');
+  const [y, mo] = dateKey.split('-').map(Number);
+  const m = salahMethodId(method), s = salahSchoolId(asr);
+  const key = monthCacheKey(lat, lng, y, mo, m, s);
+
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
+  const fresh = cached?.days && Date.now() - (cached.at || 0) < SALAH_REVALIDATE_MS;
+  if (fresh && !force) return { days: cached.days, at: cached.at, source: 'cache' };
+
+  try {
+    const days = await fetchSalahMonth({ lat, lon: lng, y, mo, method: m, school: s });
+    const at = Date.now();
+    try { localStorage.setItem(key, JSON.stringify({ at, days })); } catch {}
+    /* Keep the current month too, so paging across a month boundary and back
+       doesn't evict the timetable today's own reminders are built from. */
+    const [ty, tmo] = todayKey().split('-').map(Number);
+    pruneSalahCache([key, monthCacheKey(lat, lng, ty, tmo, m, s)]);
+    return { days, at, source: 'live' };
+  } catch (e) {
+    /* A stale timetable is far better than none — prayer times for a fixed
+       location barely move day to day, and the month is already downloaded. */
+    if (cached?.days) return { days: cached.days, at: cached.at || 0, source: 'stale', error: e.message };
+    throw e;
+  }
+}
+
+/* Pull one day out of an already-loaded month, applying the user's offsets. */
+function salahDayFrom(days, dateKey, salah) {
+  const raw = days?.[dateKey];
+  if (!raw) return null;
+  const offsets = salahOffsets(salah);
+  const out = {};
+  for (const p of PRAYER_NAMES) out[p] = salahHM(raw[ALADHAN_KEY[p]], offsets[p]) || '--:--';
+  return out;
+}
+
+/* Prayer times for one day, plus a status the UI can always say something
+   definite about: what happened, when, and whether it came from the network or
+   the cache. A bare "loading" with no resolution was the old failure mode. */
+function useSalahTimes(dateKey, salah) {
+  const [times, setTimes]   = React.useState(null);
+  const [status, setStatus] = React.useState({ state:'idle', at:0, source:null, message:null });
+  const reqSeq = React.useRef(0);
+
+  const load = React.useCallback(async (force = false) => {
+    if (!salah?.enabled || salah.lat == null || salah.lng == null) {
+      setTimes(null); setStatus({ state:'idle', at:0, source:null, message:null });
+      return;
+    }
+    const seq = ++reqSeq.current;
+    const live = () => seq === reqSeq.current; /* a newer request supersedes this one */
+    setStatus(st => ({ ...st, state:'loading', message:null }));
+    try {
+      const { days, at, source, error } = await loadSalahMonth(dateKey, salah, { force });
+      if (!live()) return;
+      setTimes(salahDayFrom(days, dateKey, salah));
+      setStatus(source === 'stale'
+        ? { state:'stale', at, source:'cache', message:error }
+        : { state:'ok', at, source, message:null });
+    } catch (e) {
+      if (!live()) return;
+      setTimes(null);
+      setStatus({ state:'error', at:Date.now(), source:null, message:e.message });
+    }
+  }, [dateKey, salah?.enabled, salah?.lat, salah?.lng, salah?.method, salah?.asr,
+      /* offsets are applied locally — re-derive without refetching */
+      JSON.stringify(salah?.offsets || {})]);
+
+  React.useEffect(() => { load(false); }, [load]);
+
+  return { times, status, retry: () => load(true) };
+}
+
+/* ── icons ── */
+const Ic = {
+  today:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="14" x2="8.01" y2="14" strokeWidth="3"/><line x1="12" y1="14" x2="12.01" y2="14" strokeWidth="3"/></svg>,
+  notes:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>,
+  journal: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M2 4.5A2.5 2.5 0 0 1 4.5 2H12v20H4.5A2.5 2.5 0 0 1 2 19.5v-15Z"/><path d="M22 4.5A2.5 2.5 0 0 0 19.5 2H12v20h7.5a2.5 2.5 0 0 0 2.5-2.5v-15Z"/></svg>,
+  edit:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>,
+  tasks:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
+  cal:     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
+  tags:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><line x1="7" y1="7" x2="7.01" y2="7" strokeWidth="3"/></svg>,
+  plus:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
+  x:       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>,
+  trash:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>,
+  check:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>,
+  chevD:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="6 9 12 15 18 9"/></svg>,
+  link:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>,
+  code:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>,
+  img:     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>,
+  copy:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>,
+  move:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>,
+  fit:     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>,
+  expand:  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>,
+  shrink:  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>,
+  admin:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>,
+  folders: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="2" y1="10" x2="22" y2="10"/></svg>,
+  student: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>,
+};
+
+/* `mermaid` is a real fenced language here — a ```mermaid block renders as a
+   diagram instead of highlighted source (see MermaidBlock). Keeping it in the
+   same list means the language dropdown can convert a block either way. */
+const LANGS = ['plaintext','javascript','typescript','python','rust','go','csharp','bash','powershell','sql','json','css','jsx','mermaid'];
+const safeLang = lang => (LANGS.includes(lang) ? lang : 'plaintext');
+const LANG_COLORS = {
+  plaintext:'#6e7681', javascript:'#f1e05a', typescript:'#3178c6', python:'#3572A5',
+  rust:'#dea584', go:'#00ADD8', csharp:'#178600', bash:'#89e051', powershell:'#5391FE',
+  sql:'#e38c00', json:'#cbcb41', css:'#563d7c', jsx:'#61dafb', mermaid:'#ff6f61',
+};
+/* Hue only — the lightness a tag needs depends on what it sits on, so it's
+   applied per theme below rather than baked into a hex here. A pastel that
+   reads well on near-black is close to invisible on the cream theme. */
+const TAG_HUES = { '#getting-started':239,'#work':189,'#personal':160,'#ideas':38,'#meeting':350,'#gratitude':45,'#reflection':199,'#goals':275 };
+const tagHue = t => {
+  if (TAG_HUES[t] !== undefined) return TAG_HUES[t];
+  let h = 0;
+  for (let i = 0; i < t.length; i++) { h = t.charCodeAt(i) + ((h << 5) - h); h |= 0; }
+  return Math.abs(h) % 360;
+};
+const isLightTheme = () => {
+  try { return document.documentElement.dataset.theme === 'ghibli'; } catch { return false; }
+};
+const tagColor = t => isLightTheme()
+  ? `hsl(${tagHue(t)},58%,34%)`   /* dark ink on a light ground */
+  : `hsl(${tagHue(t)},65%,62%)`;  /* light ink on a dark ground */
+const PRIO = { high:'var(--danger)', medium:'var(--warning)', low:'#22d3ee', none:'var(--text-muted)' };
+/* Library-card spine per priority — the theme's own tones, so it suits every theme. */
+const PRIO_SPINE = { high:'var(--danger)', medium:'var(--warning)', low:'var(--success)', none:'var(--border-strong)' };
+/* Due stamp for a task card: "Done", "Due today", "2d overdue", or the date ("Tomorrow", "Sat 5 Dec"). */
+const taskStamp = t => {
+  if (t.done) return { text:'Done', color:'var(--success)' };
+  if (!t.due) return null;
+  const today = todayKey();
+  if (t.due === today) return { text:'Due today', color:'var(--warning)' };
+  if (t.due < today) {
+    const days = Math.round((parseKey(today) - parseKey(t.due)) / 86400000);
+    return { text:`${days}d overdue`, color:'var(--danger)' };
+  }
+  return { text:friendlyDate(t.due), color:'var(--text-secondary)' };
+};
+
+/* ── tag display helpers ───────────────────────────────────────────────────
+   Tags accumulate. A vault with thirty of them used to render all thirty as
+   equal-weight controls on every screen that filters — a wall you have to
+   read end-to-end to find the one you want, and which pushed the actual
+   content below the fold. These two components are the fix, and both work on
+   the same principle: show the few that earn their place, and put the long
+   tail one tap away instead of on screen.                                  */
+
+/* How many tags a filter bar shows before the rest move into the overflow
+   popover. Roughly one comfortable row on a laptop. */
+const TAG_BAR_MAX = 8;
+
+/* Count how many items in `items` carry each tag, most-used first. Usage is
+   the ranking everywhere: the tag you file things under weekly should be the
+   one under your cursor, not the one that happens to sort first. */
+function tagCounts(items) {
+  const counts = new Map();
+  for (const it of items) for (const t of (it.tags || [])) counts.set(t, (counts.get(t) || 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+/* The inline tags on a note/task row, capped. Past two, tags stop labelling
+   the row and start competing with its title, so the remainder collapses to
+   a "+2" that still tells you they exist. */
+function TagChips({ tags = [], max = 2, onPick, size = 11 }) {
+  if (!tags.length) return null;
+  const shown = tags.slice(0, max);
+  const extra = tags.length - shown.length;
+  return (
+    <span style={{display:'inline-flex',alignItems:'center',gap:5,minWidth:0}}>
+      {shown.map(t => (
+        <span key={t} className="tag" style={{background:`${tagColor(t)}1f`,color:tagColor(t),fontSize:size}}
+          onClick={onPick ? e => { e.stopPropagation(); onPick(t); } : undefined}>{t}</span>
+      ))}
+      {extra > 0 && (
+        <span className="tag" title={tags.slice(max).join('  ')}
+          style={{background:'var(--fill)',color:'var(--text-secondary)',fontSize:size}}>+{extra}</span>
+      )}
+    </span>
+  );
+}
+
+/* One scrollable row of capsule filters: All, then the most-used tags, then
+   a "+N" that opens a searchable list of everything. The selected tag is
+   always pulled into the visible row even when it isn't a popular one —
+   otherwise activating a filter from the overflow would hide the only
+   control that turns it off again. */
+function TagFilterBar({ tags, counts, value, onChange, max = TAG_BAR_MAX }) {
+  const [open, setOpen]     = useState(false);
+  const [query, setQuery]   = useState('');
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = e => { if (boxRef.current && !boxRef.current.contains(e.target)) { setOpen(false); setQuery(''); } };
+    const onKey = e => { if (e.key === 'Escape') { setOpen(false); setQuery(''); } };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+
+  if (!tags.length) return null;
+  const countOf = t => counts?.get?.(t) ?? 0;
+
+  let head = tags.slice(0, max);
+  if (value && !head.includes(value)) head = [...head.slice(0, max - 1), value];
+  const rest = tags.filter(t => !head.includes(t));
+  const matches = rest.filter(t => t.toLowerCase().includes(query.replace(/^#/, '').toLowerCase()));
+
+  return (
+    <div style={{display:'flex',alignItems:'center',gap:6,minWidth:0}}>
+      <div className="no-scrollbar tag-scroll" style={{display:'flex',alignItems:'center',gap:6,overflowX:'auto',flex:1,minWidth:0,padding:'2px 0'}}>
+        <button className="pill" onClick={() => onChange('')}
+          style={value === '' ? {background:'var(--fill-active)',color:'var(--text-primary)'} : undefined}>All</button>
+        {head.map(t => {
+          const on = value === t;
+          return (
+            <button key={t} className={`pill${on ? ' on' : ''}`} onClick={() => onChange(on ? '' : t)}
+              style={on ? {background:tagColor(t),color:'#fff'} : {color:tagColor(t)}}>
+              {t}<span className="pill-count">{countOf(t)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {rest.length > 0 && (
+        <div ref={boxRef} style={{position:'relative',flexShrink:0}}>
+          <button className="pill" onClick={() => setOpen(o => !o)} aria-expanded={open}>+{rest.length}</button>
+          {open && (
+            <div style={{position:'absolute',top:'calc(100% + 6px)',right:0,zIndex:60,width:230,padding:6,
+                         background:'var(--vibrancy)',backdropFilter:'var(--glass-blur)',WebkitBackdropFilter:'var(--glass-blur)',
+                         border:'1px solid var(--hairline)',borderRadius:'var(--r-md)',boxShadow:'var(--shadow-3)',animation:'popIn 160ms var(--ease) both'}}>
+              <input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a tag…"
+                className="input" style={{marginBottom:6,fontSize:12.5,padding:'7px 10px'}}/>
+              <div className="scrollbar" style={{maxHeight:230,overflowY:'auto',display:'flex',flexDirection:'column',gap:1}}>
+                {matches.map(t => (
+                  <button key={t} onClick={() => { onChange(t); setOpen(false); setQuery(''); }}
+                    style={{display:'flex',alignItems:'center',gap:8,padding:'7px 9px',borderRadius:'var(--r-xs)',border:'none',
+                            background:'transparent',cursor:'pointer',fontFamily:'Manrope,sans-serif',fontSize:12.5,color:'var(--text-tertiary)',textAlign:'left',width:'100%'}}
+                    onMouseEnter={e => e.currentTarget.style.background='var(--fill-hover)'}
+                    onMouseLeave={e => e.currentTarget.style.background='transparent'}>
+                    <span style={{width:8,height:8,borderRadius:99,background:tagColor(t),flexShrink:0}}/>
+                    <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{t}</span>
+                    <span style={{fontSize:10.5,color:'var(--text-muted)',fontFamily:'"JetBrains Mono",monospace'}}>{countOf(t)}</span>
+                  </button>
+                ))}
+                {!matches.length && <div style={{fontSize:12,color:'var(--text-muted)',padding:'8px 9px'}}>No match.</div>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── journal ── */
+const MOODS = [
+  { id:'great', emoji:'😄', label:'Great', color:'#10b981' },
+  { id:'good',  emoji:'🙂', label:'Good',  color:'#22d3ee' },
+  { id:'okay',  emoji:'😐', label:'Okay',  color:'#f59e0b' },
+  { id:'low',   emoji:'😔', label:'Low',   color:'#818cf8' },
+  { id:'rough', emoji:'😣', label:'Rough', color:'#f43f5e' },
+];
+const moodById = id => MOODS.find(m=>m.id===id) || null;
+
+const PROMPTS_MORNING = [
+  /* intention & focus */
+  'What would make today great?',
+  'What is the one thing that, if done, would make today a success?',
+  'What do you want to focus on, and what will you let go of?',
+  'How do you want to show up today — for yourself and for others?',
+  'What is one thing you can do today that your future self will thank you for?',
+  'What does a great version of today look like?',
+  'What habit or behaviour do you want to practice today?',
+  /* stoic: dichotomy of control */
+  'What is within your control today, and what isn\'t? How will you respond to both?',
+  'What are you anxious about today? Is any of it actually within your power to change?',
+  'If you could only control your own actions and attitudes today, what would you choose?',
+  'What would Marcus Aurelius do in your position today?',
+  'What obstacle are you likely to face today? How will you turn it to your advantage?',
+  /* stoic: virtue & character */
+  'Which virtue — wisdom, courage, justice, or self-discipline — do you most need today?',
+  'What does acting with integrity look like for you today?',
+  'Who do you want to be today? Describe that person\'s actions.',
+  'How can you be more patient, kinder, or more honest today?',
+  'What would the best version of you do first thing this morning?',
+  /* stoic: memento mori */
+  'If today were your last, would you spend it the way you\'re planning? Why or why not?',
+  'What have you been putting off that you would regret not doing?',
+  'What truly matters today when everything else is stripped away?',
+  /* gratitude & perspective */
+  'What are you grateful for this morning?',
+  'What is something most people take for granted that you appreciate right now?',
+  'What is going well in your life that deserves more acknowledgement?',
+  'Name three people who have shaped you positively. What did you learn from them?',
+  /* growth & learning */
+  'What is a belief you hold that you\'ve never seriously questioned?',
+  'What are you afraid of? Is that fear rational or a habit of mind?',
+  'What skill or area of your life are you neglecting right now?',
+  'What would you attempt today if you knew failure was not permanent?',
+  'What does progress look like for you — not success, just honest progress?',
+  /* relationships */
+  'Who deserves more of your attention today?',
+  'Is there anyone you need to forgive, including yourself?',
+  'How can you add value to someone\'s day today without any expectation?',
+];
+const PROMPTS_EVENING = [
+  /* daily review */
+  'What did you do well today? Be specific.',
+  'What is one thing you would do differently if you could replay today?',
+  'What moment from today do you want to remember?',
+  'Did today go as planned? What surprised you?',
+  'What task did you avoid, and what does that tell you?',
+  'At what point today did you feel most like yourself?',
+  /* stoic evening exam */
+  'Where did you fall short of your own standards today? What caused it?',
+  'Did your actions today match your values? Where did they diverge?',
+  'What passion or desire led you astray today — or kept you steady?',
+  'Were you master of your mind today, or did events dictate your mood?',
+  'What would Epictetus say about how you handled today\'s challenges?',
+  'In what moments today were you at the mercy of things outside your control?',
+  'Where did you waste energy on things that didn\'t matter?',
+  /* learning & growth */
+  'What is one thing you learned today — about work, people, or yourself?',
+  'What assumption did you make today that turned out to be wrong?',
+  'What is still unresolved in your mind? What is the next step to resolve it?',
+  'What conversation from today is still on your mind, and why?',
+  /* gratitude */
+  'What are three things you\'re grateful for today?',
+  'What small pleasure did you notice today that you usually ignore?',
+  'Who helped you today, even in a small way?',
+  /* relationships & character */
+  'How did you make someone else\'s day better — or harder?',
+  'Were you fully present in your interactions, or distracted?',
+  'Is there something you said today that you wish you could take back?',
+  'Did you listen more than you spoke? If not, why?',
+  /* stoic: perspective & mortality */
+  'If today were a chapter in your life story, what would it be called?',
+  'What would you tell a close friend who had your exact day?',
+  'What are you holding onto right now that would be lighter if you let it go?',
+  'What does today reveal about what you actually value — not what you say you value?',
+  /* mental health & rest */
+  'How is your energy right now? What drained you, and what restored you?',
+  'What do you need tomorrow that you didn\'t give yourself today?',
+  'What are you taking to bed with you — in your mind — and can it wait until morning?',
+  'On a scale of 0–10, how intentional were you today? What would move the needle?',
+  /* CBT: catching and testing thoughts */
+  'When did your mood dip today? What was going through your mind right before it did?',
+  'What thought upset you most today? What is the evidence for it — and against it?',
+  'Did you mind-read, catastrophise or fortune-tell today? What would a more balanced thought be?',
+  'Which "should" or "must" did you put on yourself today? How would it sound as a preference instead?',
+  'What did you avoid today because of anxiety? What did you predict would happen if you hadn\'t?',
+];
+const PROMPTS_DEEP = [
+  /* meaning & purpose */
+  'What are you building toward, and does your daily life reflect that?',
+  'What would you regret most if you stayed exactly as you are five years from now?',
+  'What does a meaningful life look like to you — not a successful one, a meaningful one?',
+  'What is the story you tell yourself about who you are? Is it still true?',
+  'What would you pursue if external validation were taken off the table entirely?',
+  /* stoic philosophy */
+  '"You have power over your mind, not outside events." Where in your life have you forgotten this?',
+  '"The impediment to action advances action. What stands in the way becomes the way." What obstacle is actually your path right now?',
+  '"Waste no more time arguing what a good person should be. Be one." Where are you still arguing instead of acting?',
+  '"He who fears death will never do anything worthy of a living man." What are you not doing because of fear?',
+  '"First say to yourself what you would be; and then do what you have to do." What do you want to become?',
+  /* identity */
+  'What parts of yourself have you been ignoring or suppressing lately?',
+  'If your actions over the past month were your only autobiography, what would it say about you?',
+  'What version of yourself are you grieving? What are you becoming?',
+  'What do you believe now that you didn\'t believe five years ago? What changed?',
+  /* CBT: core beliefs and rules for living */
+  'Finish this sentence honestly: "If I fail, it means I am…" Where did that belief come from, and is it fair?',
+  'What rule for living ("I must always…", "I can never…") is costing you the most? What would a kinder rule be?',
+  'What evidence from the last year does NOT fit the harshest thing you believe about yourself?',
+];
+
+/* ── CBT journaling templates — a fill-in structure plus a short worked
+   example for each, inserted into the composer from the "CBT" picker. ── */
+const CBT_TEMPLATES = [
+  {
+    id:'thought-record', label:'Thought record',
+    blurb:'Catch an upsetting thought, test it, and find a more balanced one.',
+    template:
+`**Situation:** (where, when, who — just the facts)
+**Feelings:** (name them, rate 0–100%)
+**Automatic thought:** (what went through my mind?)
+**Evidence for:**
+**Evidence against:**
+**Balanced thought:**
+**Feelings now:** (re-rate 0–100%)`,
+    example:
+`**Situation:** Sent my manager the report at 4pm. No reply by 6.
+**Feelings:** Anxious 80%, embarrassed 50%
+**Automatic thought:** "She hates it. She thinks I'm not good enough for this job."
+**Evidence for:** She usually replies quickly. I rushed the last section.
+**Evidence against:** She was in back-to-back meetings all afternoon. She praised my last two reports. Silence isn't feedback.
+**Balanced thought:** She probably hasn't read it yet. If the last section needs work, she'll say so and I can fix it.
+**Feelings now:** Anxious 30%, embarrassed 10%`,
+  },
+  {
+    id:'distortions', label:'Thinking traps',
+    blurb:'Spot the cognitive distortion behind a thought and reframe it.',
+    template:
+`**The thought:**
+**Thinking trap(s):** (all-or-nothing · catastrophising · mind-reading · fortune-telling · overgeneralising · "should" statements · labelling · discounting the positive · emotional reasoning · personalising)
+**What I'd tell a friend who thought this:**
+**Reframe:**`,
+    example:
+`**The thought:** "I stumbled over one slide, so the whole presentation was a disaster."
+**Thinking trap(s):** All-or-nothing, discounting the positive
+**What I'd tell a friend who thought this:** One stumble in twenty minutes is normal — people remember the ideas, not the pause.
+**Reframe:** Most of it went well and two people asked follow-up questions. Next time I'll rehearse the opening slide once more.`,
+  },
+  {
+    id:'experiment', label:'Behavioural experiment',
+    blurb:'Test a fearful prediction with a small real-world experiment.',
+    template:
+`**Prediction:** (what I fear will happen — how strongly I believe it, 0–100%)
+**Experiment:** (what I'll do to test it, and when)
+**What actually happened:**
+**What I learned:**
+**Belief in the prediction now:** (0–100%)`,
+    example:
+`**Prediction:** If I speak up in tomorrow's lecture, people will think my question is stupid. (75%)
+**Experiment:** Ask one question in the first 20 minutes.
+**What actually happened:** The lecturer said "good question" and two others nodded. Nobody looked at me afterwards.
+**What I learned:** Other people are mostly focused on themselves. My question helped someone else too.
+**Belief in the prediction now:** 20%`,
+  },
+  {
+    id:'decatastrophise', label:'Decatastrophise',
+    blurb:'Walk a worry through worst, best and most likely outcomes.',
+    template:
+`**What I'm worried about:**
+**Worst case:**
+**How I'd cope if it happened:**
+**Best case:**
+**Most likely:**
+**One step I can take now:**`,
+    example:
+`**What I'm worried about:** Failing my exam on Friday.
+**Worst case:** I fail and have to resit in summer.
+**How I'd cope if it happened:** Use the summer to revise properly; a resit isn't the end of the degree.
+**Best case:** I pass comfortably.
+**Most likely:** I pass, maybe not with the grade I want.
+**One step I can take now:** Do two past-paper questions tonight instead of re-reading notes.`,
+  },
+  {
+    id:'positive-log', label:'Positive data log',
+    blurb:'Collect evidence against a negative belief about yourself.',
+    template:
+`**Belief I'm challenging:** (e.g. "I'm useless")
+**Today's evidence that doesn't fit it:**
+1.
+2.
+3.
+**What this says instead:**`,
+    example:
+`**Belief I'm challenging:** "I always let people down."
+**Today's evidence that doesn't fit it:**
+1. Covered Sam's shift at short notice.
+2. Finished the group-project section a day early.
+3. Called Mum back like I said I would.
+**What this says instead:** I'm someone who keeps most of my commitments, even when I'm tired.`,
+  },
+];
+function dayOfYear(date) {
+  const start = new Date(date.getFullYear(), 0, 0);
+  return Math.floor((date - start) / 86400000);
+}
+function dailyPrompt(date = new Date()) {
+  const h = date.getHours();
+  const d = dayOfYear(date);
+  /* Deep prompts surface every ~4 days to avoid fatigue */
+  if (d % 4 === 0) return PROMPTS_DEEP[d % PROMPTS_DEEP.length];
+  const pool = h < 14 ? PROMPTS_MORNING : PROMPTS_EVENING;
+  return pool[d % pool.length];
+}
+function computeStreak(entries) {
+  const days = new Set(entries.map(e => e.date));
+  let streak = 0;
+  let cursor = new Date();
+  if (!days.has(todayKey())) cursor = new Date(Date.now() - 86400000);
+  while (days.has(fmtKey(cursor))) { streak++; cursor = new Date(cursor.getTime() - 86400000); }
+  return streak;
+}
+function entriesOnThisDay(entries, date = new Date()) {
+  const mmdd = `${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+  const thisYear = date.getFullYear();
+  return entries
+    .filter(e => e.date && e.date.slice(5) === mmdd && Number(e.date.slice(0,4)) !== thisYear)
+    .map(e => ({ ...e, yearsAgo: thisYear - Number(e.date.slice(0,4)) }))
+    .sort((a,b) => a.yearsAgo - b.yearsAgo);
+}
+
+/* ── MarkdownView ── */
+function MarkdownView({ content, onCheckboxToggle }) {
+  const html = useMemo(() => renderMd(content), [content]);
+  const ref = useRef(null);
+  const handleClick = e => {
+    if (!onCheckboxToggle) return;
+    const tick = e.target.closest('.tick');
+    if (!tick) return;
+    const allTicks = [...(ref.current?.querySelectorAll('.md-todo .tick') || [])];
+    const idx = allTicks.indexOf(tick);
+    if (idx !== -1) onCheckboxToggle(idx);
+  };
+  return (
+    <div ref={ref} className="md-view" dangerouslySetInnerHTML={{__html: html || ''}} onClick={handleClick}/>
+  );
+}
+
+/* ── CodeBlock ── */
+function CodeBlock({ value='', lang='javascript', onChange, onLangChange, bare=false }) {
+  const taRef  = useRef(null);
+  const preRef = useRef(null);
+  const gutRef = useRef(null);
+  const lines  = value.split('\n');
+  const lineCount = Math.max(lines.length, 1);
+  const h = Math.max(80, lineCount * 21 + 28);
+  const gutW = Math.max(36, String(lineCount).length * 9 + 20);
+
+  const langSafe = safeLang(lang);
+  const langColor = LANG_COLORS[langSafe] || LANG_COLORS.plaintext;
+  const highlighted = useMemo(() => {
+    if (!window.Prism || !Prism.languages[langSafe]) return value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return Prism.highlight(value, Prism.languages[langSafe], langSafe);
+  }, [value, langSafe]);
+
+  const sync = () => {
+    if (preRef.current && taRef.current) preRef.current.scrollTop = taRef.current.scrollTop;
+    if (gutRef.current  && taRef.current) gutRef.current.scrollTop  = taRef.current.scrollTop;
+  };
+
+  return (
+    <div style={{marginTop:4}}>
+      {/* `bare` drops the language/copy header — used when this is nested as
+          the source editor inside MermaidBlock, which supplies its own. */}
+      {!bare && (
+      <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
+        <span style={{width:8,height:8,borderRadius:99,background:langColor,flexShrink:0}}/>
+        <select value={lang} onChange={e=>onLangChange(e.target.value)}
+          style={{background:'var(--bg-surface)',border:`1px solid ${langColor}55`,borderRadius:6,color:langColor,fontSize:11,padding:'3px 8px',fontFamily:'Manrope,sans-serif',cursor:'pointer'}}>
+          {LANGS.map(l=><option key={l} value={l} style={{color:LANG_COLORS[l],background:'var(--bg-surface)'}}>{l}</option>)}
+        </select>
+        <button onClick={()=>navigator.clipboard.writeText(value)} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',display:'flex',alignItems:'center',gap:3,fontSize:11}}>
+          <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          copy
+        </button>
+      </div>
+      )}
+      <div className="code-wrap" style={{height:h,display:'flex',borderTop:`2px solid ${langColor}`}}>
+        <div ref={gutRef} style={{width:gutW,flexShrink:0,overflowY:'hidden',padding:'12px 8px 12px 10px',textAlign:'right',fontFamily:'"JetBrains Mono",monospace',fontSize:'12.5px',lineHeight:'1.6',color:'var(--text-muted)',userSelect:'none',background:'var(--bg-sidebar)',borderRight:'1px solid var(--border)'}}>
+          {Array.from({length:lineCount},(_,i)=><div key={i}>{i+1}</div>)}
+        </div>
+        <div style={{flex:1,position:'relative',overflow:'hidden'}}>
+          <pre ref={preRef} className={`language-${langSafe}`} style={{margin:0,height:'100%',overflow:'hidden',padding:'12px 16px'}}>
+            <code className={`language-${langSafe}`} dangerouslySetInnerHTML={{__html:highlighted+'\n'}}/>
+          </pre>
+          <textarea ref={taRef} value={value} onChange={e=>onChange(e.target.value)} onScroll={sync} spellCheck={false}/>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── MermaidBlock — a ```mermaid fence rendered as a diagram ──
+   The source stays plain text in the note body, so diagrams remain
+   searchable, syncable and diffable like everything else — only the
+   presentation changes. */
+const MERMAID_STARTER = `flowchart TD
+    A[Start] --> B{Condition?}
+    B -->|Yes| C[Do the thing]
+    B -->|No| D[Skip it]
+    C --> E[Done]
+    D --> E`;
+
+function MermaidBlock({ value, onChange, onLangChange }) {
+  const [svg, setSvg]         = useState('');
+  const [error, setError]     = useState(null);
+  const [editing, setEditing] = useState(() => !value.trim());
+  const [themeTick, setThemeTick] = useState(0);
+  /* Rendering is debounced so a long diagram isn't re-parsed on every
+     keystroke while you type it. */
+  const [debounced, setDebounced] = useState(value);
+  const seqRef = useRef(0);
+  const idRef  = useRef('mmd-' + uid());
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), 350);
+    return () => clearTimeout(t);
+  }, [value]);
+
+  useEffect(() => {
+    const onThemeChange = () => setThemeTick(t => t + 1);
+    window.addEventListener('folio-theme-change', onThemeChange);
+    return () => window.removeEventListener('folio-theme-change', onThemeChange);
+  }, []);
+
+  useEffect(() => {
+    const code = debounced.trim();
+    if (!code) { setSvg(''); setError(null); return; }
+    let dead = false;
+    const my = ++seqRef.current;
+    (async () => {
+      try {
+        /* Unique id per render: mermaid uses it for the SVG's internal element
+           ids, and reusing one makes two diagrams on a page collide. */
+        const out = await renderMermaid(code, `${idRef.current}-${my}`);
+        if (dead || my !== seqRef.current) return;
+        setSvg(out); setError(null);
+      } catch (e) {
+        if (dead || my !== seqRef.current) return;
+        /* Keep the last good SVG on screen rather than blanking the diagram
+           mid-edit — an in-progress line is almost always transiently invalid. */
+        setError(String(e?.message || e).split('\n').slice(0, 3).join(' ').trim() || 'Invalid diagram syntax');
+      }
+    })();
+    return () => { dead = true; };
+  }, [debounced, themeTick]);
+
+  const downloadSvg = () => {
+    if (!svg) return;
+    const blob = new Blob([svg], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'diagram.svg';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const btn = { background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', display:'flex', alignItems:'center', gap:3, fontSize:11, fontFamily:'Manrope,sans-serif', padding:0 };
+
+  return (
+    <div style={{marginTop:4}}>
+      <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:6,flexWrap:'wrap'}}>
+        <span style={{width:8,height:8,borderRadius:99,background:LANG_COLORS.mermaid,flexShrink:0}}/>
+        <select value="mermaid" onChange={e=>onLangChange(e.target.value)}
+          style={{background:'var(--bg-surface)',border:`1px solid ${LANG_COLORS.mermaid}55`,borderRadius:6,color:LANG_COLORS.mermaid,fontSize:11,padding:'3px 8px',fontFamily:'Manrope,sans-serif',cursor:'pointer'}}>
+          {LANGS.map(l=><option key={l} value={l} style={{color:LANG_COLORS[l],background:'var(--bg-surface)'}}>{l}</option>)}
+        </select>
+        <button onClick={()=>setEditing(v=>!v)} style={{...btn,color:editing?'var(--accent)':'var(--text-secondary)'}}>
+          <span style={{width:12,height:12,display:'flex'}}>{Ic.code}</span>{editing ? 'hide source' : 'edit'}
+        </button>
+        {svg && <button onClick={downloadSvg} style={btn}>
+          <span style={{width:12,height:12,display:'flex'}}>{Ic.img}</span>SVG
+        </button>}
+        <button onClick={()=>navigator.clipboard.writeText(value)} style={btn}>
+          <span style={{width:12,height:12,display:'flex'}}>{Ic.copy}</span>copy
+        </button>
+        {error && <span style={{fontSize:10.5,color:'var(--danger)',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={error}>{error}</span>}
+      </div>
+
+      {/* Rendered diagram. Scrolls horizontally rather than squashing — a wide
+          flowchart stays readable instead of being crushed to fit. */}
+      {svg
+        ? <div className="mermaid-view scrollbar"
+            style={{background:'var(--bg-surface)',border:`1px solid ${error?'var(--danger)':'var(--border)'}`,borderRadius:10,padding:'14px 12px',overflowX:'auto',textAlign:'center'}}
+            dangerouslySetInnerHTML={{__html: svg}}/>
+        : <div style={{background:'var(--bg-surface)',border:`1px solid ${error?'var(--danger)':'var(--border)'}`,borderRadius:10,padding:'18px 14px',fontSize:12,color:error?'var(--danger)':'var(--text-muted)'}}>
+            {error || (debounced.trim() ? 'Rendering diagram…' : 'Empty diagram — add some mermaid syntax below.')}
+          </div>}
+
+      {editing && (
+        <div style={{marginTop:8}}>
+          <CodeBlock value={value} lang="plaintext" onChange={onChange} onLangChange={()=>{}} bare/>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── ContextMenu ── */
+function ContextMenu({ x, y, items, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const onDown = e => { if (!ref.current?.contains(e.target)) onClose(); };
+    const onKey  = e => { if (e.key === 'Escape') onClose(); };
+    setTimeout(() => {
+      document.addEventListener('mousedown', onDown);
+      document.addEventListener('contextmenu', onDown);
+      document.addEventListener('keydown', onKey);
+    }, 0);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('contextmenu', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+  // Keep menu inside viewport
+  const vpW = window.innerWidth, vpH = window.innerHeight;
+  const menuW = 180, menuH = items.length * 36 + 12;
+  const left = x + menuW > vpW ? vpW - menuW - 8 : x;
+  const top  = y + menuH > vpH ? vpH - menuH - 8 : y;
+  return ReactDOM.createPortal(
+    <div ref={ref} className="ctx-menu" style={{left,top}}>
+      {items.map((item,i) => item === 'sep'
+        ? <div key={i} className="ctx-sep"/>
+        : <div key={item.label} className={`ctx-item${item.danger?' danger':''}`}
+            onClick={()=>{ item.fn(); onClose(); }}>
+            {item.icon&&<span style={{width:14,display:'flex',alignItems:'center',flexShrink:0}}>{item.icon}</span>}
+            {item.label}
+          </div>
+      )}
+    </div>,
+    document.body
+  );
+}
+
+/* ── EmojiPicker ── */
+const EMOJI_CATS = [
+  { label:'★ Quick',   emojis:'📝💡🔬📚🎯🔧🗓⭐🚀🧠🔐📌🗺🎨🛠📊📋✅🔖💼🏆🌟💬🔔📎🖊️📐🧩🪄🗒️' },
+  { label:'😀 Faces',  emojis:'😀😁😂🥹😊😇🥰😍🤩😘😋😎🤔🤭😴🥱😪🤤🥴😵🤯🥳😅😆🤣🙂🙃😉😌😛😝😜🤗🫡😶😐😑😏😒🙄😬🤥😌😔😪😮😦😧😨😰😥😢😭😱😖😣😞😓😩😫🥺😢' },
+  { label:'👋 People', emojis:'👋🤚🖐✋👌🤌🤏✌️🤞🫰🤟🤘🤙👈👉👆👇☝️👍👎✊👊🤛🤜🫳🤝🫶🙌👏🙏💪🦾🖊✍️💅🤳' },
+  { label:'🐶 Animals',emojis:'🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐔🐧🐦🦆🦅🦉🐺🐗🦋🐌🐛🦎🐍🐢🦕🦖🐙🦑🦐🐟🐬🐳🐘🦏🦛🦒🦓🐃🐄🐎🐖🐏🐑🦙🐐🦌🐕🐈🐓🦃🕊🐇🦔🐾🐉🌾🌵🌴🌳🌲🍀🌿🍃🌱🌺🌸🌼🌻🌹🌷🍄🌰' },
+  { label:'🍎 Food',   emojis:'🍎🍊🍋🍌🍍🥭🍓🍇🍉🍑🍒🫐🥝🍅🫒🥥🥑🍆🥔🥕🌽🥜🧅🧄☕🍵🧋🍺🍻🥂🍷🥃🍹🧃🥤🧊🍕🍔🌮🌯🥙🧆🍜🍱🍣🍛🥘🫕🍲🥗🍿🧁🎂🍰🍩🍪🍫🍬🍭🍮🍯' },
+  { label:'⚽ Sport',  emojis:'⚽🏀🏈⚾🎾🏐🏉🎱🏓🏸🏒🥊🥋🎿⛸🛹🛷🥌🎯🎳🎮🕹🎲🎰🧩🎭🎬🎥🎞🎤🎧🎼🎵🎶🎸🥁🎹🎺🎻🪘🪗🎨🖌🖍✏️' },
+  { label:'🌍 Places', emojis:'✈️🚀🛸🚁🚂🚢🚤🛳🚗🚕🚙🛻🚌🚎🚑🚒🛴🛵🏍🚲🏠🏡🏢🏛🏗🏰🏯🗼🗽⛩🕌🕍⛪🗺🌋⛰🏔🏕🏖🏝🌅🌄🌠🎇🎆🌇🌆🌃🌌🌉🌁⛅🌦🌧⛈🌩🌨❄️☃️⛄🌊💨' },
+  { label:'💡 Objects',emojis:'💡🔦🕯📱💻⌨️🖥🖨🖱📷📸📹🎥📞☎️📟📠📺📻🔋🔌💿📀💾📦📫📬📭📮🗃🗄🗑🔒🔓🔑🗝🔨⛏🔧🔩⚙️🛠🪛🪚🔗📏📐✂️🗂📁📂🗒🗓📊📈📉📰📜📋🔖🏷📌📍🖊✒️' },
+  { label:'💜 Symbols',emojis:'❤️🧡💛💚💙💜🖤🤍🤎💕💞💓💗💖💘💝💟✅❌⭕❓❗💯🔴🟠🟡🟢🔵🟣⚫⚪🔶🔷🔸🔹🔺🔻⬆️⬇️⬅️➡️↗️↘️↙️↖️↕️↔️🔄🔃▶️⏩⏪⏫⏬🔔🔕♻️🔅🔆📶🔱⚜️🔰🆕🆓🆙🆒' },
+];
+
+function EmojiPicker({ onSelect, onClose }) {
+  const ref = useRef(null);
+  const [tab, setTab] = useState(0);
+  const total = EMOJI_CATS.length;
+
+  const prev = () => setTab(t => (t - 1 + total) % total);
+  const next = () => setTab(t => (t + 1) % total);
+
+  useEffect(() => {
+    const onOutside = e => { if (!ref.current?.contains(e.target)) onClose(); };
+    setTimeout(() => document.addEventListener('mousedown', onOutside), 0);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key === 'ArrowLeft')  { e.preventDefault(); prev(); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+      if (e.key === 'Escape')     { onClose(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  const emojis = [...EMOJI_CATS[tab].emojis];
+  const navBtn = { background:'none', border:'none', color:'var(--text-secondary)', fontSize:18, cursor:'pointer', padding:'0 8px', lineHeight:1, borderRadius:5, flexShrink:0, transition:'color 100ms' };
+
+  return (
+    <div ref={ref} style={{position:'absolute',top:'calc(100% + 6px)',left:0,zIndex:200,background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:12,padding:'10px',width:290,maxWidth:'calc(100vw - 20px)',boxShadow:'0 12px 40px rgba(0,0,0,.8)'}}>
+
+      {/* Category nav row */}
+      <div style={{display:'flex',alignItems:'center',gap:2,marginBottom:7}}>
+        <button onClick={prev} style={navBtn}
+          onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'}
+          onMouseLeave={e=>e.currentTarget.style.color='var(--text-secondary)'}>‹</button>
+        <div style={{flex:1,textAlign:'center',fontSize:11.5,fontWeight:700,color:'var(--text-primary)',fontFamily:'Manrope,sans-serif',letterSpacing:'.01em',userSelect:'none'}}>
+          {EMOJI_CATS[tab].label}
+        </div>
+        <button onClick={next} style={navBtn}
+          onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'}
+          onMouseLeave={e=>e.currentTarget.style.color='var(--text-secondary)'}>›</button>
+      </div>
+
+      {/* Dot indicators */}
+      <div style={{display:'flex',justifyContent:'center',gap:4,marginBottom:8}}>
+        {EMOJI_CATS.map((_,i)=>(
+          <button key={i} onClick={()=>setTab(i)} style={{width:i===tab?14:5,height:5,borderRadius:99,background:i===tab?'var(--accent)':'var(--border-strong)',border:'none',padding:0,cursor:'pointer',transition:'all 180ms',flexShrink:0}}/>
+        ))}
+      </div>
+
+      {/* Emoji grid */}
+      <div style={{display:'flex',flexWrap:'wrap',maxHeight:190,overflowY:'auto',gap:1}}>
+        {emojis.map((em,i)=>(
+          <button key={i} onClick={()=>{onSelect(em);onClose();}}
+            title={em}
+            style={{background:'none',border:'none',fontSize:21,cursor:'pointer',padding:'4px 5px',borderRadius:6,lineHeight:1,transition:'background 80ms'}}
+            onMouseEnter={e=>e.currentTarget.style.background='var(--border-strong)'}
+            onMouseLeave={e=>e.currentTarget.style.background='none'}>
+            {em}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ── date + tag popover primitives ── */
+const MCAL_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MCAL_DAYS   = ['S','M','T','W','T','F','S'];
+
+/* ── Popover ───────────────────────────────────────────────────────────────
+   Anchored floating panel, rendered through a portal into <body>.
+
+   The portal is the point: an absolutely-positioned panel inside a narrow
+   scrolling column (the notes list, a task row) gets clipped by that column's
+   own bounds, which is how the notes date picker ended up half off-screen.
+   Out here it only has to fit the viewport, and it flips above or slides
+   sideways to do that.                                                     */
+function Popover({ anchorRef, onClose, children, width = 250, align = 'start', gap = 6 }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const a = anchorRef.current?.getBoundingClientRect();
+      if (!a) return;
+      const h  = ref.current?.offsetHeight || 300;
+      const vw = window.innerWidth, vh = window.innerHeight, m = 8;
+
+      let left = align === 'end' ? a.right - width : a.left;
+      left = Math.max(m, Math.min(left, vw - width - m));
+
+      /* Below by default; above when that would run off the bottom and there
+         is more room up top. */
+      const below = a.bottom + gap;
+      const top   = (below + h > vh - m && a.top - gap - h > m) ? a.top - gap - h : below;
+
+      setPos({ left, top: Math.max(m, Math.min(top, vh - h - m)), maxHeight: vh - 2 * m });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [anchorRef, width, align, gap]);
+
+  useEffect(() => {
+    const onDown = e => {
+      if (ref.current?.contains(e.target) || anchorRef.current?.contains(e.target)) return;
+      onClose();
+    };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    setTimeout(() => document.addEventListener('mousedown', onDown), 0);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [onClose, anchorRef]);
+
+  return ReactDOM.createPortal(
+    <div ref={ref} style={{position:'fixed',zIndex:400,width,left:pos?.left ?? -9999,top:pos?.top ?? -9999,
+                           maxHeight:pos?.maxHeight,overflow:'auto',visibility:pos?'visible':'hidden',
+                           background:'var(--vibrancy)',WebkitBackdropFilter:'var(--glass-blur)',backdropFilter:'var(--glass-blur)',
+                           border:'1px solid var(--hairline)',borderRadius:'var(--r-md)',boxShadow:'var(--shadow-3)',
+                           padding:8,animation:'popIn 160ms var(--ease) both'}}
+      className="scrollbar">
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+/* ── DateField ─────────────────────────────────────────────────────────────
+   Replaces <input type="date">. The native control renders as whatever the OS
+   decides — a grey dd/mm/yyyy stub on desktop Chrome with a picker that owes
+   nothing to the rest of the app — so it was the one control on the page that
+   always looked borrowed. This one shows the date the way the task rows do
+   ("Today", "Tomorrow", "Mon 24 Aug") and opens the app's own calendar.    */
+function DateField({ value, onChange, placeholder = 'Add date', allowClear = true, tone }) {
+  const btnRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const overdue = value && value < todayKey();
+  return (
+    <>
+      <button ref={btnRef} type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        className="pill" style={{gap:7,color:value ? (tone || (overdue ? 'var(--danger)' : 'var(--text-primary)')) : 'var(--text-secondary)'}}>
+        <svg style={{width:12,height:12,flexShrink:0,opacity:.85}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+        </svg>
+        {value ? friendlyDate(value) : placeholder}
+      </button>
+      {open && (
+        <Popover anchorRef={btnRef} onClose={() => setOpen(false)} width={252}>
+          <CalendarPanel value={value} allowClear={allowClear}
+            onPick={k => { onChange(k); setOpen(false); }}
+            onClear={() => { onChange(''); setOpen(false); }}/>
+        </Popover>
+      )}
+    </>
+  );
+}
+
+/* The calendar grid itself, shared by DateField and the notes date filter, so
+   picking a date looks the same everywhere it happens. */
+function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel = 'Clear' }) {
+  const init = value ? parseKey(value) : new Date();
+  const [view, setView] = useState(new Date(init.getFullYear(), init.getMonth(), 1));
+  const yr = view.getFullYear(), mo = view.getMonth();
+  const firstDow = new Date(yr, mo, 1).getDay();
+  const days  = new Date(yr, mo + 1, 0).getDate();
+  const cells = Array(firstDow).fill(null).concat(Array.from({length:days},(_,i)=>i+1));
+  const shift = d => { const x = new Date(); x.setDate(x.getDate()+d); return fmtKey(x); };
+
+  const navBtn = {background:'none',border:'none',color:'var(--text-secondary)',fontSize:16,cursor:'pointer',
+                  lineHeight:1,padding:'2px 8px',borderRadius:'var(--r-pill)',fontFamily:'Manrope,sans-serif'};
+
+  return (
+    <div>
+      {/* Shortcuts first: most dates you set are one of these three, and
+          reaching them through the grid is three interactions instead of one. */}
+      <div style={{display:'flex',gap:5,marginBottom:8}}>
+        {[['Today',0],['Tomorrow',1],['Next week',7]].map(([label,d])=>(
+          <button key={label} type="button" onClick={()=>onPick(shift(d))} className="pill"
+            style={{flex:1,justifyContent:'center',padding:'5px 6px',fontSize:11,
+                    ...(value===shift(d)?{background:'var(--accent)',color:'#fff'}:{})}}>{label}</button>
+        ))}
+      </div>
+
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
+        <button type="button" onClick={()=>setView(new Date(yr,mo-1,1))} style={navBtn} aria-label="Previous month">‹</button>
+        <span style={{fontSize:12.5,fontWeight:700,color:'var(--text-primary)'}}>{MCAL_MONTHS[mo]} {yr}</span>
+        <button type="button" onClick={()=>setView(new Date(yr,mo+1,1))} style={navBtn} aria-label="Next month">›</button>
+      </div>
+
+      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2,marginBottom:3}}>
+        {MCAL_DAYS.map((d,i)=><div key={i} style={{textAlign:'center',fontSize:10,color:'var(--text-muted)',fontWeight:700,padding:'2px 0'}}>{d}</div>)}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2}}>
+        {cells.map((d,i)=>{
+          if (!d) return <div key={i}/>;
+          const key = fmtKey(new Date(yr,mo,d));
+          const sel = key === value, isToday = key === todayKey();
+          return (
+            <button key={i} type="button" onClick={()=>onPick(sel ? '' : key)}
+              style={{background:sel?'var(--accent)':'none',border:'1px solid '+(isToday&&!sel?'var(--accent-ring)':'transparent'),
+                      borderRadius:'var(--r-pill)',color:sel?'#fff':isToday?'var(--accent)':'var(--text-tertiary)',
+                      fontSize:11.5,padding:'5px 0',cursor:'pointer',transition:'background 100ms var(--ease)',
+                      textAlign:'center',lineHeight:1.4,fontFamily:'Manrope,sans-serif',fontWeight:sel||isToday?700:500}}
+              onMouseEnter={e=>{ if(!sel) e.currentTarget.style.background='var(--fill-hover)'; }}
+              onMouseLeave={e=>{ if(!sel) e.currentTarget.style.background='none'; }}>
+              {d}
+            </button>
+          );
+        })}
+      </div>
+      {allowClear && value && (
+        <button type="button" onClick={onClear} className="btn-ghost"
+          style={{marginTop:8,width:'100%',fontSize:11.5,padding:'6px'}}>{clearLabel}</button>
+      )}
+    </div>
+  );
+}
+
+/* ── TagEditor ─────────────────────────────────────────────────────────────
+   Adding a tag used to mean typing into a 1-character-wide box and trusting a
+   <datalist> to offer the tags you already had — which meant re-typing an
+   existing tag was as likely as reusing it, and typos quietly became new
+   tags. This shows what already exists, ticks off what's applied, and only
+   offers to create when nothing matches.                                   */
+function TagEditor({ tags = [], allTags = [], onChange, label = 'Tag', compact }) {
+  const btnRef = useRef(null);
+  const [open, setOpen]   = useState(false);
+  const [query, setQuery] = useState('');
+
+  const q = query.trim().replace(/^#+/, '');
+  const applied = new Set(tags);
+  /* What's already on the item sorts to the top, so opening the picker answers
+     "what does this have?" before you've read a single row. Tags applied but
+     never registered elsewhere still appear, or removing one would be
+     impossible from here. */
+  const options = [...new Set([...tags, ...allTags])]
+    .filter(t => t.replace(/^#/,'').toLowerCase().includes(q.toLowerCase()))
+    .sort((a,b) => (applied.has(b) ? 1 : 0) - (applied.has(a) ? 1 : 0) || a.localeCompare(b));
+  const canCreate = q.length > 0 && !allTags.some(t => t.toLowerCase() === ('#'+q).toLowerCase());
+
+  const toggle = t => onChange(applied.has(t) ? tags.filter(x => x !== t) : [...tags, t]);
+  const create = () => {
+    const clean = '#' + q.replace(/\s+/g, '-');
+    if (!applied.has(clean)) onChange([...tags, clean]);
+    setQuery('');
+  };
+
+  return (
+    <>
+      <button ref={btnRef} type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        className="pill" title="Add or remove tags"
+        style={compact ? {padding:'3px 9px',fontSize:11,gap:4} : {gap:5}}>
+        <svg style={{width:11,height:11,flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        {label}
+      </button>
+      {open && (
+        <Popover anchorRef={btnRef} onClose={() => { setOpen(false); setQuery(''); }} width={230}>
+          <input autoFocus value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (canCreate) create(); else if (options[0]) toggle(options[0]); } }}
+            placeholder="Find or create…" className="input" style={{marginBottom:6,fontSize:12.5,padding:'7px 10px'}}/>
+          <div className="scrollbar" style={{maxHeight:220,overflowY:'auto',display:'flex',flexDirection:'column',gap:1}}>
+            {options.map(t => {
+              const on = applied.has(t);
+              return (
+                <button key={t} type="button" onClick={() => toggle(t)}
+                  style={{display:'flex',alignItems:'center',gap:8,padding:'7px 9px',borderRadius:'var(--r-xs)',border:'none',
+                          background:'transparent',cursor:'pointer',fontFamily:'Manrope,sans-serif',fontSize:12.5,
+                          color:on?'var(--text-primary)':'var(--text-tertiary)',textAlign:'left',width:'100%'}}
+                  onMouseEnter={e => e.currentTarget.style.background='var(--fill-hover)'}
+                  onMouseLeave={e => e.currentTarget.style.background='transparent'}>
+                  <span style={{width:8,height:8,borderRadius:99,background:tagColor(t),flexShrink:0}}/>
+                  <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{t}</span>
+                  {on && <svg style={{width:12,height:12,color:'var(--accent)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>}
+                </button>
+              );
+            })}
+            {canCreate && (
+              <button type="button" onClick={create}
+                style={{display:'flex',alignItems:'center',gap:8,padding:'7px 9px',borderRadius:'var(--r-xs)',border:'none',
+                        background:'transparent',cursor:'pointer',fontFamily:'Manrope,sans-serif',fontSize:12.5,
+                        color:'var(--accent)',textAlign:'left',width:'100%'}}
+                onMouseEnter={e => e.currentTarget.style.background='var(--fill-hover)'}
+                onMouseLeave={e => e.currentTarget.style.background='transparent'}>
+                <svg style={{width:11,height:11,flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>Create #{q.replace(/\s+/g,'-')}</span>
+              </button>
+            )}
+            {!options.length && !canCreate && <div style={{fontSize:12,color:'var(--text-muted)',padding:'8px 9px'}}>No tags yet.</div>}
+          </div>
+        </Popover>
+      )}
+    </>
+  );
+}
+
+/* ── JournalDatePicker — the same idea as CalendarPanel, but with year
+   stepping («/»), since browsing a journal reasonably means jumping whole
+   years back, not just months. Selecting a day hands its key up and closes. ── */
+function JournalDatePicker({ value, onChange, onClose }) {
+  const ref = useRef(null);
+  const init = value ? parseKey(value) : new Date();
+  const [view, setView] = useState(new Date(init.getFullYear(), init.getMonth(), 1));
+  const [typed, setTyped]       = useState('');
+  const [typedErr, setTypedErr] = useState(false);
+  useEffect(() => {
+    const h = e => { if (!ref.current?.contains(e.target)) onClose(); };
+    setTimeout(() => document.addEventListener('mousedown', h), 0);
+    return () => document.removeEventListener('mousedown', h);
+  }, []);
+  /* Typing a date jumps straight there — clicking « » to walk from "now" back
+     to, say, 1999 is dozens of clicks. Same DD/MM/YYYY order the app already
+     displays dates in (en-GB), so it matches what you see everywhere else. */
+  const submitTyped = () => {
+    const dt = parseTypedDateDMY(typed);
+    if (!dt) { setTypedErr(true); return; }
+    onChange(fmtKey(dt));
+    onClose();
+  };
+  const yr = view.getFullYear(), mo = view.getMonth();
+  const firstDow = new Date(yr, mo, 1).getDay();
+  const days     = new Date(yr, mo + 1, 0).getDate();
+  const cells    = Array(firstDow).fill(null).concat(Array.from({length:days},(_,i)=>i+1));
+  const navBtn = { background:'none', border:'none', color:'var(--text-secondary)', fontSize:15, cursor:'pointer', lineHeight:1, padding:'0 4px', borderRadius:5 };
+  return (
+    <div ref={ref} style={{position:'absolute',top:'calc(100% + 4px)',left:0,zIndex:200,background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:12,padding:'12px 12px 10px',width:224,boxShadow:'0 12px 40px rgba(0,0,0,.8)'}}>
+      <form onSubmit={e=>{e.preventDefault();submitTyped();}} style={{display:'flex',gap:6,marginBottom:10}}>
+        <input value={typed} onChange={e=>{setTyped(e.target.value);setTypedErr(false);}}
+          placeholder="DD/MM/YYYY" inputMode="numeric" autoFocus
+          style={{flex:1,minWidth:0,background:'var(--bg-base)',border:`1px solid ${typedErr?'var(--danger)':'var(--border-strong)'}`,borderRadius:6,padding:'6px 8px',color:'var(--text-primary)',fontSize:12,outline:'none',fontFamily:'"JetBrains Mono",monospace'}}/>
+        <button type="submit" style={{background:'var(--accent)',border:'none',borderRadius:6,color:'#fff',padding:'0 10px',fontSize:11,fontWeight:600,cursor:'pointer',flexShrink:0}}>Go</button>
+      </form>
+      {typedErr && <div style={{fontSize:10.5,color:'var(--danger)',marginTop:-6,marginBottom:8}}>Enter a valid date as DD/MM/YYYY</div>}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8}}>
+        <div style={{display:'flex'}}>
+          <button onClick={()=>setView(new Date(yr-1,mo,1))} title="Previous year" style={navBtn} onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'} onMouseLeave={e=>e.currentTarget.style.color='var(--text-secondary)'}>«</button>
+          <button onClick={()=>setView(new Date(yr,mo-1,1))} title="Previous month" style={navBtn} onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'} onMouseLeave={e=>e.currentTarget.style.color='var(--text-secondary)'}>‹</button>
+        </div>
+        <span style={{fontSize:12,fontWeight:700,color:'var(--text-primary)'}}>{MCAL_MONTHS[mo]} {yr}</span>
+        <div style={{display:'flex'}}>
+          <button onClick={()=>setView(new Date(yr,mo+1,1))} title="Next month" style={navBtn} onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'} onMouseLeave={e=>e.currentTarget.style.color='var(--text-secondary)'}>›</button>
+          <button onClick={()=>setView(new Date(yr+1,mo,1))} title="Next year" style={navBtn} onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'} onMouseLeave={e=>e.currentTarget.style.color='var(--text-secondary)'}>»</button>
+        </div>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2,marginBottom:3}}>
+        {MCAL_DAYS.map((d,i)=><div key={i} style={{textAlign:'center',fontSize:10,color:'var(--text-muted)',fontWeight:700,padding:'2px 0'}}>{d}</div>)}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2}}>
+        {cells.map((d,i)=>{
+          if (!d) return <div key={i}/>;
+          const key = fmtKey(new Date(yr,mo,d));
+          const sel = key === value;
+          const isToday = key === todayKey();
+          return (
+            <button key={i} onClick={()=>{ onChange(key); onClose(); }}
+              style={{background:sel?'var(--accent)':isToday&&!sel?'var(--bg-surface)':'none',border:isToday&&!sel?'1px solid #818cf840':'1px solid transparent',borderRadius:6,color:sel?'#fff':isToday?'var(--accent)':'var(--text-tertiary)',fontSize:11,padding:'4px 0',cursor:'pointer',transition:'all 80ms',textAlign:'center',lineHeight:1.4}}
+              onMouseEnter={e=>{ if(!sel) e.currentTarget.style.background='var(--border-strong)'; }}
+              onMouseLeave={e=>{ if(!sel) e.currentTarget.style.background=isToday?'var(--bg-surface)':'none'; }}>
+              {d}
+            </button>
+          );
+        })}
+      </div>
+      <button onClick={()=>{ onChange(todayKey()); onClose(); }} style={{marginTop:8,width:'100%',background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:11,padding:'5px',cursor:'pointer',fontFamily:'Manrope,sans-serif',transition:'all 110ms'}} onMouseEnter={e=>{e.currentTarget.style.borderColor='var(--accent)';e.currentTarget.style.color='var(--accent)';}} onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border-strong)';e.currentTarget.style.color='var(--text-secondary)';}}>Jump to today</button>
+    </div>
+  );
+}
+
+/* ── JournalWeekNav — the Journal feed always shows exactly one Monday–Sunday
+   week; this steps which one. Week is the primary unit (‹ ›), Month/Year
+   buttons jump several weeks at a time, and the calendar icon jumps straight
+   to an arbitrary date's week. ── */
+function JournalWeekNav({ viewDate, onChange }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const { startKey, endKey } = weekRangeKeys(viewDate);
+  const isThisWeek = startKey === weekRangeKeys(todayKey()).startKey;
+  const shiftDays = n => onChange(fmtKey(new Date(parseKey(viewDate).getTime() + n*86400000)));
+  const shiftMonths = n => { const d = parseKey(viewDate); onChange(fmtKey(new Date(d.getFullYear(), d.getMonth()+n, d.getDate()))); };
+  const shiftYears  = n => { const d = parseKey(viewDate); onChange(fmtKey(new Date(d.getFullYear()+n, d.getMonth(), d.getDate()))); };
+  const navBtn = { background:'var(--bg-surface)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11.5, padding:'5px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif', display:'flex', alignItems:'center', gap:3, whiteSpace:'nowrap' };
+  return (
+    <div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:6,marginBottom:18,maxWidth:900}}>
+      <button onClick={()=>shiftYears(-1)} title="Previous year" style={navBtn}>« Year</button>
+      <button onClick={()=>shiftMonths(-1)} title="Previous month" style={navBtn}>‹ Month</button>
+      <button onClick={()=>shiftDays(-7)} title="Previous week" style={navBtn}>‹ Week</button>
+      <div style={{position:'relative'}}>
+        <button onClick={()=>setPickerOpen(v=>!v)} style={{...navBtn,color:'var(--text-primary)',fontWeight:600,minWidth:100,justifyContent:'center'}}>
+          <span style={{width:12,height:12,display:'flex'}}>{Ic.cal}</span> {weekLabel(startKey,endKey)}
+        </button>
+        {pickerOpen && <JournalDatePicker value={viewDate} onChange={onChange} onClose={()=>setPickerOpen(false)}/>}
+      </div>
+      <button onClick={()=>shiftDays(7)} title="Next week" style={navBtn}>Week ›</button>
+      <button onClick={()=>shiftMonths(1)} title="Next month" style={navBtn}>Month ›</button>
+      <button onClick={()=>shiftYears(1)} title="Next year" style={navBtn}>Year »</button>
+      {!isThisWeek && (
+        <button onClick={()=>onChange(todayKey())} style={{...navBtn,color:'var(--accent)',borderColor:'var(--accent)'}}>This week</button>
+      )}
+    </div>
+  );
+}
+
+/* ── PdfView ─────────────────────────────────────────────────────
+   Renders a stored PDF with pdf.js onto a canvas. Canvas rather than an
+   <iframe>/<embed> because the bytes arrive as an authenticated fetch (no
+   header can ride on a frame src), and because it keeps `object-src 'none'`
+   in the CSP intact. */
+function PdfView({ file, onRemove }) {
+  const [state, setState]   = useState('loading'); /* loading | ready | error */
+  const [error, setError]   = useState(null);
+  const [page, setPage]     = useState(1);
+  const [pages, setPages]   = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const canvasRef = useRef(null);
+  const docRef    = useRef(null);
+  const taskRef   = useRef(null);   /* in-flight render, so page flips can cancel */
+  const wrapRef   = useRef(null);
+
+  /* Load the document once per file. */
+  useEffect(() => {
+    if (!file?.key) return;
+    let dead = false;
+    setState('loading'); setError(null);
+    (async () => {
+      try {
+        const [lib, url] = await Promise.all([pdfjs(), Files.url(file.key)]);
+        const doc = await lib.getDocument({ url, isEvalSupported: false }).promise;
+        if (dead) { try { doc.destroy(); } catch {} return; }
+        docRef.current = doc;
+        setPages(doc.numPages);
+        setPage(1);
+        setState('ready');
+      } catch (e) {
+        if (dead) return;
+        setError(e.message === 'UNAUTHORIZED' ? 'Not authorised — check your sync token' : 'Could not load this PDF');
+        setState('error');
+      }
+    })();
+    return () => {
+      dead = true;
+      try { taskRef.current?.cancel(); } catch {}
+      try { docRef.current?.destroy(); } catch {}
+      docRef.current = null;
+    };
+  }, [file?.key]);
+
+  /* Draw the current page, sized to the container so it stays readable on a
+     phone and sharp on a retina screen. */
+  useEffect(() => {
+    if (state !== 'ready' || !docRef.current) return;
+    let dead = false;
+    (async () => {
+      try {
+        try { taskRef.current?.cancel(); } catch {}
+        const pg = await docRef.current.getPage(page);
+        if (dead) return;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const avail = (wrapRef.current?.clientWidth || 600) - 2;
+        const base  = pg.getViewport({ scale: 1 });
+        const scale = Math.max(0.2, avail / base.width);
+        const dpr   = Math.min(window.devicePixelRatio || 1, 2);
+        const vp    = pg.getViewport({ scale: scale * dpr });
+        canvas.width  = Math.floor(vp.width);
+        canvas.height = Math.floor(vp.height);
+        canvas.style.width  = '100%';
+        canvas.style.height = 'auto';
+        const task = pg.render({ canvasContext: canvas.getContext('2d'), viewport: vp });
+        taskRef.current = task;
+        await task.promise;
+      } catch (e) {
+        /* A cancelled render is the expected outcome of flipping pages fast. */
+        if (!dead && e?.name !== 'RenderingCancelledException') setError('Could not render this page');
+      }
+    })();
+    return () => { dead = true; };
+  }, [state, page, expanded]);
+
+  const download = async () => {
+    try {
+      const url = await Files.url(file.key);
+      const a = document.createElement('a');
+      a.href = url; a.download = file.name || 'document.pdf';
+      a.click();
+    } catch {}
+  };
+
+  const bar = { display:'flex', alignItems:'center', gap:8, padding:'8px 10px', borderBottom:'1px solid var(--border)', flexWrap:'wrap' };
+  const btn = { background:'var(--bg-base)', border:'1px solid var(--border-strong)', borderRadius:6, color:'var(--text-secondary)', cursor:'pointer', fontSize:11, padding:'3px 8px', fontFamily:'Manrope,sans-serif' };
+
+  return (
+    <div style={{margin:'8px 0',background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:10,overflow:'hidden'}}>
+      <div style={bar}>
+        <svg style={{width:13,height:13,flexShrink:0,color:'var(--danger)'}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/>
+        </svg>
+        <span style={{fontSize:12,fontWeight:600,color:'var(--text-primary)',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1}}>
+          {file?.name || 'document.pdf'}
+        </span>
+        {file?.size ? <span style={{fontSize:10.5,color:'var(--text-muted)',flexShrink:0}}>{fmtBytes(file.size)}</span> : null}
+        <button style={btn} onClick={download}>Download</button>
+        {onRemove && <button style={{...btn,color:'var(--danger)'}} onClick={onRemove}>Remove</button>}
+      </div>
+
+      {state==='loading' && <div style={{padding:'22px 14px',fontSize:12,color:'var(--text-muted)'}}>Loading PDF…</div>}
+      {state==='error'   && <div style={{padding:'22px 14px',fontSize:12,color:'var(--danger)'}}>{error}</div>}
+
+      {state==='ready' && (<>
+        <div ref={wrapRef} style={{padding:10,maxHeight:expanded?'none':420,overflow:'auto',background:'var(--bg-base)'}}>
+          <canvas ref={canvasRef} style={{display:'block',borderRadius:4,boxShadow:'0 1px 6px rgba(0,0,0,.25)'}}/>
+        </div>
+        <div style={{...bar,borderBottom:'none',borderTop:'1px solid var(--border)'}}>
+          <button style={{...btn,opacity:page<=1?.4:1}} disabled={page<=1} onClick={()=>setPage(p=>Math.max(1,p-1))}>‹ Prev</button>
+          <span style={{fontSize:11,color:'var(--text-secondary)',fontFamily:'"JetBrains Mono",monospace'}}>{page} / {pages}</span>
+          <button style={{...btn,opacity:page>=pages?.4:1}} disabled={page>=pages} onClick={()=>setPage(p=>Math.min(pages,p+1))}>Next ›</button>
+          <span style={{flex:1}}/>
+          <button style={btn} onClick={()=>setExpanded(v=>!v)}>{expanded?'Collapse':'Expand'}</button>
+        </div>
+      </>)}
+    </div>
+  );
+}
+
+/* ── FolderPickerDropdown — collapsible tree dropdown for folder assignment ── */
+function FolderPickerDropdown({ value, folders, onChange }) {
+  const [open, setOpen]       = useState(false);
+  const [expanded, setExpanded] = useState(() => new Set());
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  const selected = folders.find(f => f.id === value) || null;
+  const tree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  const toggleExp = (fid, e) => {
+    e.stopPropagation();
+    setExpanded(prev => { const n = new Set(prev); n.has(fid) ? n.delete(fid) : n.add(fid); return n; });
+  };
+
+  const renderNode = node => {
+    const isSel      = value === node.id;
+    const isExp      = expanded.has(node.id);
+    const hasKids    = node.children.length > 0;
+    const fColor     = node.color || 'slate';
+    return (
+      <div key={node.id}>
+        <div
+          onClick={()=>{ onChange(node.id); setOpen(false); }}
+          style={{display:'flex',alignItems:'center',gap:5,padding:'6px 10px',cursor:'pointer',
+            background:isSel?'var(--accent-soft)':'transparent',
+            color:isSel?'var(--accent)':'var(--text-primary)'}}
+          onMouseEnter={e=>{if(!isSel)e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{if(!isSel)e.currentTarget.style.background=isSel?'var(--accent-soft)':'transparent';}}>
+          {hasKids ? (
+            <button onClick={e=>toggleExp(node.id,e)} style={{background:'none',border:'none',cursor:'pointer',
+              padding:2,color:'var(--text-muted)',display:'flex',flexShrink:0,
+              transform:isExp?'rotate(90deg)':'none',transition:'transform 130ms'}}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:9,height:9}}><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          ) : <span style={{width:13,flexShrink:0}}/>}
+          <FolderIconSvg color={fColor} iconId={node.icon} size={15}/>
+          <span style={{fontSize:12,flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{node.name}</span>
+          {isSel && <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{width:11,height:11,flexShrink:0}}><polyline points="20 6 9 17 4 12"/></svg>}
+        </div>
+        {isExp && hasKids && (
+          <div style={{marginLeft:14,borderLeft:'1px solid var(--border)',paddingLeft:1}}>
+            {node.children.map(child => renderNode(child))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div ref={ref} style={{position:'relative',marginLeft:'auto',flexShrink:0}}>
+      <button onClick={()=>setOpen(v=>!v)}
+        style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,
+          color:selected?'var(--accent)':'var(--text-muted)',fontSize:11,padding:'3px 6px',
+          cursor:'pointer',outline:'none',display:'flex',alignItems:'center',gap:4,maxWidth:140,
+          fontFamily:'Manrope,sans-serif'}}>
+        {selected
+          ? <FolderIconSvg color={selected.color||'slate'} iconId={selected.icon} size={14}/>
+          : <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        }
+        <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1,maxWidth:90}}>
+          {selected ? selected.name : 'No folder'}
+        </span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{width:8,height:8,flexShrink:0,opacity:0.5}}>
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </button>
+      {open && (
+        <div style={{position:'absolute',right:0,top:'calc(100% + 4px)',zIndex:300,
+          background:'var(--bg-surface-2)',border:'1px solid var(--border-strong)',
+          borderRadius:10,boxShadow:'var(--shadow-3)',
+          minWidth:180,maxWidth:260,maxHeight:280,overflowY:'auto'}}>
+          <div
+            onClick={()=>{ onChange(null); setOpen(false); }}
+            style={{display:'flex',alignItems:'center',gap:5,padding:'7px 10px',cursor:'pointer',
+              background:!value?'var(--accent-soft)':'transparent',
+              color:!value?'var(--accent)':'var(--text-muted)',
+              borderBottom:'1px solid var(--border)',fontSize:12}}
+            onMouseEnter={e=>{if(value)e.currentTarget.style.background='var(--fill-hover)';}}
+            onMouseLeave={e=>{if(value)e.currentTarget.style.background=!value?'var(--accent-soft)':'transparent';}}>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span style={{flex:1}}>No folder</span>
+            {!value && <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{width:11,height:11,flexShrink:0}}><polyline points="20 6 9 17 4 12"/></svg>}
+          </div>
+          {tree.map(node => renderNode(node))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── NoteEditor ── */
+function NoteEditor({ note, state, update, isMobile }) {
+  const [showCode, setShowCode] = useState(false);
+  const [codeLang, setCodeLang] = useState('javascript');
+  const [codeVal, setCodeVal] = useState('');
+  const [showTagPicker, setShowTagPicker] = useState(false);
+  const [tagInput, setTagInput] = useState('');
+  const [tagFocused, setTagFocused] = useState(false);
+  const [showLinkSearch, setShowLinkSearch] = useState(false);
+  const [linkQuery, setLinkQuery] = useState('');
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showWebLink, setShowWebLink] = useState(false);
+  const [wlUrl,   setWlUrl]   = useState('');
+  const [wlTitle, setWlTitle] = useState('');
+  const [previewMode, setPreviewMode] = useState(true);
+  const imgInputRef = useRef(null);
+  const mdInputRef  = useRef(null);
+  const pdfInputRef = useRef(null);
+  /* Must stay above the `if (!note) return` below — Rules of Hooks. */
+  const [pdfBusy, setPdfBusy] = useState(null); /* null | {label, error} */
+  const activeTA = useRef(null); /* { el, partIdx, pos } */
+
+  /* Every note opens read-only first, edit is an explicit choice — this
+     component instance is reused across notes/tabs (not remounted), so
+     without this a note opened while previewMode happened to be false from
+     editing the last one would silently skip the preview landing. */
+  useEffect(() => { setPreviewMode(true); }, [note?.id]);
+
+  /* ── bodyParts — MUST be before any early return (Rules of Hooks) ── */
+  const bodyParts = useMemo(() => note ? parseBody(note.body) : [{type:'text',content:''}], [note?.body]);
+
+  if (!note) return (
+    <div style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',flexDirection:'column',gap:12}}>
+      <div style={{fontFamily:'Fraunces,serif',fontSize:18,color:'var(--border-strong)'}}>Select or create a note</div>
+    </div>
+  );
+
+  const upNote = patch => update('notes', state.notes.map(n => n.id===note.id ? {...n,...patch,updated:Date.now()} : n));
+  const removeTag = t => upNote({ tags: note.tags.filter(x=>x!==t) });
+  const addTag = t => {
+    const clean = t.trim().replace(/^#*/,'#');
+    if (clean.length <= 1) return;
+    if (!note.tags.includes(clean)) upNote({tags:[...note.tags,clean]});
+    if (!state.tags.includes(clean)) update('tags',[...state.tags,clean]);
+  };
+
+  const rebuildBody = np => np.map(p=>{
+    if(p.type==='code') return '```'+p.lang+'\n'+p.content+'\n```';
+    if(p.type==='link') return '[url:'+encodeURIComponent(p.title)+'|'+encodeURIComponent(p.url)+']';
+    if(p.type==='image') return '[img:'+p.id+']';
+    if(p.type==='pdf')   return '[pdf:'+p.id+']';
+    return p.content;
+  }).join('');
+
+  /* ── formatting toolbar ── */
+  const insertLinePrefix = prefix => {
+    if (!activeTA.current) return;
+    const { el, partIdx } = activeTA.current;
+    const pos = el.selectionStart;
+    const val = el.value;
+    const lineStart = val.lastIndexOf('\n', pos-1)+1;
+    const newVal = val.slice(0,lineStart)+prefix+val.slice(lineStart);
+    const np=[...bodyParts]; np[partIdx]={...np[partIdx],content:newVal};
+    upNote({body:rebuildBody(np)});
+    setTimeout(()=>{ el.focus(); el.selectionStart=el.selectionEnd=lineStart+prefix.length+(pos-lineStart); },0);
+  };
+
+  /* Toggle a block-level prefix on the current line — strips whatever prefix is
+     already there, then applies the new one (or just removes it if it was the same). */
+  const toggleLinePrefix = prefix => {
+    if (!activeTA.current) return;
+    const { el, partIdx } = activeTA.current;
+    const pos = el.selectionStart;
+    const val = el.value;
+    const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+    const lineEnd = val.indexOf('\n', pos);
+    const lineEndPos = lineEnd === -1 ? val.length : lineEnd;
+    const line = val.slice(lineStart, lineEndPos);
+    const existingM = line.match(/^(\s*)(#{1,3} |[-*] (?:\[[ xX]\] )?|> )?/);
+    const indent = existingM[1];
+    const existingPrefix = existingM[2] || '';
+    const rawContent = line.slice(indent.length + existingPrefix.length);
+    const newLine = indent + (existingPrefix === prefix ? rawContent : prefix + rawContent);
+    const cursorDelta = newLine.length - line.length;
+    const newVal = val.slice(0, lineStart) + newLine + val.slice(lineEndPos);
+    const np = [...bodyParts]; np[partIdx] = {...np[partIdx], content: newVal};
+    upNote({body: rebuildBody(np)});
+    setTimeout(() => { el.focus(); el.selectionStart = el.selectionEnd = Math.max(lineStart, pos + cursorDelta); }, 0);
+  };
+
+  const FMT = [
+    {label:'H1', title:'Heading 1', fn:()=>toggleLinePrefix('# ')},
+    {label:'H2', title:'Heading 2', fn:()=>toggleLinePrefix('## ')},
+    {label:'H3', title:'Heading 3', fn:()=>toggleLinePrefix('### ')},
+    {icon:(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg>),
+      title:'Bullet list', fn:()=>toggleLinePrefix('- ')},
+    {icon:(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="6" height="6" rx="1.5"/><polyline points="4.4 8 5.4 9 7.6 6.5"/><line x1="12" y1="8" x2="21" y2="8"/><line x1="3" y1="17" x2="21" y2="17" opacity=".4"/></svg>),
+      title:'Todo item', fn:()=>toggleLinePrefix('- [ ] ')},
+    {icon:(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="6" y1="4" x2="6" y2="20"/><line x1="10.5" y1="8" x2="20" y2="8"/><line x1="10.5" y1="13" x2="20" y2="13"/><line x1="10.5" y1="18" x2="16" y2="18"/></svg>),
+      title:'Quote', fn:()=>toggleLinePrefix('> ')},
+    {icon:(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="20" y2="12"/></svg>),
+      title:'Divider', fn:()=>insertLinePrefix('---\n')},
+  ];
+
+  /* ── @Today auto-replace ── */
+  const todayStamp = () => {
+    const now = new Date();
+    return now.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}) +
+           ' ' + now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+  };
+
+  const handleTitleChange = e => {
+    let val = e.target.value;
+    const pos = e.target.selectionStart;
+    e.target.style.height = 'auto';
+    e.target.style.height = e.target.scrollHeight + 'px';
+    const match = val.slice(0, pos).match(/@[Tt]oday$/);
+    if (match) {
+      const stamp  = todayStamp();
+      const before = val.slice(0, pos - match[0].length);
+      const after  = val.slice(pos);
+      val = before + stamp + after;
+      upNote({title: val});
+      setTimeout(()=>{ e.target.selectionStart = e.target.selectionEnd = before.length + stamp.length; }, 0);
+      return;
+    }
+    upNote({title: val});
+  };
+
+  const handleBodyChange = (e, partIdx) => {
+    let content = e.target.value;
+    const pos = e.target.selectionStart;
+    const match = content.slice(0, pos).match(/@[Tt]oday$/);
+    if (match) {
+      const stamp  = todayStamp();
+      const before = content.slice(0, pos - match[0].length);
+      const after  = content.slice(pos);
+      content = before + stamp + after;
+      const np=[...bodyParts]; np[partIdx]={...np[partIdx],content};
+      upNote({body:rebuildBody(np)});
+      setTimeout(()=>{ e.target.selectionStart=e.target.selectionEnd=before.length+stamp.length; },0);
+      return;
+    }
+    const np=[...bodyParts]; np[partIdx]={...np[partIdx],content};
+    upNote({body:rebuildBody(np)});
+  };
+
+  const handleCheckboxToggle = (partIdx, cbIdx) => {
+    const lines = bodyParts[partIdx].content.split('\n');
+    let n = 0;
+    const toggled = lines.map(line => {
+      const m = line.match(/^(\s*[-*] )(\[[ x]\] )(.*)$/i);
+      if (m) {
+        if (n === cbIdx) { n++; return m[1] + (/x/i.test(m[2]) ? '[ ] ' : '[x] ') + m[3]; }
+        n++;
+      }
+      return line;
+    });
+    const np = [...bodyParts]; np[partIdx] = {...np[partIdx], content: toggled.join('\n')};
+    upNote({body: rebuildBody(np)});
+  };
+
+  /* ── Smart keyboard handling for the note body ── */
+  const handleBodyKeyDown = (e, partIdx) => {
+    const el = e.target;
+    const pos = el.selectionStart;
+    const selEnd = el.selectionEnd;
+    const val = el.value;
+    const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+    const lineEnd = val.indexOf('\n', pos);
+    const lineEndPos = lineEnd === -1 ? val.length : lineEnd;
+    const line = val.slice(lineStart, lineEndPos);
+    // matches: (indent)(bullet char) (optional todo prefix)(content)
+    const bm = line.match(/^(\s*)([-*]) (\[[ xX]\] )?(.*)$/);
+
+    const apply = (newContent, newPos) => {
+      const np = [...bodyParts]; np[partIdx] = {...np[partIdx], content: newContent};
+      upNote({body: rebuildBody(np)});
+      setTimeout(() => { el.selectionStart = el.selectionEnd = newPos; }, 0);
+    };
+
+    // ── Tab / Shift+Tab: indent or unindent current line ──
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      if (bm) {
+        if (e.shiftKey) {
+          if (bm[1].length < 2) return;
+          apply(val.slice(0, lineStart) + line.slice(2) + val.slice(lineEndPos), Math.max(lineStart, pos - 2));
+        } else {
+          apply(val.slice(0, lineStart) + '  ' + line + val.slice(lineEndPos), pos + 2);
+        }
+      } else {
+        apply(val.slice(0, pos) + '  ' + val.slice(pos), pos + 2);
+      }
+      return;
+    }
+
+    // ── Enter: smart bullet/todo continuation ──
+    if (e.key === 'Enter' && !e.shiftKey && bm) {
+      e.preventDefault();
+      const indent = bm[1];
+      const todoPrefix = bm[3] || '';
+      const content = bm[4] || '';
+
+      if (!content.trim()) {
+        // Empty bullet — unindent one level, or exit list if already at root
+        if (indent.length >= 2) {
+          const newLine = indent.slice(2) + bm[2] + ' ' + (todoPrefix ? '[ ] ' : '');
+          apply(val.slice(0, lineStart) + newLine + val.slice(lineEndPos), lineStart + newLine.length);
+        } else {
+          // Remove the empty bullet entirely
+          apply(val.slice(0, lineStart) + val.slice(lineEndPos), lineStart);
+        }
+      } else {
+        // Continue list: new bullet at same indent + same type
+        const newBullet = '\n' + indent + bm[2] + ' ' + (todoPrefix ? '[ ] ' : '');
+        apply(val.slice(0, pos) + newBullet + val.slice(pos), pos + newBullet.length);
+      }
+      return;
+    }
+
+    // ── Backspace: remove empty bullet / unindent ──
+    if (e.key === 'Backspace' && bm && pos === selEnd) {
+      const prefixLen = bm[1].length + 2 + (bm[3] ? bm[3].length : 0);
+      const contentStart = lineStart + prefixLen;
+      if (pos === contentStart && !bm[4]) {
+        e.preventDefault();
+        if (bm[1].length >= 2) {
+          // Unindent first
+          const newLine = bm[1].slice(2) + bm[2] + ' ' + (bm[3] ? '[ ] ' : '');
+          apply(val.slice(0, lineStart) + newLine + val.slice(lineEndPos), lineStart + newLine.length);
+        } else if (lineStart > 0) {
+          // Remove the bullet line and merge with previous line
+          apply(val.slice(0, lineStart - 1) + val.slice(lineEndPos), lineStart - 1);
+        } else {
+          // First line: strip the bullet prefix
+          apply(val.slice(prefixLen), 0);
+        }
+        return;
+      }
+    }
+  };
+
+  /* ── PDF attachment ──
+     Uploaded to R2 first; only the small metadata record goes into the note,
+     so the synced state blob stays lean. (State for this lives above the
+     early return — see the refs block — to keep hook order stable.) */
+  const handlePdfAttach = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type !== 'application/pdf') { setPdfBusy({ label:'Not a PDF', error:true }); return; }
+    if (file.size > MAX_PDF_BYTES) { setPdfBusy({ label:`Too large — max ${fmtBytes(MAX_PDF_BYTES)}`, error:true }); return; }
+    try {
+      setPdfBusy({ label:'Uploading…' });
+      const meta = await Files.upload(file);
+      const id = uid();
+      const rec = { id, key:meta.key, name:meta.name, size:meta.size, type:meta.type, uploadedAt:Date.now() };
+      insertAtCursor(
+        {type:'pdf', id},
+        (note.body||'')+'\n\n[pdf:'+id+']',
+        {files: [...(note.files||[]), rec]}
+      );
+      setPdfBusy(null);
+    } catch (err) {
+      setPdfBusy({ label: pdfErrorLabel(err), error:true });
+    }
+  };
+
+  /* ── image upload ── */
+  const handleImg = e => {
+    const file = e.target.files?.[0];
+    if (!file||!file.type.startsWith('image/')||file.size>MAX_IMAGE_BYTES) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const id = uid();
+      const newImages = [...(note.images||[]), {id, src:ev.target.result, alt:file.name, caption:''}];
+      insertAtCursor(
+        {type:'image', id},
+        (note.body||'')+'\n\n[img:'+id+']',
+        {images: newImages}
+      );
+    };
+    reader.readAsDataURL(file);
+    e.target.value='';
+  };
+
+  /* ── markdown import / export ── */
+  const insertTextAtCursor = text => {
+    if (activeTA.current) {
+      const { partIdx, pos=0 } = activeTA.current;
+      const cur = bodyParts[partIdx];
+      if (cur && cur.type==='text') {
+        const before = cur.content.slice(0,pos);
+        const after  = cur.content.slice(pos);
+        const np=[...bodyParts]; np[partIdx]={...np[partIdx],content:before+text+after};
+        upNote({body:rebuildBody(np)});
+        return;
+      }
+    }
+    upNote({body:(note.body?note.body+'\n\n':'')+text});
+  };
+  const handleMdUpload = e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => insertTextAtCursor(ev.target.result);
+    reader.readAsText(file, 'UTF-8');
+    e.target.value='';
+  };
+  const exportMd = () => {
+    const content = note.body || '';
+    const blob = new Blob([content], {type:'text/markdown'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (note.title||'note').replace(/[^a-zA-Z0-9\-_ ]/g,'').trim()||'note';
+    a.download += '.md';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  /* ── linked notes ── */
+  const addWebLink = e => {
+    e.preventDefault();
+    if (!wlUrl.trim()) return;
+    const raw = /^https?:\/\//i.test(wlUrl) ? wlUrl.trim() : 'https://'+wlUrl.trim();
+    const url = safeHttpUrl(raw);
+    if (!url) return;
+    const title = wlTitle.trim() || (() => { try { return new URL(url).hostname; } catch { return url; } })();
+    insertAtCursor(
+      {type:'link', title, url},
+      (note.body||'')+'\n\n[url:'+encodeURIComponent(title)+'|'+encodeURIComponent(url)+']'
+    );
+    setWlUrl(''); setWlTitle(''); setShowWebLink(false);
+  };
+  const removeWebLink = id => upNote({webLinks:(note.webLinks||[]).filter(l=>l.id!==id)});
+
+  const addLink = id => { if(!(note.links||[]).includes(id)) upNote({links:[...(note.links||[]),id]}); setLinkQuery(''); };
+  const removeLink = id => upNote({links:(note.links||[]).filter(x=>x!==id)});
+  const linkedNotes = (note.links||[]).map(id=>state.notes.find(n=>n.id===id)).filter(Boolean);
+  const linkable = state.notes.filter(n=>n.id!==note.id&&(!linkQuery||n.title.toLowerCase().includes(linkQuery.toLowerCase())));
+
+  /* ── insert a part at the active cursor position, or append ── */
+  const insertAtCursor = (newPart, fallbackBody, extraPatch={}) => {
+    if (activeTA.current) {
+      const { partIdx, pos=0 } = activeTA.current;
+      const cur = bodyParts[partIdx];
+      if (cur && cur.type==='text') {
+        const before = cur.content.slice(0, pos);
+        const after  = cur.content.slice(pos);
+        const np = [...bodyParts];
+        np.splice(partIdx, 1,
+          {type:'text', content: before},
+          newPart,
+          {type:'text', content: after}
+        );
+        upNote({body: rebuildBody(np), ...extraPatch});
+        return;
+      }
+    }
+    upNote({body: fallbackBody, ...extraPatch});
+  };
+
+  /* ── code insert ── */
+  const insertCode = () => {
+    if (!codeVal.trim()) return;
+    insertAtCursor(
+      {type:'code', lang:codeLang, content:codeVal},
+      (note.body||'')+'\n\n```'+codeLang+'\n'+codeVal+'\n```'
+    );
+    setCodeVal(''); setShowCode(false);
+  };
+
+  /* Inserts a ready-to-edit flowchart rather than an empty fence — a blank
+     mermaid block is just a syntax error until you know the syntax, and the
+     starter doubles as a reminder of the shape. */
+  const insertFlowchart = () => {
+    insertAtCursor(
+      {type:'code', lang:'mermaid', content:MERMAID_STARTER},
+      (note.body||'')+'\n\n```mermaid\n'+MERMAID_STARTER+'\n```'
+    );
+  };
+
+  /* ── toolbar button style helper ── */
+  const tbBtn = {background:'var(--fill)',border:'1px solid transparent',borderRadius:'var(--r-pill)',color:'var(--text-secondary)',padding:isMobile?'8px 12px':'5px 9px',fontSize:isMobile?13:11,fontWeight:600,cursor:'pointer',fontFamily:'Manrope,sans-serif',transition:'all 110ms',minHeight:isMobile?40:26};
+  const tbIconBtn = {...tbBtn,width:isMobile?40:30,height:isMobile?40:30,padding:0,display:'flex',alignItems:'center',justifyContent:'center'};
+
+  return (
+    <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+
+      {/* ── title + emoji ── */}
+      <div style={{padding:isMobile?'16px 14px 0':'24px 32px 0',flexShrink:0}}>
+        <div style={{display:'flex',alignItems:'flex-start',gap:10,marginBottom:14}}>
+          <div style={{position:'relative',flexShrink:0}}>
+            <span style={{fontSize:28,cursor:'pointer',lineHeight:1.3,display:'block',borderRadius:8,padding:'0 2px',transition:'background 120ms'}}
+              title="Click to pick emoji"
+              onClick={()=>setShowEmojiPicker(v=>!v)}
+              onMouseEnter={e=>e.currentTarget.style.background='var(--bg-surface)'}
+              onMouseLeave={e=>e.currentTarget.style.background='none'}>
+              {note.emoji||'📝'}
+            </span>
+            {showEmojiPicker&&<EmojiPicker onSelect={em=>upNote({emoji:em})} onClose={()=>setShowEmojiPicker(false)}/>}
+          </div>
+          <textarea className="editor-title" rows={1} value={note.title}
+            onChange={handleTitleChange}
+            placeholder="Untitled" style={{height:'auto'}}/>
+        </div>
+
+        {/* tags row */}
+        <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap',paddingBottom:10}} className="divider">
+          {note.tags.map(t=>(
+            <span key={t} className="tag" style={{background:`${tagColor(t)}18`,color:tagColor(t)}}>
+              {t}<span onClick={()=>removeTag(t)} style={{cursor:'pointer',opacity:.7,marginLeft:2}}>×</span>
+            </span>
+          ))}
+          {showTagPicker ? (() => {
+            const allTags = [...new Set(state.notes.flatMap(n=>n.tags))];
+            const suggestions = allTags.filter(t =>
+              !note.tags.includes(t) &&
+              (!tagInput || t.toLowerCase().includes(tagInput.replace(/^#/,'').toLowerCase()))
+            ).slice(0,6);
+            return (
+              <div style={{position:'relative'}}>
+                <form onSubmit={e=>{e.preventDefault();addTag(tagInput);setTagInput('');setShowTagPicker(false);setTagFocused(false);}} style={{display:'flex',gap:4}}>
+                  <input autoFocus value={tagInput}
+                    onChange={e=>setTagInput(e.target.value)}
+                    onFocus={()=>setTagFocused(true)}
+                    onBlur={()=>setTimeout(()=>setTagFocused(false),150)}
+                    placeholder="#tag"
+                    style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'2px 8px',color:'var(--text-primary)',fontSize:12,width:110,outline:'none'}}/>
+                  <button type="submit" style={{background:'var(--accent)',border:'none',borderRadius:6,color:'#fff',padding:'2px 8px',fontSize:12,cursor:'pointer'}}>add</button>
+                  <button type="button" onClick={()=>{setShowTagPicker(false);setTagInput('');}} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:15,lineHeight:1}}>×</button>
+                </form>
+                {tagFocused && suggestions.length>0 && (
+                  <div style={{position:'absolute',top:'100%',left:0,marginTop:4,background:'var(--modal-bg)',border:'1px solid var(--glass-border)',borderRadius:8,padding:'4px',zIndex:20,minWidth:140,boxShadow:'var(--shadow-3)'}}>
+                    {suggestions.map(t=>(
+                      <div key={t} onMouseDown={()=>{addTag(t);setTagInput('');setShowTagPicker(false);}}
+                        style={{display:'flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:5,cursor:'pointer',transition:'background 100ms'}}
+                        onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
+                        onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                        <span style={{width:7,height:7,borderRadius:99,background:tagColor(t),flexShrink:0,display:'inline-block'}}/>
+                        <span style={{fontSize:12,color:'var(--text-tertiary)'}}>{t}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })() : (
+            <button onClick={()=>setShowTagPicker(true)} style={{background:'none',border:'1px dashed var(--border-strong)',borderRadius:6,color:'var(--text-muted)',padding:'2px 8px',fontSize:11,cursor:'pointer',display:'flex',alignItems:'center',gap:3}}>
+              <svg style={{width:9,height:9}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>tag
+            </button>
+          )}
+          {/* folder picker */}
+          <FolderPickerDropdown
+            value={note.folderId||null}
+            folders={state.folders||[]}
+            onChange={folderId=>upNote({folderId})}
+          />
+        </div>
+      </div>
+
+      {/* ── formatting toolbar — edit mode only; preview keeps just the mode switch,
+           so reading a note doesn't cost a whole extra toolbar's worth of scroll ── */}
+      <div style={{padding:isMobile?'6px 12px':'6px 32px',borderBottom:'1px solid var(--border)',display:'flex',gap:6,alignItems:'center',flexShrink:0,flexWrap:'wrap'}}>
+        {!previewMode && (<>
+        {FMT.map((f,i)=>(
+          <button key={i} onClick={f.fn} title={f.title} style={f.icon?tbIconBtn:tbBtn}
+            onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';e.currentTarget.style.color='var(--text-primary)';}}
+            onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';e.currentTarget.style.color='var(--text-secondary)';}}>
+            {f.icon ? React.cloneElement(f.icon,{style:{width:14,height:14}}) : f.label}
+          </button>
+        ))}
+        <div style={{width:1,height:16,background:'var(--border-strong)',margin:'0 2px'}}/>
+        {/* image */}
+        <button onClick={()=>imgInputRef.current?.click()} title="Upload image" style={tbIconBtn}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        </button>
+        <input ref={imgInputRef} type="file" accept="image/*" style={{display:'none'}} onChange={handleImg}/>
+        {/* pdf attachment */}
+        <button onClick={()=>{setPdfBusy(null);pdfInputRef.current?.click();}} title="Attach a PDF" style={tbIconBtn}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>
+        </button>
+        <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" style={{display:'none'}} onChange={handlePdfAttach}/>
+        {pdfBusy && (
+          <span style={{fontSize:10.5,color:pdfBusy.error?'var(--danger)':'var(--text-muted)',maxWidth:200,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}
+                title={pdfBusy.label}>{pdfBusy.label}</span>
+        )}
+        {/* code */}
+        <button onClick={()=>setShowCode(v=>!v)} title="Add code snippet" style={tbIconBtn}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        </button>
+        {/* mermaid flowchart */}
+        <button onClick={insertFlowchart} title="Insert a flowchart (mermaid)" style={tbIconBtn}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="8" y="2" width="8" height="5" rx="1"/><rect x="2" y="17" width="8" height="5" rx="1"/><rect x="14" y="17" width="8" height="5" rx="1"/><path d="M12 7v4"/><path d="M6 17v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        {/* web url */}
+        <button onClick={()=>{setShowWebLink(v=>!v);setShowLinkSearch(false);}} title="Add web link"
+          style={{...tbIconBtn,color:showWebLink?'var(--accent)':'var(--text-secondary)',background:showWebLink?'var(--accent-soft)':'var(--fill)'}}
+          onMouseEnter={e=>{if(!showWebLink)e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{if(!showWebLink)e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        </button>
+        {/* link note */}
+        <button onClick={()=>{setShowLinkSearch(v=>!v);setShowWebLink(false);}} title="Link a note"
+          style={{...tbIconBtn,color:showLinkSearch?'var(--accent)':'var(--text-secondary)',background:showLinkSearch?'var(--accent-soft)':'var(--fill)'}}
+          onMouseEnter={e=>{if(!showLinkSearch)e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{if(!showLinkSearch)e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </button>
+        <div style={{width:1,height:16,background:'var(--border-strong)',margin:'0 2px'}}/>
+        {/* .md import */}
+        <button onClick={()=>mdInputRef.current?.click()} title="Import a .md file" style={tbIconBtn}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </button>
+        <input ref={mdInputRef} type="file" accept=".md,.markdown,text/markdown,text/plain" style={{display:'none'}} onChange={handleMdUpload}/>
+        {/* .md export */}
+        <button onClick={exportMd} title="Export as .md file" style={tbIconBtn}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        </>)}
+        <div style={{marginLeft:'auto',display:'flex',gap:6}}>
+          <button onClick={()=>setPreviewMode(v=>!v)} title={previewMode?'Edit this note':'Preview rendered markdown'}
+            style={{...tbBtn,padding:'6px 14px',color:previewMode?'#fff':'var(--text-secondary)',background:previewMode?'var(--accent)':'var(--fill)',display:'flex',alignItems:'center',gap:5}}>
+            <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              {previewMode
+                ? <path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                : <><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/></>}
+            </svg>
+            {previewMode ? 'Edit' : 'Preview'}
+          </button>
+        </div>
+      </div>
+
+      {/* ── body ── */}
+      <div style={{flex:1,overflow:'auto',padding:isMobile?'12px 14px 24px':'14px 32px 32px'}} className="scrollbar">
+
+        {/* recordings and videos — Play opens the floating player */}
+        <NoteMedia note={note} update={update} previewMode={previewMode}/>
+
+        {/* web link panel */}
+        {showWebLink && (
+          <form onSubmit={addWebLink} style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:10,padding:'10px 12px',marginBottom:14,display:'flex',flexDirection:'column',gap:8}}>
+            <div style={{fontSize:11,color:'var(--text-secondary)'}}>Add a web link:</div>
+            <input autoFocus value={wlUrl} onChange={e=>setWlUrl(e.target.value)} placeholder="https://example.com"
+              style={{background:'var(--bg-sidebar)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'6px 10px',color:'var(--text-primary)',fontSize:13,outline:'none',fontFamily:'Manrope,sans-serif'}}/>
+            <input value={wlTitle} onChange={e=>setWlTitle(e.target.value)} placeholder="Label (optional)"
+              style={{background:'var(--bg-sidebar)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'6px 10px',color:'var(--text-primary)',fontSize:13,outline:'none',fontFamily:'Manrope,sans-serif'}}/>
+            <div style={{display:'flex',gap:8}}>
+              <button type="submit" className="btn-primary" style={{fontSize:12,padding:'5px 14px'}}>Add link</button>
+              <button type="button" className="btn-ghost" onClick={()=>{setShowWebLink(false);setWlUrl('');setWlTitle('');}} style={{fontSize:12,padding:'5px 12px'}}>Cancel</button>
+            </div>
+          </form>
+        )}
+
+        {/* link search dropdown */}
+        {showLinkSearch && (
+          <div style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:10,padding:'10px 12px',marginBottom:14}}>
+            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
+              <div style={{fontSize:11,color:'var(--text-secondary)'}}>Link notes — click to add or remove:</div>
+              <button onClick={()=>{setShowLinkSearch(false);setLinkQuery('');}} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:11,padding:'0 2px'}}>Done</button>
+            </div>
+            <input autoFocus value={linkQuery} onChange={e=>setLinkQuery(e.target.value)} placeholder="Search by title…"
+              style={{background:'var(--bg-sidebar)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'5px 10px',color:'var(--text-primary)',fontSize:12.5,width:'100%',outline:'none',marginBottom:6,boxSizing:'border-box'}}/>
+            <div style={{maxHeight:160,overflow:'auto'}}>
+              {linkable.slice(0,10).map(n=>{
+                const linked = (note.links||[]).includes(n.id);
+                return <div key={n.id}
+                  onClick={()=>linked ? removeLink(n.id) : addLink(n.id)}
+                  style={{display:'flex',alignItems:'center',gap:8,padding:'6px 8px',borderRadius:6,cursor:'pointer',transition:'background 110ms',opacity:linked?1:0.85}}
+                  onMouseEnter={e=>e.currentTarget.style.background='var(--border-strong)'}
+                  onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                  <span style={{fontSize:13,flexShrink:0}}>{n.emoji||'📝'}</span>
+                  <span style={{fontSize:13,color:'var(--text-primary)',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{n.title||'Untitled'}</span>
+                  {linked && <span style={{fontSize:11,color:'var(--accent)',flexShrink:0,fontWeight:600}}>✓ linked</span>}
+                </div>;
+              })}
+              {linkable.length===0&&<div style={{color:'var(--text-muted)',fontSize:12,padding:'4px 8px'}}>No other notes found.</div>}
+            </div>
+          </div>
+        )}
+
+        {/* text + code + inline link + inline image parts */}
+        {bodyParts.map((part,i)=>
+          part.type==='code' && part.lang==='mermaid'
+            ? <MermaidBlock key={i} value={part.content}
+                onChange={v=>{const np=[...bodyParts];np[i]={...np[i],content:v};upNote({body:rebuildBody(np)});}}
+                onLangChange={l=>{const np=[...bodyParts];np[i]={...np[i],lang:l};upNote({body:rebuildBody(np)});}}/>
+          : part.type==='code'
+            ? <CodeBlock key={i} value={part.content} lang={part.lang}
+                onChange={v=>{const np=[...bodyParts];np[i]={...np[i],content:v};upNote({body:rebuildBody(np)});}}
+                onLangChange={l=>{const np=[...bodyParts];np[i]={...np[i],lang:l};upNote({body:rebuildBody(np)});}}/>
+            : part.type==='link'
+            ? (() => {
+                const linkUrl = safeHttpUrl(part.url);
+                return <div key={i} style={{display:'flex',alignItems:'center',gap:8,background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:8,padding:'7px 10px',margin:'4px 0',transition:'border-color 120ms'}}
+                onMouseEnter={e=>e.currentTarget.style.borderColor='var(--border-strong)'}
+                onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}>
+                <svg style={{width:12,height:12,color:'var(--accent)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                {linkUrl
+                  ? <a href={linkUrl} target="_blank" rel="noopener noreferrer"
+                      style={{flex:1,color:'var(--accent)',fontSize:13,textDecoration:'none',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontFamily:'Manrope,sans-serif'}}
+                      onMouseEnter={e=>e.currentTarget.style.textDecoration='underline'}
+                      onMouseLeave={e=>e.currentTarget.style.textDecoration='none'}>
+                      {part.title}
+                    </a>
+                  : <span style={{flex:1,color:'var(--text-secondary)',fontSize:13,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontFamily:'Manrope,sans-serif'}}>{part.title} (blocked URL)</span>
+                }
+                <span style={{fontSize:11,color:'var(--text-muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:160,flexShrink:0}}>
+                  {linkUrl ? (()=>{try{return new URL(linkUrl).hostname;}catch{return '';}})() : ''}
+                </span>
+                <button onClick={()=>{const np=[...bodyParts];np.splice(i,1);upNote({body:rebuildBody(np)});}} className="del-btn" style={{padding:'2px 4px',flexShrink:0}} title="Remove link">
+                  <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>;
+              })()
+            : part.type==='image'
+            ? (() => {
+                const img = (note.images||[]).find(x=>x.id===part.id);
+                const imgSrc = img ? safeImageSrc(img.src) : null;
+                if (!img) return null;
+                return <div key={i} style={{margin:'8px 0',background:'var(--bg-surface)',borderRadius:10,overflow:'hidden',border:'1px solid var(--border)',maxWidth:'100%',position:'relative',display:'inline-block',width:'100%'}}>
+                  {imgSrc && <img src={imgSrc} alt={img.alt} style={{display:'block',maxWidth:'100%',maxHeight:320,objectFit:'contain'}}/>}
+                  <button onClick={()=>{
+                    const np=[...bodyParts]; np.splice(i,1);
+                    upNote({body:rebuildBody(np), images:(note.images||[]).filter(x=>x.id!==img.id)});
+                  }} style={{position:'absolute',top:6,right:6,background:'rgba(0,0,0,.75)',border:'none',borderRadius:5,color:'#fff',cursor:'pointer',width:22,height:22,fontSize:13,lineHeight:1,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
+                  <input value={img.caption||''} onChange={e=>upNote({images:(note.images||[]).map(x=>x.id===img.id?{...x,caption:e.target.value}:x)})}
+                    placeholder="Add caption…" style={{display:'block',width:'100%',background:'transparent',border:'none',borderTop:'1px solid var(--border)',color:'var(--text-secondary)',fontSize:11.5,padding:'6px 10px',outline:'none',boxSizing:'border-box'}}/>
+                </div>;
+              })()
+            : part.type==='pdf'
+            ? (() => {
+                const f = (note.files||[]).find(x=>x.id===part.id);
+                if (!f) return null;
+                return <PdfView key={i} file={f} onRemove={()=>{
+                  const np=[...bodyParts]; np.splice(i,1);
+                  upNote({body:rebuildBody(np), files:(note.files||[]).filter(x=>x.id!==f.id)});
+                  Files.remove(f.key);
+                }}/>;
+              })()
+            : previewMode
+            ? <MarkdownView key={i} content={part.content} onCheckboxToggle={idx=>handleCheckboxToggle(i,idx)}/>
+            : <textarea key={i} className="editor-body" value={part.content}
+                rows={Math.max(5,(part.content.match(/\n/g)||[]).length+2)}
+                onFocus={e=>{ activeTA.current={el:e.target,partIdx:i,pos:e.target.selectionStart}; }}
+                onBlur={e=>{ if(activeTA.current?.el===e.target) activeTA.current.pos=e.target.selectionStart; }}
+                onSelect={e=>{ if(activeTA.current?.el===e.target) activeTA.current.pos=e.target.selectionStart; }}
+                onChange={e=>handleBodyChange(e,i)}
+                onKeyDown={e=>handleBodyKeyDown(e,i)}
+                placeholder={i===0?'Start writing… (click toolbar buttons to format)':part.content===''?'Continue writing…':''}/>
+        )}
+
+        {/* code insert panel */}
+        {showCode && (
+          <div style={{marginTop:16,background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:10,padding:'14px 16px'}}>
+            <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:8}}>Insert code snippet:</div>
+            <CodeBlock value={codeVal} lang={codeLang} onChange={setCodeVal} onLangChange={setCodeLang}/>
+            <div style={{display:'flex',gap:8,marginTop:10}}>
+              <button className="btn-primary" onClick={insertCode} style={{fontSize:12,padding:'5px 12px'}}>Insert</button>
+              <button className="btn-ghost" onClick={()=>setShowCode(false)} style={{fontSize:12,padding:'5px 12px'}}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {/* web links */}
+        {(note.webLinks||[]).length>0 && (
+          <div style={{marginTop:20}}>
+            <div style={{fontSize:11,color:'var(--text-muted)',marginBottom:8,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase'}}>Links</div>
+            <div style={{display:'flex',flexDirection:'column',gap:6}}>
+              {(note.webLinks||[]).map(l=>{
+                const linkUrl = safeHttpUrl(l.url);
+                return <div key={l.id} style={{display:'flex',alignItems:'center',gap:8,background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:8,padding:'7px 10px',transition:'border-color 120ms'}}
+                  onMouseEnter={e=>e.currentTarget.style.borderColor='var(--border-strong)'}
+                  onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}>
+                  <svg style={{width:12,height:12,color:'var(--accent)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  {linkUrl
+                    ? <a href={linkUrl} target="_blank" rel="noopener noreferrer"
+                        style={{flex:1,color:'var(--accent)',fontSize:13,textDecoration:'none',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontFamily:'Manrope,sans-serif'}}
+                        onMouseEnter={e=>e.currentTarget.style.textDecoration='underline'}
+                        onMouseLeave={e=>e.currentTarget.style.textDecoration='none'}>
+                        {l.title}
+                      </a>
+                    : <span style={{flex:1,color:'var(--text-secondary)',fontSize:13,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontFamily:'Manrope,sans-serif'}}>{l.title} (blocked URL)</span>
+                  }
+                  <span style={{fontSize:11,color:'var(--text-muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:160,flexShrink:0}}>
+                    {linkUrl ? (() => { try { return new URL(linkUrl).hostname; } catch { return ''; } })() : ''}
+                  </span>
+                  <button onClick={()=>removeWebLink(l.id)} className="del-btn" style={{padding:'2px 4px',flexShrink:0}} title="Remove link">
+                    <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                </div>;
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* legacy images not yet placed inline */}
+        {(()=>{
+          const inlineIds = new Set(bodyParts.filter(p=>p.type==='image').map(p=>p.id));
+          const orphans = (note.images||[]).filter(img=>!inlineIds.has(img.id));
+          if (!orphans.length) return null;
+          return <div style={{marginTop:20}}>
+            <div style={{fontSize:11,color:'var(--text-muted)',marginBottom:10,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase'}}>Images</div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:14}}>
+              {orphans.map(img=>{
+                const imgSrc = safeImageSrc(img.src);
+                return <div key={img.id} style={{position:'relative',maxWidth:'100%',background:'var(--bg-surface)',borderRadius:10,overflow:'hidden',border:'1px solid var(--border)'}}>
+                  {imgSrc && <img src={imgSrc} alt={img.alt} style={{display:'block',maxWidth:'100%',maxHeight:280,objectFit:'contain'}}/>}
+                  <button onClick={()=>upNote({images:(note.images||[]).filter(x=>x.id!==img.id)})}
+                    style={{position:'absolute',top:6,right:6,background:'rgba(0,0,0,.75)',border:'none',borderRadius:5,color:'#fff',cursor:'pointer',width:22,height:22,fontSize:13,lineHeight:1,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
+                  <input value={img.caption||''} onChange={e=>upNote({images:(note.images||[]).map(x=>x.id===img.id?{...x,caption:e.target.value}:x)})}
+                    placeholder="Add caption…" style={{display:'block',width:'100%',background:'transparent',border:'none',borderTop:'1px solid var(--border)',color:'var(--text-secondary)',fontSize:11.5,padding:'6px 10px',outline:'none'}}/>
+                </div>;
+              })}
+            </div>
+          </div>;
+        })()}
+        {(note.files||[]).filter(f=>f.type==='text/plain').map(f=><TranscriptAttachment key={f.id} file={f} note={note}/>)}
+      </div>
+
+      {/* ── linked notes bar ── */}
+      {linkedNotes.length>0 && (
+        <div style={{padding:'8px 32px',borderTop:'1px solid var(--border)',display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',flexShrink:0}}>
+          <span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0}}>Linked:</span>
+          {linkedNotes.map(n=>(
+            <span key={n.id}
+              style={{display:'inline-flex',alignItems:'center',gap:5,background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:6,padding:'2px 8px',fontSize:12,cursor:'pointer',transition:'border-color 110ms'}}
+              onClick={()=>update('ui',{...state.ui,noteId:n.id})}
+              onMouseEnter={e=>e.currentTarget.style.borderColor='var(--accent)'}
+              onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}>
+              <span style={{fontSize:12}}>{n.emoji||'📝'}</span>
+              <span style={{color:'var(--text-tertiary)'}}>{n.title||'Untitled'}</span>
+              <span onClick={e=>{e.stopPropagation();removeLink(n.id);}} className="del-btn" style={{marginLeft:2,padding:'0 2px',fontSize:13,lineHeight:1}}>×</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* ── footer ── */}
+      <div style={{padding:'8px 32px',borderTop:'1px solid var(--border)',display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0}}>
+        <span style={{fontSize:11,color:'var(--text-muted)',display:'flex',flexDirection:'column',gap:1}}>
+          {note.created&&<span>Created <span style={{color:'var(--text-secondary)'}}>{new Date(note.created).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span></span>}
+          <span>Updated <span style={{color:'var(--text-secondary)'}}>{new Date(note.updated).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span></span>
+        </span>
+        <button onClick={()=>{
+            if(confirm('Delete this note?')){
+              const id = note.id;
+              purgeNoteFiles(state.notes, id);
+              update('notes', prev => (prev||state.notes).filter(n=>n.id!==id));
+              update('notesDeleted', prev => [...(prev||[]), { id, deletedAt: Date.now() }]);
+              update('ui', {...state.ui, noteId:null});
+            }
+          }}
+          className="del-btn" style={{fontSize:12,gap:5}}>
+          <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> Delete note
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ── NoteTabs — in-app tab strip for switching between open notes ──
+   Not browser tabs: this is a single-page app, so each "tab" is just an entry
+   in a device-local id list with the editor rendering whichever is active.
+   Horizontally scrollable rather than shrinking tabs to nothing, so a title
+   stays readable no matter how many are open. */
+function NoteTabs({ notes, openIds, activeId, onSelect, onClose, fullView, onToggleFullView, isMobile }) {
+  const stripRef = useRef(null);
+  const activeRef = useRef(null);
+
+  /* Keep the active tab in view when it changes from outside the strip —
+     clicking a note in the list, or closing the tab to its right. */
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block:'nearest', inline:'nearest' });
+  }, [activeId]);
+
+  /* A vertical wheel over a horizontal strip should scroll it, not the page. */
+  const onWheel = e => {
+    const el = stripRef.current;
+    if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    if (el.scrollWidth <= el.clientWidth) return;
+    el.scrollLeft += e.deltaY;
+  };
+
+  const tabs = openIds.map(id => notes.find(n => n.id === id)).filter(Boolean);
+  if (!tabs.length && !fullView) return null;
+
+  return (
+    <div style={{display:'flex',alignItems:'stretch',borderBottom:'1px solid var(--border)',background:'var(--bg-base)',flexShrink:0,minWidth:0}}>
+      <div ref={stripRef} onWheel={onWheel} className="scrollbar"
+        style={{display:'flex',alignItems:'stretch',gap:2,overflowX:'auto',overflowY:'hidden',flex:1,minWidth:0,padding:'4px 4px 0'}}>
+        {tabs.map(n => {
+          const active = n.id === activeId;
+          return (
+            <div key={n.id} ref={active ? activeRef : null}
+              onClick={()=>onSelect(n.id)}
+              /* Middle-click closes, matching every other tabbed interface. */
+              onAuxClick={e=>{ if (e.button === 1) { e.preventDefault(); onClose(n.id); } }}
+              title={n.title || 'Untitled'}
+              style={{
+                display:'flex',alignItems:'center',gap:6,flexShrink:0,cursor:'pointer',
+                maxWidth:isMobile?150:200,padding:'6px 8px 6px 10px',borderRadius:'7px 7px 0 0',
+                background:active?'var(--bg-surface)':'transparent',
+                border:'1px solid',
+                borderColor:active?'var(--border)':'transparent',
+                borderBottom:'none',
+                color:active?'var(--text-primary)':'var(--text-secondary)',
+                transition:'background 110ms,color 110ms',
+              }}
+              onMouseEnter={e=>{ if(!active) e.currentTarget.style.background='var(--bg-surface)'; }}
+              onMouseLeave={e=>{ if(!active) e.currentTarget.style.background='transparent'; }}>
+              <span style={{fontSize:12,flexShrink:0}}>{n.emoji||'📝'}</span>
+              <span style={{fontSize:12,fontWeight:active?600:500,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0}}>
+                {n.title || 'Untitled'}
+              </span>
+              <span onClick={e=>{e.stopPropagation();onClose(n.id);}} title="Close tab"
+                style={{flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',width:15,height:15,borderRadius:4,opacity:.55,fontSize:14,lineHeight:1}}
+                onMouseEnter={e=>{e.currentTarget.style.opacity=1;e.currentTarget.style.background='var(--border-strong)';}}
+                onMouseLeave={e=>{e.currentTarget.style.opacity=.55;e.currentTarget.style.background='transparent';}}>×</span>
+            </div>
+          );
+        })}
+      </div>
+      {/* Desktop only — on mobile the editor is already full-bleed, so this
+          would only hide the bottom nav bar with no equivalent gain. */}
+      {!isMobile && (
+        <button onClick={onToggleFullView}
+          title={fullView ? 'Exit full view (Esc)' : 'Full view — hide the sidebar and note list'}
+          style={{flexShrink:0,alignSelf:'center',background:fullView?'var(--accent)':'transparent',border:'1px solid',borderColor:fullView?'var(--accent)':'var(--border)',borderRadius:6,color:fullView?'#fff':'var(--text-secondary)',cursor:'pointer',padding:'4px 7px',margin:'0 6px',display:'flex',alignItems:'center',gap:4,fontSize:11,fontFamily:'Manrope,sans-serif'}}>
+          <span style={{width:12,height:12,display:'flex'}}>{fullView ? Ic.shrink : Ic.expand}</span>
+          {fullView ? 'Exit' : 'Full'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ── NotesView ── */
+/* fullView/setFullView are owned by App — full view also hides the sidebar and
+   the cover banner, which live outside this component. */
+function NotesView({ state, update, isMobile, fullView, setFullView }) {
+  const [search, setSearch] = useState('');
+  const [listWidth, setListWidth] = useState(280);
+  const cafeUI = useContext(CafeCtx);
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [ctxMenu, setCtxMenu] = useState(null);
+  const [dateFilter, setDateFilter] = useState(null); // 'YYYY-MM-DD' or null
+  const [showCal, setShowCal] = useState(false);
+  const calBtnRef = useRef(null);
+  const [favOnly, setFavOnly] = useState(false);
+  const filterTag = state.ui.filterTag || '';
+  const filterFolder = state.ui.folderId || null;
+  const setFilterTag = t => update('ui',{...state.ui,filterTag:t});
+  const noteId = state.ui.noteId;
+
+  /* ── open tabs (device-local, see NoteTabsPref) ── */
+  const [openIds, setOpenIds] = useState(() => NoteTabsPref.get());
+  useEffect(() => { NoteTabsPref.set(openIds); }, [openIds]);
+
+  /* Any note that becomes active gets a tab — so the existing "click a note in
+     the list" paths need no changes, and a note opened on another device (ui.noteId
+     syncs) surfaces here too. Also drops tabs for notes that no longer exist,
+     which is how a tab disappears when its note is deleted or synced away. */
+  useEffect(() => {
+    setOpenIds(prev => {
+      const live = prev.filter(id => state.notes.some(n => n.id === id));
+      let next = (noteId && !live.includes(noteId)) ? [...live, noteId] : live;
+      /* Evict oldest-first when over the cap, but never the note being edited —
+         otherwise the strip could stop showing the very note on screen. */
+      while (next.length > MAX_NOTE_TABS) {
+        const dropIdx = next.findIndex(id => id !== noteId);
+        if (dropIdx === -1) break;
+        next = next.filter((_, i) => i !== dropIdx);
+      }
+      return next.length === prev.length && next.every((id,i) => id === prev[i]) ? prev : next;
+    });
+  }, [noteId, state.notes]);
+
+  const openNote = id => update('ui', { ...state.ui, noteId: id });
+
+  /* Computed from the current list rather than inside a setOpenIds updater:
+     updaters can run during the render phase, and calling update() (which sets
+     state in App) from there is an update-while-rendering. */
+  const closeTab = id => {
+    const idx = openIds.indexOf(id);
+    const next = openIds.filter(x => x !== id);
+    setOpenIds(next);
+    /* Closing the active tab moves to its neighbour — the one on the right,
+       falling back to the left — rather than dumping you on an empty editor. */
+    if (id === noteId) openNote(next[idx] ?? next[idx - 1] ?? null);
+  };
+
+  const filterFolderDescIds = useMemo(
+    () => filterFolder ? new Set(getFolderDescIds(filterFolder, state.folders||[])) : null,
+    [filterFolder, state.folders]
+  );
+  const filtered = useMemo(() => state.notes.filter(n => {
+    const q = search.toLowerCase();
+    const dateStr = n.created ? new Date(n.created).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}).toLowerCase() : '';
+    const matchQ = !q || n.title.toLowerCase().includes(q) || (n.body||'').toLowerCase().includes(q) || dateStr.includes(q);
+    const matchT = !filterTag || n.tags.includes(filterTag);
+    const matchF = !filterFolderDescIds || filterFolderDescIds.has(n.folderId);
+    const matchD = !dateFilter || (n.created && fmtKey(new Date(n.created)) === dateFilter);
+    const matchFav = !favOnly || n.pinned;
+    return matchQ && matchT && matchF && matchD && matchFav;
+  }), [state.notes, search, filterTag, filterFolderDescIds, dateFilter, favOnly]);
+
+  const grouped = useMemo(() => {
+    const today = todayKey();
+    const yesterday = fmtKey(new Date(Date.now() - 86400000));
+    const byKey = {};
+    [...filtered].sort((a,b)=>(b.created||0)-(a.created||0)).forEach(n => {
+      const key = n.created ? fmtKey(new Date(n.created)) : '0000-00-00';
+      const label = key === today ? 'Today' : key === yesterday ? 'Yesterday' :
+        (n.created ? new Date(n.created).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'Unknown');
+      if (!byKey[key]) byKey[key] = { label, items:[] };
+      byKey[key].items.push(n);
+    });
+    return Object.entries(byKey).sort(([a],[b])=>b.localeCompare(a)).map(([,v])=>v);
+  }, [filtered]);
+
+  const newNote = () => {
+    const n = { id:uid(), emoji:'📝', title:'', body:'', tags:[], links:[], images:[], files:[], folderId: filterFolder||null, created:Date.now(), updated:Date.now() };
+    update('notes', [n, ...state.notes]);
+    update('ui', {...state.ui, noteId:n.id});
+  };
+
+  /* ── import a PDF as its own note ──
+     Uploads the file to R2, then extracts its text into the note body so the
+     PDF's contents are reachable by the same search and tagging as any other
+     note. The [pdf:…] marker at the top renders the document itself. */
+  const pdfNoteInputRef = useRef(null);
+  const [importing, setImporting] = useState(null); /* null | {label, error} */
+  const [dragOver, setDragOver]   = useState(false);
+
+  const importPdfAsNote = async (file) => {
+    if (!file) return;
+    if (file.type !== 'application/pdf') { setImporting({ label:'Not a PDF file', error:true }); return; }
+    if (file.size > MAX_PDF_BYTES) { setImporting({ label:`Too large — max ${fmtBytes(MAX_PDF_BYTES)}`, error:true }); return; }
+    try {
+      setImporting({ label:`Uploading ${file.name}…` });
+      const bytes = await file.arrayBuffer();
+      const meta  = await Files.upload(file);
+
+      let extracted = { text:'', pages:0, truncated:false };
+      try {
+        setImporting({ label:'Reading text…' });
+        extracted = await extractPdfText(bytes, (p, total) =>
+          setImporting({ label:`Reading text… page ${p} of ${total}` }));
+      } catch {
+        /* A PDF that resists text extraction (scanned, or DRM'd) is still
+           perfectly good as an attachment — keep the note, skip the text. */
+      }
+
+      const fileId = uid();
+      const rec = { id:fileId, key:meta.key, name:meta.name, size:meta.size, type:meta.type, uploadedAt:Date.now() };
+      const title = (file.name || 'document.pdf').replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
+
+      const parts = [`[pdf:${fileId}]`];
+      if (extracted.text) {
+        parts.push('---', extracted.text);
+        if (extracted.truncated) parts.push(`\n_Text extraction truncated at ${fmtBytes(MAX_PDF_TEXT)} — the full document is attached above._`);
+      } else {
+        parts.push('---', '_No selectable text found in this PDF (it may be a scan). The document is attached above._');
+      }
+
+      const n = {
+        id:uid(), emoji:'📄', title, body:parts.join('\n\n'),
+        tags:[], links:[], images:[], files:[rec],
+        folderId: filterFolder||null, created:Date.now(), updated:Date.now(),
+      };
+      update('notes', [n, ...state.notes]);
+      update('ui', {...state.ui, noteId:n.id});
+      setImporting(null);
+    } catch (err) {
+      setImporting({ label: pdfErrorLabel(err), error:true });
+    }
+  };
+
+  const togglePin = (e, id) => {
+    e.stopPropagation();
+    update('notes', state.notes.map(n=>n.id===id?{...n,pinned:!n.pinned}:n));
+  };
+  const deleteNote = id => {
+    purgeNoteFiles(state.notes, id);
+    update('notes', state.notes.filter(n=>n.id!==id));
+    update('notesDeleted', [...(state.notesDeleted||[]), { id, deletedAt: Date.now() }]);
+    if (noteId===id) update('ui',{...state.ui,noteId:null});
+    setSelectedIds(prev=>{ const s=new Set(prev); s.delete(id); return s; });
+  };
+  const toggleSelect = (e, id) => {
+    e.stopPropagation();
+    setSelectedIds(prev=>{ const s=new Set(prev); s.has(id)?s.delete(id):s.add(id); return s; });
+  };
+  const deleteSelected = () => {
+    purgeNoteFiles(state.notes, selectedIds);
+    update('notes', state.notes.filter(n=>!selectedIds.has(n.id)));
+    update('notesDeleted', [...(state.notesDeleted||[]), ...[...selectedIds].map(id => ({ id, deletedAt: Date.now() }))]);
+    if (selectedIds.has(noteId)) update('ui',{...state.ui,noteId:null});
+    setSelectedIds(new Set());
+  };
+  const selectAll = () => setSelectedIds(new Set(filtered.map(n=>n.id)));
+  const clearSel  = () => setSelectedIds(new Set());
+
+  const selectedNote = state.notes.find(n=>n.id===noteId);
+  /* Ranked by how often you actually use them, so the filter bar's visible
+     slots go to the tags that earn them — see TagFilterBar. */
+  const noteTagRanked = useMemo(()=>tagCounts(state.notes), [state.notes]);
+  const noteTagCounts = useMemo(()=>new Map(noteTagRanked), [noteTagRanked]);
+  const allTags       = useMemo(()=>noteTagRanked.map(([t])=>t), [noteTagRanked]);
+
+  /* Mobile: full-screen editor with back button */
+  if (isMobile && noteId && selectedNote) {
+    return (
+      <div className={cafeUI?'cafe-panel solid':undefined} style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
+        <div style={{padding:'calc(10px + env(safe-area-inset-top,0px)) 10px 6px',borderBottom:'1px solid var(--border)',display:'flex',alignItems:'center',flexShrink:0}}>
+          <button onClick={()=>update('ui',{...state.ui,noteId:null})}
+            style={{background:'none',border:'none',color:'var(--accent)',cursor:'pointer',fontSize:14,fontFamily:'Manrope,sans-serif',fontWeight:600,display:'flex',alignItems:'center',gap:5,padding:'11px 8px',margin:'-11px -8px'}}>
+            <svg style={{width:18,height:18}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
+            Notes
+          </button>
+        </div>
+        <NoteTabs notes={state.notes} openIds={openIds} activeId={noteId}
+          onSelect={openNote} onClose={closeTab}
+          fullView={fullView} onToggleFullView={()=>setFullView(v=>!v)} isMobile={isMobile}/>
+        <NoteEditor note={selectedNote} state={state} update={update} isMobile={isMobile}/>
+      </div>
+    );
+  }
+
+  const listPanel = (
+    <div className={cafeUI?'cafe-panel':undefined}
+      onDragOver={e=>{ if([...(e.dataTransfer?.types||[])].includes('Files')){ e.preventDefault(); e.dataTransfer.dropEffect='copy'; setDragOver(true);} }}
+      onDragLeave={e=>{ if(!e.currentTarget.contains(e.relatedTarget)) setDragOver(false); }}
+      onDrop={e=>{
+        if(![...(e.dataTransfer?.types||[])].includes('Files')) return;
+        e.preventDefault(); setDragOver(false);
+        const f=[...(e.dataTransfer.files||[])].find(x=>x.type==='application/pdf');
+        if(f) importPdfAsNote(f);
+        else setImporting({label:'Only PDF files can be imported as notes',error:true});
+      }}
+      style={{
+      width: isMobile ? '100%' : listWidth,
+      minWidth: isMobile ? 0 : 160,
+      borderRight: isMobile ? 'none' : '1px solid var(--border)',
+      display:'flex', flexDirection:'column', overflow:'hidden',
+      flex: isMobile ? 1 : 'none',
+      position:'relative',
+      outline: dragOver ? '2px dashed var(--accent)' : 'none',
+      outlineOffset: -2,
+    }}>
+      {dragOver && (
+        <div style={{position:'absolute',inset:0,zIndex:5,background:'rgba(129,140,248,.10)',display:'flex',alignItems:'center',justifyContent:'center',pointerEvents:'none'}}>
+          <span style={{fontSize:12,fontWeight:600,color:'var(--accent)',background:'var(--modal-bg)',border:'1px solid var(--accent)',borderRadius:8,padding:'8px 14px'}}>
+            Drop a PDF to import it as a note
+          </span>
+        </div>
+      )}
+      <div style={{padding:'16px 14px 10px',flexShrink:0}}>
+        <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
+          <span style={{fontFamily:'Fraunces,serif',fontSize:21,fontWeight:600,color:'var(--text-primary)',lineHeight:1.1}}>Notes</span>
+          <span style={{fontSize:11,color:'var(--text-secondary)',marginTop:3}}>{state.notes.length} {state.notes.length===1?'note':'notes'}</span>
+          <div style={{flex:1}}/>
+          {cafeUI&&(
+            <button type="button" onClick={cafeUI.openAmbience} className="icon-btn" title="Ambience" aria-label="Ambience" style={{width:30,height:30}}>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+            </button>
+          )}
+        </div>
+        <div style={{display:'flex',gap:8,marginBottom:dateFilter?6:10}}>
+          <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search notes…" style={{flex:1,borderRadius:'var(--r-pill)',minWidth:0}}/>
+          {/* calendar date-filter button */}
+          <div style={{flexShrink:0}}>
+            <button ref={calBtnRef} onClick={()=>setShowCal(v=>!v)} title="Filter by date" className="icon-btn" aria-expanded={showCal}
+              style={{width:34,height:34,background:showCal||dateFilter?'var(--accent)':'var(--fill)',color:showCal||dateFilter?'#fff':'var(--text-secondary)'}}>
+              <svg style={{width:15,height:15}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </button>
+            {showCal&&(
+              <Popover anchorRef={calBtnRef} onClose={()=>setShowCal(false)} width={252}>
+                <CalendarPanel value={dateFilter} clearLabel="Clear date filter"
+                  onPick={d=>{setDateFilter(d||null);setShowCal(false);}}
+                  onClear={()=>{setDateFilter(null);setShowCal(false);}}/>
+              </Popover>
+            )}
+          </div>
+          {/* favourites-only toggle */}
+          <button onClick={()=>setFavOnly(v=>!v)} title={favOnly?'Show all notes':'Show favourites only'} className="icon-btn"
+            style={{width:34,height:34,background:favOnly?'var(--warning)':'var(--fill)',color:favOnly?'#fff':'var(--text-secondary)'}}>
+            <svg style={{width:15,height:15}} viewBox="0 0 24 24" fill={favOnly?'currentColor':'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+          </button>
+          {/* import a PDF as its own note */}
+          <button onClick={()=>{setImporting(null);pdfNoteInputRef.current?.click();}} title="Import a PDF as a note" className="icon-btn"
+            style={{width:34,height:34,background:'var(--fill)'}}>
+            <svg style={{width:15,height:15}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/>
+            </svg>
+          </button>
+          <input ref={pdfNoteInputRef} type="file" accept="application/pdf,.pdf" style={{display:'none'}}
+            onChange={e=>{const f=e.target.files?.[0];e.target.value='';importPdfAsNote(f);}}/>
+          <button className="btn-primary" onClick={newNote} title="New note" style={{padding:0,width:34,height:34,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+            {React.cloneElement(Ic.plus,{style:{width:15,height:15}})}
+          </button>
+        </div>
+        {importing && (
+          <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:8,padding:'5px 11px',borderRadius:'var(--r-pill)',
+                       background:importing.error?'rgba(244,63,94,.10)':'var(--accent-soft)',
+                       border:`1px solid ${importing.error?'rgba(244,63,94,.30)':'var(--accent-ring)'}`}}>
+            <span style={{fontSize:11,color:importing.error?'var(--danger)':'var(--accent)',flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis'}}>{importing.label}</span>
+            {importing.error && <button onClick={()=>setImporting(null)} style={{background:'none',border:'none',color:'var(--danger)',cursor:'pointer',fontSize:14,lineHeight:1,padding:'0 2px'}}>×</button>}
+          </div>
+        )}
+        {favOnly&&(
+          <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:8,padding:'5px 11px',background:'rgba(245,158,11,.12)',border:'1px solid rgba(245,158,11,.28)',borderRadius:'var(--r-pill)'}}>
+            <svg style={{width:11,height:11,color:'var(--warning)',flexShrink:0}} viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span style={{fontSize:11,color:'var(--warning)',flex:1}}>Favourites only</span>
+            <button onClick={()=>setFavOnly(false)} style={{background:'none',border:'none',color:'var(--warning)',cursor:'pointer',fontSize:14,lineHeight:1,padding:'0 2px'}}>×</button>
+          </div>
+        )}
+        {dateFilter&&(
+          <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:8,padding:'5px 11px',background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',borderRadius:'var(--r-pill)'}}>
+            <svg style={{width:11,height:11,color:'var(--accent)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span style={{fontSize:11,color:'var(--accent)',flex:1}}>
+              {friendlyDate(dateFilter)}
+            </span>
+            <button onClick={()=>setDateFilter(null)} style={{background:'none',border:'none',color:'var(--accent)',cursor:'pointer',fontSize:14,lineHeight:1,padding:'0 2px'}}>×</button>
+          </div>
+        )}
+        <TagFilterBar tags={allTags} counts={noteTagCounts} value={filterTag} onChange={setFilterTag} max={2}/>
+        {/* mobile folder strip — horizontal scrollable chips */}
+        {isMobile && (state.folders||[]).length > 0 && (
+          <div style={{overflowX:'auto',display:'flex',gap:5,margin:'6px -14px 0',padding:'2px 14px 4px',scrollbarWidth:'none',flexShrink:0}}>
+            <button onClick={()=>update('ui',{...state.ui,folderId:null})}
+              style={{display:'flex',alignItems:'center',gap:4,padding:'5px 11px',borderRadius:99,border:'1.5px solid',flexShrink:0,fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap',fontFamily:'Manrope,sans-serif',
+                background:!filterFolder?'var(--accent-soft)':'transparent',
+                borderColor:!filterFolder?'var(--accent-ring)':'var(--border)',
+                color:!filterFolder?'var(--accent)':'var(--text-secondary)'}}>
+              All
+            </button>
+            {flattenFolderTree(buildFolderTree(state.folders||[])).map(f=>(
+              <button key={f.id} onClick={()=>update('ui',{...state.ui,view:'notes',folderId:f.id})}
+                style={{display:'flex',alignItems:'center',gap:5,padding:'4px 10px',borderRadius:99,border:'1.5px solid',flexShrink:0,fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap',fontFamily:'Manrope,sans-serif',
+                  paddingLeft:f.depth>0?8+f.depth*4:10,
+                  background:filterFolder===f.id?'var(--accent-soft)':'transparent',
+                  borderColor:filterFolder===f.id?'var(--accent-ring)':'var(--border)',
+                  color:filterFolder===f.id?'var(--accent)':'var(--text-secondary)'}}>
+                <FolderIconSvg color={f.color||'slate'} iconId={f.icon} size={15}/>
+                {f.depth>0&&<span style={{opacity:0.45,fontSize:10,marginRight:-2}}>{'›'.repeat(f.depth)}</span>}
+                {f.name}
+              </button>
+            ))}
+          </div>
+        )}
+        {/* desktop folder breadcrumb */}
+        {!isMobile && filterFolder&&(()=>{
+          const fldrs = state.folders||[];
+          const path = [];
+          let cur = fldrs.find(f=>f.id===filterFolder);
+          while (cur) { path.unshift(cur); cur = cur.parentId ? fldrs.find(f=>f.id===cur.parentId) : null; }
+          return (
+            <div style={{display:'flex',alignItems:'center',gap:4,padding:'6px 0 2px',flexWrap:'wrap'}}>
+              <svg style={{width:11,height:11,color:'var(--accent)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              {path.map((f,i)=>(
+                <React.Fragment key={f.id}>
+                  {i>0&&<span style={{fontSize:10,color:'var(--text-muted)'}}>›</span>}
+                  <span onClick={()=>update('ui',{...state.ui,folderId:f.id})} style={{fontSize:11,color:f.id===filterFolder?'var(--accent)':'var(--text-secondary)',cursor:'pointer',fontWeight:600}}>{f.name}</span>
+                </React.Fragment>
+              ))}
+              <button onClick={()=>update('ui',{...state.ui,folderId:null})} style={{background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer',fontSize:13,lineHeight:1,padding:'0 2px',marginLeft:2}}>×</button>
+            </div>
+          );
+        })()}
+      </div>
+      <div style={{flex:1,overflow:'auto',padding:'0 10px 10px'}} className="scrollbar">
+        {filtered.length===0 && <div style={{color:'var(--text-muted)',fontSize:13,padding:'20px 4px'}}>No notes found.</div>}
+        {grouped.map(g=>(
+          <div key={g.label}>
+            <div style={{fontSize:10,fontWeight:700,letterSpacing:'.07em',color:'var(--text-muted)',textTransform:'uppercase',padding:'10px 4px 6px'}}>{g.label}</div>
+            {g.items.map(n=>{
+              const folder = (state.folders||[]).find(f=>f.id===n.folderId);
+              const checked = selectedIds.has(n.id);
+              return (
+                <div key={n.id}
+                  className={`note-card card cafe-notecard fadeUp ${noteId===n.id&&!checked?'sel':''} ${checked?'checked':''}`}
+                  style={{marginBottom:8,'--spine':spineFor(n.id)}}
+                  onClick={()=>{ if(checked){toggleSelect({stopPropagation:()=>{}},n.id);}else{update('ui',{...state.ui,noteId:n.id});} }}
+                  onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:n.id});}}>
+                  {/* pin/favourite button — visible on hover, or always if pinned */}
+                  <button className={`note-pin${n.pinned?' on':''}`} onClick={e=>togglePin(e,n.id)} title={n.pinned?'Unpin note':'Pin note'}>
+                    <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill={n.pinned?'currentColor':'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                    </svg>
+                  </button>
+                  {/* trash button — visible on hover */}
+                  <button className="note-del" onClick={e=>{e.stopPropagation();deleteNote(n.id);}} title="Delete note">
+                    <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                  </button>
+                  <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:5,paddingRight:56}}>
+                    {/* select checkbox */}
+                    <span className={`note-cb tick${checked?' on':''}`} onClick={e=>toggleSelect(e,n.id)} style={{width:15,height:15,borderRadius:4,flexShrink:0}}>
+                      {checked&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+                    </span>
+                    <span style={{fontSize:16,flexShrink:0}}>{n.emoji||'📝'}</span>
+                    <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1}}>{n.title||'Untitled'}</span>
+                    {folder&&!filterFolder&&<span style={{fontSize:10,color:'var(--accent)',flexShrink:0,maxWidth:54,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>📁{folder.name}</span>}
+                  </div>
+                  <div style={{fontSize:12,color:'var(--text-secondary)',overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',lineHeight:1.5,marginBottom:6,wordBreak:'break-word'}}>
+                    {notePreview(n.body)}
+                  </div>
+                  {n.tags.length>0&&(
+                    <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+                      {n.tags.slice(0,3).map(t=>(
+                        <span key={t} className="tag" style={{background:`${tagColor(t)}15`,color:tagColor(t),fontSize:10}}>{t}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+        {/* bulk action bar */}
+        {selectedIds.size>0&&(
+          <div className="bulk-bar">
+            <span style={{fontSize:12,color:'var(--text-secondary)',flex:1}}>{selectedIds.size} selected</span>
+            <button onClick={selectAll} style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:12,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>All</button>
+            <button onClick={clearSel}  style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:12,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>Clear</button>
+            <button onClick={deleteSelected} className="del-btn" style={{border:'1px solid rgba(244,63,94,.3)',borderRadius:6,padding:'4px 12px',fontSize:12,gap:5,fontFamily:'Manrope,sans-serif',fontWeight:600,color:'var(--danger)',background:'rgba(244,63,94,.08)'}}>
+              <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              Delete {selectedIds.size}
+            </button>
+          </div>
+        )}
+        {/* right-click context menu */}
+        {ctxMenu&&(
+          <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={()=>setCtxMenu(null)} items={[
+            {label:'Select', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
+              fn:()=>setSelectedIds(prev=>{const s=new Set(prev);s.add(ctxMenu.id);return s;})},
+            'sep',
+            {label:'Delete note', danger:true, icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>,
+              fn:()=>deleteNote(ctxMenu.id)},
+          ]}/>
+        )}
+      </div>
+    </div>
+  );
+
+  if (isMobile) {
+    return <div style={{display:'flex',height:'100%',overflow:'hidden'}}>{listPanel}</div>;
+  }
+
+  /* Full view drops the list panel (and, via App, the sidebar and cover banner)
+     so the editor gets the whole page. Only meaningful with a note open —
+     otherwise there'd be nothing left on screen. */
+  const editorPane = (
+    <div className={cafeUI?'cafe-editor-sheet':undefined} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+      <NoteTabs notes={state.notes} openIds={openIds} activeId={noteId}
+        onSelect={openNote} onClose={closeTab}
+        fullView={fullView} onToggleFullView={()=>setFullView(v=>!v)} isMobile={isMobile}/>
+      <NoteEditor note={selectedNote} state={state} update={update} isMobile={isMobile}/>
+    </div>
+  );
+
+  if (fullView && selectedNote) {
+    return <div style={{display:'flex',height:'100%',overflow:'hidden'}}>{editorPane}</div>;
+  }
+
+  return (
+    <div style={{display:'flex',height:'100%',overflow:'hidden'}}>
+      {listPanel}
+      {/* drag-to-resize handle */}
+      <div className="resize-handle"
+        onMouseDown={e => {
+          const startX = e.clientX, startW = listWidth;
+          const onMove = mv => setListWidth(Math.max(160, Math.min(500, startW + mv.clientX - startX)));
+          const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+          };
+          document.body.style.cursor = 'col-resize';
+          document.body.style.userSelect = 'none';
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+          e.preventDefault();
+        }}
+      />
+      {editorPane}
+    </div>
+  );
+}
+
+/* ── TasksView ── */
+const getMondayOfWeek = ts => {
+  const d = new Date(ts);
+  const day = d.getDay();
+  d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day));
+  d.setHours(0,0,0,0);
+  return d;
+};
+const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+
+function TasksView({ state, update, isMobile, pom, setPom }) {
+  const [newTitle, setNewTitle] = useState('');
+  const [newPrio, setNewPrio] = useState('medium');
+  const [newDue, setNewDue] = useState('');
+  const [newTags, setNewTags] = useState([]);
+  const [newTimeBlock, setNewTimeBlock] = useState('');
+  const [newPomWork, setNewPomWork] = useState(25);
+  const [newPomBreak, setNewPomBreak] = useState(5);
+  const [blockerEdit, setBlockerEdit] = useState(null);
+  const [noteEditing, setNoteEditing] = useState({});
+  const [expanded, setExpanded] = useState({});
+  const [subInput, setSubInput] = useState({});
+  const [editing, setEditing] = useState(null);
+  const [editingSub, setEditingSub] = useState(null);
+  const [selectedTaskIds, setSelectedTaskIds] = useState(new Set());
+  const [ctxMenu, setCtxMenu] = useState(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [tagFilter, setTagFilter] = useState(() => state.ui.filterTag || '');
+  const cafeUI = useContext(CafeCtx);
+  /* The Tags view navigates here with ui.filterTag set. Consume it into this
+     view's own filter and clear it, so it applies once rather than pinning the
+     screen to that tag for the rest of the session. */
+  useEffect(() => {
+    if (!state.ui.filterTag) return;
+    setTagFilter(state.ui.filterTag);
+    update('ui', { ...state.ui, filterTag:'' });
+  }, [state.ui.filterTag]);
+
+  const toggleTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
+  const toggleSub = (tid,sid) => update('tasks', state.tasks.map(t=>t.id===tid?{...t,subtasks:t.subtasks.map(s=>s.id===sid?{...s,done:!s.done}:s),updated:Date.now()}:t));
+  const delTask = id => {
+    update('tasks', state.tasks.filter(t=>t.id!==id));
+    update('tasksDeleted', [...(state.tasksDeleted||[]), { id, deletedAt: Date.now() }]);
+    setSelectedTaskIds(p=>{const s=new Set(p);s.delete(id);return s;});
+  };
+  const archiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:true,updated:Date.now()}:t));
+  const unarchiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:false,updated:Date.now()}:t));
+  const archiveSelectedTasks = () => {
+    update('tasks', state.tasks.map(t=>selectedTaskIds.has(t.id)?{...t,archived:true,updated:Date.now()}:t));
+    setSelectedTaskIds(new Set());
+  };
+  const toggleTaskSel = (e,id) => { e.stopPropagation(); setSelectedTaskIds(p=>{const s=new Set(p);s.has(id)?s.delete(id):s.add(id);return s;}); };
+  const deleteSelectedTasks = () => {
+    update('tasks',state.tasks.filter(t=>!selectedTaskIds.has(t.id)));
+    update('tasksDeleted', [...(state.tasksDeleted||[]), ...[...selectedTaskIds].map(id => ({ id, deletedAt: Date.now() }))]);
+    setSelectedTaskIds(new Set());
+  };
+  const addTaskTag = (id, tag) => {
+    const c=tag.startsWith('#')?tag:'#'+tag;
+    update('tasks',state.tasks.map(t=>t.id===id&&!(t.tags||[]).includes(c)?{...t,tags:[...(t.tags||[]),c],updated:Date.now()}:t));
+    if (!state.tags.includes(c)) update('tags',[...state.tags,c]);
+  };
+  const removeTaskTag = (id, tag) => update('tasks',state.tasks.map(t=>t.id===id?{...t,tags:(t.tags||[]).filter(tg=>tg!==tag),updated:Date.now()}:t));
+  /* Whole-set write, for the tag picker — it hands back the final list rather
+     than one add or one remove at a time. Any genuinely new tag is registered
+     in state.tags so it shows up as an option everywhere else. */
+  const setTaskTags = (id, next) => {
+    update('tasks', state.tasks.map(t => t.id===id ? {...t, tags:next, updated:Date.now()} : t));
+    const fresh = next.filter(tg => !state.tags.includes(tg));
+    if (fresh.length) update('tags', [...state.tags, ...fresh]);
+  };
+  const taskOnlyTags = useMemo(() => [...new Set(
+    state.tasks.flatMap(t => t.tags||[]),
+  )].sort((a,b)=>a.localeCompare(b)), [state.tasks]);
+
+  const addTask = e => {
+    e.preventDefault();
+    if(!newTitle.trim()) return;
+    const task = {id:uid(),title:newTitle,done:false,priority:newPrio,due:newDue,tags:newTags,subtasks:[],created:Date.now(),updated:Date.now(),pomWork:Number(newPomWork)||25,pomBreak:Number(newPomBreak)||5};
+    if (newTimeBlock) task.timeBlock = Number(newTimeBlock);
+    update('tasks',[task,...state.tasks]);
+    const freshTags = newTags.filter(tg=>!state.tags.includes(tg));
+    if (freshTags.length) update('tags',[...state.tags,...freshTags]);
+    setNewTitle(''); setNewDue(''); setNewPrio('medium'); setNewTags([]); setNewTimeBlock(''); setNewPomWork(25); setNewPomBreak(5);
+  };
+  const cancelAdd = () => { setNewTitle(''); setNewDue(''); setNewPrio('medium'); setNewTags([]); setNewTimeBlock(''); setNewPomWork(25); setNewPomBreak(5); };
+  const addSub = (tid) => {
+    const v = subInput[tid]||'';
+    if(!v.trim()) return;
+    update('tasks',state.tasks.map(t=>t.id===tid?{...t,subtasks:[...t.subtasks,{id:uid(),title:v,done:false}],updated:Date.now()}:t));
+    setSubInput({...subInput,[tid]:''});
+  };
+  const startEdit = t => setEditing({ id:t.id, title:t.title, priority:t.priority||'medium', due:t.due||'', tags:t.tags||[], timeBlock:t.timeBlock??'', pomWork:t.pomWork??25, pomBreak:t.pomBreak??5 });
+  const saveEdit = e => {
+    e.preventDefault();
+    if(!editing.title.trim()) return;
+    update('tasks', state.tasks.map(t=>t.id===editing.id?{...t,title:editing.title,priority:editing.priority,due:editing.due,tags:editing.tags||[],timeBlock:editing.timeBlock?Number(editing.timeBlock):null,pomWork:Number(editing.pomWork)||25,pomBreak:Number(editing.pomBreak)||5,updated:Date.now()}:t));
+    const newTags = (editing.tags||[]).filter(tg=>!state.tags.includes(tg));
+    if (newTags.length) update('tags',[...state.tags,...newTags]);
+    setEditing(null);
+  };
+  const startEditSub = (tid,s) => setEditingSub({ tid, sid:s.id, title:s.title });
+  const saveEditSub = e => {
+    e.preventDefault();
+    if(!editingSub.title.trim()) return;
+    update('tasks', state.tasks.map(t=>t.id===editingSub.tid?{...t,subtasks:t.subtasks.map(s=>s.id===editingSub.sid?{...s,title:editingSub.title}:s),updated:Date.now()}:t));
+    setEditingSub(null);
+  };
+  const delSub = (tid,sid) => update('tasks', state.tasks.map(t=>t.id===tid?{...t,subtasks:t.subtasks.filter(s=>s.id!==sid),updated:Date.now()}:t));
+
+  const updateTaskNotes = (id, text) =>
+    update('tasks', state.tasks.map(t => t.id===id ? {...t, taskNotes:text, updated:Date.now()} : t));
+
+  const promoteToNote = t => {
+    const subList = (t.subtasks||[]).map(s=>`- [${s.done?'x':' '}] ${s.title}`).join('\n');
+    const parts = [];
+    if (t.taskNotes) parts.push(t.taskNotes);
+    if (subList) parts.push(`## Checklist\n\n${subList}`);
+    const body = parts.join('\n\n');
+    const n = {id:uid(),emoji:'📝',title:t.title,body,tags:t.tags||[],links:[],images:[],files:[],folderId:null,created:Date.now(),updated:Date.now()};
+    update('notes',[n,...state.notes]);
+    update('ui',{...state.ui,view:'notes',noteId:n.id});
+  };
+
+  const PRIO_ORDER = { high:0, medium:1, low:2, none:3 };
+  const byPrio = arr => [...arr].sort((a,b)=>(PRIO_ORDER[a.priority||'none']??3)-(PRIO_ORDER[b.priority||'none']??3));
+  const taskFilter = t => !tagFilter || (t.tags||[]).includes(tagFilter);
+  const taskTagRanked = useMemo(()=>tagCounts(state.tasks), [state.tasks]);
+  const taskTagCounts = useMemo(()=>new Map(taskTagRanked), [taskTagRanked]);
+  const allTaskTags   = useMemo(()=>taskTagRanked.map(([t])=>t), [taskTagRanked]);
+
+  const groups = [
+    { label:'Today',    items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due===todayKey()&&taskFilter(t))) },
+    { label:'Upcoming', items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due!==todayKey()&&taskFilter(t))) },
+    { label:'No date',  items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&!t.due&&taskFilter(t))) },
+    { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)) },
+  ];
+  const archivedGroups = useMemo(() => {
+    const archived = state.tasks.filter(t => t.archived && (!tagFilter || (t.tags||[]).includes(tagFilter)));
+    const map = new Map();
+    archived.forEach(t => {
+      const monday = getMondayOfWeek(t.created || Date.now());
+      const key = monday.toISOString().slice(0,10);
+      const label = archiveWeekLabel(monday);
+      if (!map.has(key)) map.set(key, { label, key, items:[] });
+      map.get(key).items.push(t);
+    });
+    return [...map.values()].sort((a,b) => b.key.localeCompare(a.key));
+  }, [state.tasks, tagFilter]);
+  const visibleIds = groups.flatMap(g=>g.items.map(t=>t.id));
+  const allVisibleSelected = visibleIds.length>0 && visibleIds.every(id=>selectedTaskIds.has(id));
+  const toggleSelectAll = () => setSelectedTaskIds(allVisibleSelected ? new Set() : new Set(visibleIds));
+  const todayK = todayKey();
+  const live = state.tasks.filter(t => !t.archived);
+  const openCount    = live.filter(t => !t.done).length;
+  const overdueCount = live.filter(t => !t.done && t.due && t.due < todayK).length;
+  const taskStats = [
+    { n:live.filter(t => !t.done && t.due === todayK).length, label:'Due today' },
+    { n:overdueCount, label:'Overdue' },
+    { n:live.filter(t => !t.done && t.due && t.due > todayK).length, label:'Upcoming' },
+    { n:live.filter(t => t.done).length, label:'Done' },
+  ];
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>
+          <span>{openCount ? `${openCount} open${overdueCount ? ` · ${overdueCount} overdue` : ''}` : 'All caught up'}</span>
+        </>}
+        title="Tasks"
+        subtitle="Everything on your plate, sorted by when it's due."
+        actions={<>
+          {visibleIds.length>0&&(
+            <button type="button" onClick={toggleSelectAll} className={cafeSecondaryCls(cafeUI)}>{allVisibleSelected?'Deselect all':'Select all'}</button>
+          )}
+          <AmbienceButton/>
+        </>}/>
+      <div className="cafe-stats-row">
+        {taskStats.map(st => (
+          <div key={st.label} className="card cafe-stat">
+            <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:st.label==='Overdue'&&st.n?'var(--danger)':'var(--text-primary)', lineHeight:1.1 }}>{st.n}</span>
+            <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{st.label}</span>
+          </div>
+        ))}
+      </div>
+      {allTaskTags.length>0&&(
+        <div className="card" style={{padding:'8px 12px',marginBottom:14}}>
+          <TagFilterBar tags={allTaskTags} counts={taskTagCounts} value={tagFilter} onChange={setTagFilter}/>
+        </div>
+      )}
+
+      {/* add task */}
+      <form onSubmit={addTask} className="card" style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',marginBottom:26,padding:'9px 10px 9px 16px'}}>
+        <input className="input" value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="New task…" style={{flex:'1 1 160px',minWidth:0,background:'transparent',border:'none',padding:0,fontSize:14}}/>
+        <div style={{display:'flex',gap:8,flexShrink:0,flexWrap:'wrap',...(isMobile?{width:'100%'}:{})}}>
+          <select value={newPrio} onChange={e=>setNewPrio(e.target.value)} style={{background:'var(--fill)',border:'1px solid var(--hairline)',borderRadius:'var(--r-pill)',color:PRIO[newPrio],fontSize:12,fontWeight:600,padding:'6px 10px',cursor:'pointer',outline:'none',fontFamily:'Manrope,sans-serif'}}>
+            {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
+          </select>
+          <DateField value={newDue} onChange={setNewDue} placeholder="Due date"/>
+          <button className="btn-primary" type="submit" style={{padding:'7px 18px',fontSize:13,flexShrink:0}}>Add</button>
+          {(newTitle||newDue)&&(
+            <button type="button" onClick={cancelAdd} className="btn-ghost" style={{padding:'7px 14px',fontSize:13,flexShrink:0}}>Cancel</button>
+          )}
+        </div>
+        {newTitle&&(
+          <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',width:'100%',borderTop:'1px solid var(--border)',paddingTop:7,marginTop:1}}>
+            {(newTags||[]).map(tg=>(
+              <span key={tg} className="tag" style={{background:`${tagColor(tg)}22`,color:tagColor(tg),fontSize:11,padding:'3px 8px',borderRadius:99}}>
+                {tg}<span onClick={()=>setNewTags(newTags.filter(x=>x!==tg))} style={{cursor:'pointer',marginLeft:3,opacity:.7}}>×</span>
+              </span>
+            ))}
+            <TagEditor tags={newTags} allTags={taskOnlyTags} compact label="+ Tag"
+              onChange={setNewTags}/>
+            <div style={{flex:1}}/>
+            <input type="number" min="1" value={newTimeBlock} onChange={e=>setNewTimeBlock(e.target.value)}
+              placeholder="cap min" title="Time cap: max total minutes allowed"
+              style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:70,fontFamily:'Manrope,sans-serif'}}/>
+            <input type="number" min="1" max="120" value={newPomWork} onChange={e=>setNewPomWork(e.target.value)}
+              placeholder="work" title="Pomodoro focus duration (minutes)"
+              style={{background:'var(--bg-surface)',border:'1px solid #818cf830',borderRadius:6,color:'var(--accent)',fontSize:12,padding:'3px 7px',width:54,fontFamily:'Manrope,sans-serif'}}/>
+            <input type="number" min="1" max="60" value={newPomBreak} onChange={e=>setNewPomBreak(e.target.value)}
+              placeholder="brk" title="Pomodoro break duration (minutes)"
+              style={{background:'var(--bg-surface)',border:'1px solid #10b98130',borderRadius:6,color:'var(--success)',fontSize:12,padding:'3px 7px',width:46,fontFamily:'Manrope,sans-serif'}}/>
+          </div>
+        )}
+      </form>
+
+      {groups.map(g=>g.items.length===0?null:(
+        <div key={g.label} style={{marginBottom:28}}>
+          <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>
+          {g.items.map(t=>(
+            <div key={t.id} className={`card cafe-taskcard${selectedTaskIds.has(t.id)?' sel':''}${t.done?' done':''}`}
+              style={{marginBottom:8,'--spine':t.blocked&&!t.done?'var(--warning)':PRIO_SPINE[t.priority||'none']}}
+              onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
+              {editing&&editing.id===t.id ? (
+                <form onSubmit={saveEdit} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8,padding:'9px 12px 9px 20px',borderRadius:'var(--r-lg)',boxShadow:'inset 0 0 0 1.5px var(--accent)'}}>
+                  <input className="input" autoFocus value={editing.title} onChange={e=>setEditing({...editing,title:e.target.value})}
+                    style={{flex:'1 1 140px',minWidth:0,background:'transparent',border:'none',padding:0,fontSize:13.5,color:'var(--text-primary)'}}/>
+                  <div style={{display:'flex',gap:6,flexShrink:0,flexWrap:'wrap',...(isMobile?{width:'100%'}:{})}}>
+                    <select value={editing.priority} onChange={e=>setEditing({...editing,priority:e.target.value})}
+                      style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:PRIO[editing.priority],fontSize:12,padding:'3px 7px'}}>
+                      {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
+                    </select>
+                    <DateField value={editing.due} onChange={d=>setEditing({...editing,due:d})} placeholder="Due date"/>
+                    <input type="number" min="1" value={editing.timeBlock} onChange={e=>setEditing({...editing,timeBlock:e.target.value})}
+                      placeholder="cap (min)" title="Time cap: max total minutes allowed on this task"
+                      style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:78}}/>
+                    <input type="number" min="1" max="120" value={editing.pomWork} onChange={e=>setEditing({...editing,pomWork:e.target.value})}
+                      placeholder="work" title="Pomodoro focus duration (minutes)"
+                      style={{background:'var(--bg-surface)',border:'1px solid #818cf830',borderRadius:6,color:'var(--accent)',fontSize:12,padding:'3px 7px',width:56}}/>
+                    <input type="number" min="1" max="60" value={editing.pomBreak} onChange={e=>setEditing({...editing,pomBreak:e.target.value})}
+                      placeholder="break" title="Pomodoro break duration (minutes)"
+                      style={{background:'var(--bg-surface)',border:'1px solid #10b98130',borderRadius:6,color:'var(--success)',fontSize:12,padding:'3px 7px',width:56}}/>
+                    {/* tag management in edit */}
+                    {(editing.tags||[]).map(tg=>(
+                      <span key={tg} className="tag" style={{background:`${tagColor(tg)}22`,color:tagColor(tg),fontSize:11,padding:'3px 8px'}}>
+                        {tg}<span onClick={()=>setEditing({...editing,tags:(editing.tags||[]).filter(x=>x!==tg)})} style={{cursor:'pointer',marginLeft:3,opacity:.7}}>×</span>
+                      </span>
+                    ))}
+                    <TagEditor tags={editing.tags||[]} allTags={taskOnlyTags} compact
+                      onChange={next=>setEditing({...editing,tags:next})}/>
+                    <button className="btn-primary" type="submit" style={{padding:'4px 12px',fontSize:12}}>Save</button>
+                    <button type="button" onClick={()=>setEditing(null)} style={{padding:'4px 10px',fontSize:12,background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',cursor:'pointer'}}>Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <div className="task-row" style={{display:'flex',alignItems:'center',gap:9,padding:'10px 13px 10px 20px',flexWrap:'wrap'}}>
+                  {/* select checkbox — bulk-edit affordance, see .task-sel */}
+                  <span className={`tick task-sel${selectedTaskIds.has(t.id)?' on':''}`}
+                    onClick={e=>toggleTaskSel(e,t.id)}
+                    style={{width:15,height:15,borderRadius:4,flexShrink:0,opacity: selectedTaskIds.has(t.id)?1:undefined}}
+                    title="Select">
+                    {selectedTaskIds.has(t.id)&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+                  </span>
+                  <span className={`tick${t.done?' on':''}`} onClick={()=>toggleTask(t.id)}>
+                    {t.done&&<svg style={{width:10,height:10}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+                  </span>
+                  <span style={{fontSize:13.5,color:t.done?'var(--text-muted)':'var(--text-primary)',textDecoration:t.done?'line-through':'none',wordBreak:'break-word',overflowWrap:'anywhere',minWidth:0}}>{t.title}</span>
+                  {t.blocked&&!t.done&&(
+                    <span style={{fontSize:10,color:'var(--warning)',fontWeight:600,flexShrink:0,display:'flex',alignItems:'center',gap:3,background:'#f59e0b18',border:'1px solid #f59e0b33',borderRadius:99,padding:'2px 7px'}}>
+                      <svg style={{width:9,height:9}} viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15" stroke="currentColor" strokeWidth="2.5"/></svg>
+                      {t.blockedReason||'On hold'}
+                    </span>
+                  )}
+                  {/* Capped: past two, tags stop labelling the row and start
+                      competing with the title. The rest are reachable — and
+                      removable — through this row's edit mode. */}
+                  <TagChips tags={t.tags||[]} max={2} size={10} onPick={tg=>removeTaskTag(t.id,tg)}/>
+                  {/* Quick tag edit — same picker as edit mode, so the row and
+                      the form can't drift apart. Hidden until hover, like the
+                      other row actions. */}
+                  {!t.done&&(
+                    <span className="task-tagbtn">
+                      <TagEditor tags={t.tags||[]} allTags={taskOnlyTags} compact label="Tag"
+                        onChange={next=>setTaskTags(t.id,next)}/>
+                    </span>
+                  )}
+                  <div style={{flex:1}}/>
+                  {(()=>{ const st = taskStamp(t);
+                    return st && <span className="cafe-stamp" style={{color:st.color,flexShrink:0,margin:'0 4px'}}
+                      title={t.due ? `Due ${friendlyDate(t.due)}` : undefined}>{st.text}</span>; })()}
+                  {t.timeBlock&&<span style={{fontSize:10,color:'var(--warning)',display:'flex',alignItems:'center',gap:2,flexShrink:0}}
+                    title={`Time cap: ${t.timeBlock}m${t.timeSpent?` · ${Math.round(t.timeSpent/60)}m spent`:''}`}>
+                    <svg style={{width:9,height:9}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    {t.timeBlock}m
+                  </span>}
+                  {t.taskNotes&&!t.done&&(
+                    <span style={{display:'flex',alignItems:'center',flexShrink:0,color:'var(--text-muted)'}} title="Has notes">
+                      <svg style={{width:10,height:10}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                    </span>
+                  )}
+                  <button onClick={()=>setExpanded({...expanded,[t.id]:!expanded[t.id]})} className="icon-btn"
+                    style={{width:'auto',minWidth:30,gap:4,padding:'0 7px',color:expanded[t.id]?'var(--accent)':'var(--text-secondary)'}}
+                    title={t.subtasks.length>0?`${t.subtasks.filter(s=>s.done).length}/${t.subtasks.length} subtasks`:'Add subtasks'}>
+                    <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.5" fill="currentColor" stroke="none"/></svg>
+                    {t.subtasks.length>0&&<span style={{fontSize:10,color:expanded[t.id]?'var(--accent)':'var(--text-muted)'}}>{t.subtasks.filter(s=>s.done).length}/{t.subtasks.length}</span>}
+                  </button>
+                  {!t.done&&(
+                    <button onClick={()=>{
+                      if(pom?.taskId===t.id) { pomPlayClick(pom,setPom,t); return; }
+                      if(pom) pomStop(pom,setPom,state.tasks,update,state.tasks.find(x=>x.id===pom.taskId));
+                      if(t.timeBlock){
+                        const capSecs=t.timeBlock*60, endsAt=Date.now()+capSecs*1000;
+                        const next={taskId:t.id,mode:'cap',phase:'work',remaining:capSecs,endsAt,
+                          sessionsDone:0,workSecs:capSecs,breakSecs:0,paused:false,awaitingStart:false};
+                        setPom(next);
+                        schedulePomodoroNotification(buildPomNotif(next,t));
+                      } else {
+                        const workSecs=(t.pomWork??25)*60, endsAt=Date.now()+workSecs*1000;
+                        const next={taskId:t.id,mode:'pomodoro',phase:'work',remaining:workSecs,endsAt,
+                          sessionsDone:0,workSecs,breakSecs:(t.pomBreak??5)*60,paused:false,awaitingStart:false};
+                        setPom(next);
+                        schedulePomodoroNotification(buildPomNotif(next,t));
+                      }
+                    }} className="icon-btn"
+                      title={pom?.taskId===t.id?(pom.awaitingStart?'Start next phase':pom.paused?'Resume timer':'Pause timer'):(t.timeBlock?`Start ${t.timeBlock}m cap timer`:'Start pomodoro')}
+                      style={{color:pom?.taskId===t.id?(pom.awaitingStart||pom.paused?'var(--warning)':'var(--success)'):'var(--text-muted)'}}>
+                      {pom?.taskId===t.id&&!pom.paused&&!pom.awaitingStart
+                        ? <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                        : <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                      }
+                    </button>
+                  )}
+                  {!t.done&&(
+                    <div style={{position:'relative'}}>
+                      <button
+                        onClick={()=>{
+                          if(t.blocked){
+                            update('tasks',state.tasks.map(t2=>t2.id===t.id?{...t2,blocked:false,blockedReason:'',updated:Date.now()}:t2));
+                          } else {
+                            setBlockerEdit(blockerEdit?.id===t.id?null:{id:t.id,reason:''});
+                          }
+                        }}
+                        className="icon-btn"
+                        title={t.blocked?`On hold${t.blockedReason?': '+t.blockedReason:''} — click to remove flag`:'Flag as on hold / waiting'}
+                        style={{color:t.blocked?'var(--warning)':'var(--text-muted)'}}>
+                        <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill={t.blocked?'currentColor':'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
+                          <line x1="4" y1="22" x2="4" y2="15"/>
+                        </svg>
+                      </button>
+                      {blockerEdit?.id===t.id&&(
+                        <div style={{position:'absolute',right:0,top:'calc(100% + 4px)',zIndex:60,background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:10,padding:'12px',minWidth:210,boxShadow:'var(--shadow-3)'}}>
+                          <div style={{fontSize:12,fontWeight:600,color:'var(--text-secondary)',marginBottom:8}}>Flag as on hold</div>
+                          <input autoFocus placeholder="Waiting for… (optional)"
+                            value={blockerEdit.reason}
+                            onChange={e=>setBlockerEdit({...blockerEdit,reason:e.target.value})}
+                            onKeyDown={e=>{
+                              if(e.key==='Enter'){e.preventDefault();update('tasks',state.tasks.map(t2=>t2.id===t.id?{...t2,blocked:true,blockedReason:blockerEdit.reason,updated:Date.now()}:t2));setBlockerEdit(null);}
+                              if(e.key==='Escape')setBlockerEdit(null);
+                            }}
+                            style={{width:'100%',background:'var(--bg-surface-2)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-primary)',fontSize:12,padding:'5px 8px',outline:'none',fontFamily:'Manrope,sans-serif',boxSizing:'border-box'}}/>
+                          <div style={{display:'flex',gap:6,marginTop:8}}>
+                            <button onClick={()=>{update('tasks',state.tasks.map(t2=>t2.id===t.id?{...t2,blocked:true,blockedReason:blockerEdit.reason,updated:Date.now()}:t2));setBlockerEdit(null);}}
+                              className="btn-primary" style={{fontSize:11,padding:'4px 12px'}}>Flag it</button>
+                            <button onClick={()=>setBlockerEdit(null)}
+                              style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:11,padding:'4px 10px',cursor:'pointer'}}>Cancel</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {!t.done&&(
+                    <button onClick={()=>startEdit(t)} className="icon-btn" title="Edit task">
+                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    </button>
+                  )}
+                  <button onClick={()=>archiveTask(t.id)} className="icon-btn" title="Archive task">
+                    <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+                  </button>
+                  <button onClick={()=>delTask(t.id)} className="icon-btn danger" title="Delete task">
+                    <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                  </button>
+                </div>
+              )}
+              {expanded[t.id]&&(
+                <div style={{margin:'0 14px 0 20px',padding:'6px 0 12px',borderTop:'1px solid var(--border)'}}>
+                  {/* subtasks */}
+                  {t.subtasks.map(s=>(
+                    <div key={s.id}>
+                      {editingSub&&editingSub.tid===t.id&&editingSub.sid===s.id ? (
+                        <form onSubmit={saveEditSub} style={{display:'flex',alignItems:'center',gap:6,padding:'4px 8px',borderRadius:6,border:'1px solid var(--accent)',marginBottom:2}}>
+                          <input autoFocus value={editingSub.title} onChange={e=>setEditingSub({...editingSub,title:e.target.value})}
+                            style={{flex:1,minWidth:0,background:'transparent',border:'none',color:'var(--text-primary)',fontSize:12.5,padding:0,outline:'none'}}/>
+                          <button type="submit" style={{background:'none',border:'none',color:'var(--accent)',fontSize:11,cursor:'pointer'}}>save</button>
+                          <button type="button" onClick={()=>setEditingSub(null)} style={{background:'none',border:'none',color:'var(--text-secondary)',fontSize:11,cursor:'pointer'}}>cancel</button>
+                        </form>
+                      ) : (
+                        <div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 8px',borderRadius:6}}>
+                          <span className={`tick${s.done?' on':''}`} onClick={()=>toggleSub(t.id,s.id)} style={{width:14,height:14,borderRadius:4}}>
+                            {s.done&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+                          </span>
+                          <span style={{flex:1,fontSize:12.5,color:s.done?'var(--text-muted)':'var(--text-tertiary)',textDecoration:s.done?'line-through':'none'}}>{s.title}</span>
+                          {!s.done&&(
+                            <button onClick={()=>startEditSub(t.id,s)} className="del-btn" style={{color:'var(--text-muted)',padding:'2px 3px'}} title="Edit subtask">
+                              <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                            </button>
+                          )}
+                          <button onClick={()=>delSub(t.id,s.id)} className="del-btn" style={{padding:'2px 3px'}} title="Delete subtask">
+                            <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  <form onSubmit={e=>{e.preventDefault();addSub(t.id);}} style={{display:'flex',gap:6,marginTop:4}}>
+                    <input value={subInput[t.id]||''} onChange={e=>setSubInput({...subInput,[t.id]:e.target.value})}
+                      placeholder="Add subtask…" style={{background:'transparent',border:'none',borderBottom:'1px solid var(--border-strong)',color:'var(--text-secondary)',fontSize:12,padding:'3px 0',outline:'none',flex:1,minWidth:0}}/>
+                    <button type="submit" style={{background:'none',border:'none',color:'var(--accent)',fontSize:12,cursor:'pointer'}}>add</button>
+                  </form>
+
+                  {/* task notes */}
+                  <div style={{marginTop:12,borderTop:'1px solid var(--border)',paddingTop:8}}>
+                    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:5}}>
+                      <span style={{fontSize:10,fontWeight:700,letterSpacing:'.07em',color:'var(--text-muted)',textTransform:'uppercase'}}>Notes</span>
+                      <div style={{display:'flex',alignItems:'center',gap:10}}>
+                        {(t.taskNotes||noteEditing[t.id])&&(
+                          <button onClick={()=>setNoteEditing({...noteEditing,[t.id]:!noteEditing[t.id]})}
+                            style={{background:'none',border:'none',fontSize:11,color:'var(--text-muted)',cursor:'pointer',padding:0,fontFamily:'Manrope,sans-serif'}}>
+                            {noteEditing[t.id]?'Preview':'Edit'}
+                          </button>
+                        )}
+                        <button onClick={()=>promoteToNote(t)}
+                          title="Convert task notes + subtasks into a full markdown note"
+                          style={{background:'none',border:'none',fontSize:11,color:'var(--accent)',cursor:'pointer',display:'flex',alignItems:'center',gap:3,padding:0,fontFamily:'Manrope,sans-serif'}}>
+                          <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                          Open as note
+                        </button>
+                      </div>
+                    </div>
+                    {noteEditing[t.id] ? (
+                      <textarea
+                        autoFocus
+                        value={t.taskNotes||''}
+                        onChange={e=>updateTaskNotes(t.id,e.target.value)}
+                        onBlur={()=>{ if(!t.taskNotes) setNoteEditing({...noteEditing,[t.id]:false}); }}
+                        placeholder="Add notes, links, findings… supports markdown"
+                        style={{width:'100%',background:'transparent',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-primary)',fontSize:12.5,padding:'7px 9px',outline:'none',resize:'vertical',minHeight:80,fontFamily:'Manrope,sans-serif',boxSizing:'border-box',lineHeight:1.6}}
+                      />
+                    ) : t.taskNotes ? (
+                      <div onClick={()=>setNoteEditing({...noteEditing,[t.id]:true})} style={{cursor:'text'}} className="md-view task-note-preview">
+                        <MarkdownView content={t.taskNotes}/>
+                      </div>
+                    ) : (
+                      <div onClick={()=>setNoteEditing({...noteEditing,[t.id]:true})}
+                        style={{cursor:'text',padding:'4px 0',fontSize:12,color:'var(--text-muted)',fontStyle:'italic'}}>
+                        Click to add notes… supports markdown
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
+
+      {visibleIds.length===0&&(
+        <div className="card" style={{padding:'28px 20px',textAlign:'center',marginBottom:28}}>
+          <div style={{fontFamily:'Fraunces,serif',fontSize:18,fontWeight:600,color:'var(--text-primary)',marginBottom:4}}>{tagFilter?`Nothing tagged ${tagFilter}`:'Your list is clear'}</div>
+          <div style={{fontSize:13,color:'var(--text-secondary)'}}>{tagFilter?'Pick another tag, or clear the filter.':'Add a task above when something comes up.'}</div>
+        </div>
+      )}
+
+      {/* archive section */}
+      {archivedGroups.length > 0 && (
+        <div style={{marginTop:8,marginBottom:8}}>
+          <button onClick={()=>setArchiveOpen(v=>!v)}
+            style={{display:'flex',alignItems:'center',gap:6,background:'none',border:'none',cursor:'pointer',
+                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,
+                    textTransform:'uppercase',padding:'6px 0',marginBottom:archiveOpen?12:0,fontFamily:'Manrope,sans-serif'}}
+            className={cafeUI?.onScene?'cafe-on-scene':undefined}>
+            <svg style={{width:12,height:12,transform:archiveOpen?'rotate(90deg)':'none',transition:'transform 150ms',flexShrink:0}}
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+            <svg style={{width:11,height:11,flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/>
+            </svg>
+            Archive
+            <span>· {archivedGroups.reduce((n,g)=>n+g.items.length,0)}</span>
+          </button>
+          {archiveOpen && archivedGroups.map(wg => (
+            <div key={wg.key} style={{marginBottom:22}}>
+              <ShelfLabel style={{marginBottom:8}}>{wg.label} · {wg.items.length}</ShelfLabel>
+              {wg.items.map(t=>(
+                <div key={t.id} style={{marginBottom:5}}
+                  onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
+                  <div className="card cafe-taskcard" style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px 9px 20px',opacity:.72,'--spine':'var(--border-strong)'}}>
+                    <svg style={{width:11,height:11,color:'var(--text-muted)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/>
+                    </svg>
+                    <span style={{fontSize:13,color:'var(--text-muted)',wordBreak:'break-word',flex:1,minWidth:0}}>{t.title}</span>
+                    <TagChips tags={t.tags||[]} max={2} size={10}/>
+                    <div style={{flex:1}}/>
+                    {t.due&&<span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0,whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
+                    <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
+                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
+                    </button>
+                    <button onClick={()=>delTask(t.id)} className="icon-btn danger" title="Delete permanently">
+                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* bulk action bar */}
+      {selectedTaskIds.size>0&&(
+        <div className="bulk-bar" style={{margin:'0 0 16px'}}>
+          <span style={{fontSize:12,color:'var(--text-secondary)',flex:1}}>{selectedTaskIds.size} selected</span>
+          <button onClick={()=>setSelectedTaskIds(new Set())} style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:12,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>Clear</button>
+          <button onClick={archiveSelectedTasks} style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:12,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif',display:'flex',alignItems:'center',gap:4}}>
+            <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+            Archive
+          </button>
+          <button onClick={deleteSelectedTasks} className="del-btn" style={{border:'1px solid rgba(244,63,94,.3)',borderRadius:6,padding:'4px 12px',fontSize:12,gap:5,fontFamily:'Manrope,sans-serif',fontWeight:600,color:'var(--danger)',background:'rgba(244,63,94,.08)'}}>
+            <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            Delete {selectedTaskIds.size}
+          </button>
+        </div>
+      )}
+
+      {/* right-click context menu */}
+      {ctxMenu&&(
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={()=>setCtxMenu(null)} items={[
+          {label:'Select', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
+            fn:()=>setSelectedTaskIds(p=>{const s=new Set(p);s.add(ctxMenu.id);return s;})},
+          'sep',
+          state.tasks.find(t=>t.id===ctxMenu.id)?.archived
+            ? {label:'Restore', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>, fn:()=>unarchiveTask(ctxMenu.id)}
+            : {label:'Archive', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/></svg>, fn:()=>archiveTask(ctxMenu.id)},
+          'sep',
+          {label:'Delete task', danger:true, icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>,
+            fn:()=>delTask(ctxMenu.id)},
+        ]}/>
+      )}
+      </div>
+    </div>
+  );
+}
+
+/* ── CalendarView ── */
+const BLANK_FORM = { title:'', time:'09:00', duration:30, attendees:'', recurrence:'none', recurrenceDays:[], recurrenceEnd:'' };
+
+function occursOnDay(m, d) {
+  const key = fmtKey(d);
+  if (m.exceptionDate) return m.exceptionDate === key;     /* single edited occurrence */
+  if (key < m.date) return false;
+  if (m.recurrenceEnd && key > m.recurrenceEnd) return false;
+  if ((m.exceptions||[]).includes(key)) return false;      /* overridden occurrence */
+  if (m.date === key) return true;
+  const r = m.recurrence || 'none';
+  if (r === 'none')    return false;
+  if (r === 'daily')   return true;
+  if (r === 'weekly')  return (m.recurrenceDays||[]).includes(d.getDay());
+  if (r === 'monthly') {
+    const targetDay = parseKey(m.date).getDate();
+    const daysInMonth = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();
+    return d.getDate() === Math.min(targetDay, daysInMonth);
+  }
+  return false;
+}
+
+function recurLabel(m) {
+  if (!m.recurrence || m.recurrence === 'none') return null;
+  if (m.recurrence === 'daily')   return 'Daily';
+  if (m.recurrence === 'monthly') return 'Monthly';
+  if (m.recurrence === 'weekly') {
+    const names = (m.recurrenceDays||[]).sort().map(i=>DAY_SHORT[i]);
+    return names.length ? names.join(', ') : 'Weekly';
+  }
+  return null;
+}
+
+function CalendarView({ state, update, isMobile }) {
+  const cafeUI = useContext(CafeCtx);
+  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useState(BLANK_FORM);
+  const [panelWidth, setPanelWidth] = useState(310);
+  const [notifPerm, setNotifPerm] = useState(() =>
+    ('Notification' in window) ? Notification.permission : 'denied'
+  );
+  const [pushActive, setPushActive] = useState(false);
+  const [pushToast,  setPushToast]  = useState(null); /* null | 'active' | 'foreground' */
+  const [editModal,  setEditModal]  = useState(null);
+  const [editForm,   setEditForm]   = useState(BLANK_FORM);
+  const [editScope,  setEditScope]  = useState('all');
+  const [confirmDel, setConfirmDel] = useState(null);
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  useEffect(() => {
+    if (notifPerm !== 'granted' || !('serviceWorker' in navigator)) {
+      setPushActive(false); return;
+    }
+    navigator.serviceWorker.ready
+      .then(reg => reg.pushManager.getSubscription())
+      .then(sub => setPushActive(!!sub))
+      .catch(() => setPushActive(false));
+  }, [notifPerm]);
+
+  const requestNotifPerm = async () => {
+    if (!('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm !== 'granted') return;
+    scheduleNotifications(state);
+    const ok = await activatePush();
+    if (ok) setPushActive(true);
+    setPushToast(ok ? 'active' : 'foreground');
+    setTimeout(() => setPushToast(null), 5000);
+  };
+
+  const calDate = state.ui.calDate ? parseKey(state.ui.calDate) : new Date();
+  const selDate = state.ui.calDate || todayKey();
+  const { times: selSalahTimes } = useSalahTimes(selDate, state.salah);
+
+  const year = calDate.getFullYear(), month = calDate.getMonth();
+  const firstDay = new Date(year,month,1).getDay();
+  const daysInMonth = new Date(year,month+1,0).getDate();
+  const today = todayKey();
+  const isToday = selDate === today;
+
+  useEffect(() => {
+    if (!isToday) return;
+    const id = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, [isToday]);
+
+  const cells = [];
+  for(let i=0;i<firstDay;i++) cells.push(null);
+  for(let d=1;d<=daysInMonth;d++) cells.push(new Date(year,month,d));
+
+  const meetingsOnDay = d => state.meetings.filter(m => occursOnDay(m, d));
+  const selDayMeetings = meetingsOnDay(parseKey(selDate)).sort((a,b)=>a.time.localeCompare(b.time));
+
+  const nav = dir => { const d=new Date(year,month+dir,1); update('ui',{...state.ui,calDate:fmtKey(d)}); };
+
+  const resetForm = () => {
+    /* default weekly days to the day-of-week of the selected date */
+    setForm({...BLANK_FORM, recurrenceDays:[parseKey(selDate).getDay()]});
+  };
+  const openModal = () => { resetForm(); setShowModal(true); };
+
+  const addMeeting = e => {
+    e.preventDefault();
+    if(!form.title.trim()) return;
+    const m = {
+      id: uid(),
+      title: form.title, time: form.time, duration: form.duration,
+      attendees: form.attendees, date: selDate, noteId: '',
+      recurrence: form.recurrence,
+      recurrenceDays: form.recurrence==='weekly' ? form.recurrenceDays : [],
+      recurrenceEnd: form.recurrence!=='none' ? form.recurrenceEnd : '',
+      updated: Date.now(),
+    };
+    update('meetings',[...state.meetings, m]);
+    setShowModal(false);
+  };
+
+  const openMeetingNote = m => {
+    const recLine = recurLabel(m) ? `\n**Recurrence:** ${recurLabel(m)}${m.recurrenceEnd?' until '+m.recurrenceEnd:''}` : '';
+    const body = `## Attendees\n${m.attendees||'—'}\n\n## Agenda\n- \n\n## Notes\n\n## Action Items\n- [ ] ${recLine}`;
+    const n = { id:uid(), emoji:'🗓', title:`${m.title} — ${selDate}`, body, tags:['#meeting'], links:[], images:[], created:Date.now(), updated:Date.now() };
+    update('notes',[n,...state.notes]);
+    update('meetings',state.meetings.map(x=>x.id===m.id?{...x,noteId:n.id,updated:Date.now()}:x));
+    update('ui',{...state.ui,view:'notes',noteId:n.id});
+  };
+
+  const openEditMeeting = m => {
+    setEditModal(m);
+    setEditScope('all');
+    setEditForm({
+      title:m.title, time:m.time, duration:m.duration, attendees:m.attendees||'',
+      recurrence:m.recurrence||'none', recurrenceDays:m.recurrenceDays||[],
+      recurrenceEnd:m.recurrenceEnd||'',
+    });
+  };
+
+  const submitEditMeeting = e => {
+    e.preventDefault();
+    if (!editForm.title.trim()) return;
+    const m = editModal;
+    const isRecurring = m.recurrence && m.recurrence !== 'none';
+    const updates = {
+      title:editForm.title, time:editForm.time, duration:editForm.duration,
+      attendees:editForm.attendees,
+      recurrence:editForm.recurrence,
+      recurrenceDays:editForm.recurrence==='weekly'?editForm.recurrenceDays:[],
+      recurrenceEnd:editForm.recurrence!=='none'?editForm.recurrenceEnd:'',
+    };
+    if (isRecurring && editScope==='one' && !m.exceptionDate) {
+      const exception = {...m,...updates, id:uid(), exceptionDate:selDate, editedFrom:m.editedFrom||m.id, recurrence:'none', recurrenceDays:[], recurrenceEnd:'', updated:Date.now()};
+      const origId = m.editedFrom || m.id;
+      const updatedList = state.meetings.map(x=>x.id===origId?{...x,exceptions:[...(x.exceptions||[]),selDate],updated:Date.now()}:x);
+      update('meetings',[...updatedList, exception]);
+    } else {
+      update('meetings', state.meetings.map(x=>x.id===m.id?{...x,...updates,updated:Date.now()}:x));
+    }
+    setEditModal(null);
+  };
+
+  const tombstoneMeetings = ids => update('meetingsDeleted', [...(state.meetingsDeleted||[]), ...ids.map(id => ({ id, deletedAt: Date.now() }))]);
+
+  const handleDeleteClick = m => {
+    const isRecurring = (m.recurrence && m.recurrence !== 'none') || m.exceptionDate;
+    if (!isRecurring) {
+      if (confirm(`Delete "${m.title}"?`)) {
+        update('meetings', state.meetings.filter(x=>x.id!==m.id));
+        tombstoneMeetings([m.id]);
+      }
+      return;
+    }
+    setConfirmDel(m.id === confirmDel ? null : m.id);
+  };
+
+  const doDeleteOne = m => {
+    if (m.exceptionDate) {
+      update('meetings', state.meetings.filter(x=>x.id!==m.id));
+      tombstoneMeetings([m.id]);
+    } else {
+      update('meetings', state.meetings.map(x=>x.id===m.id?{...x,exceptions:[...(x.exceptions||[]),selDate],updated:Date.now()}:x));
+    }
+    setConfirmDel(null);
+  };
+
+  const doDeleteAll = m => {
+    const origId = m.editedFrom || m.id;
+    const removedIds = state.meetings.filter(x=>x.id===origId || x.editedFrom===origId).map(x=>x.id);
+    update('meetings', state.meetings.filter(x=>x.id!==origId && x.editedFrom!==origId));
+    tombstoneMeetings(removedIds);
+    setConfirmDel(null);
+  };
+
+  /* toolbar toggle style helper */
+  const tog = active => ({
+    flex:1, padding:'6px 4px', borderRadius:6, fontSize:11.5, fontWeight:600,
+    cursor:'pointer', border:'1px solid', transition:'all 110ms',
+    background: active ? 'var(--accent)' : 'transparent',
+    borderColor: active ? 'var(--accent)' : 'var(--border)',
+    color: active ? '#fff' : 'var(--text-secondary)',
+  });
+
+  return (
+    <div style={{display:'flex',flex:1,overflow:'hidden',flexDirection:isMobile?'column':'row'}}>
+
+      {/* ── month grid ── */}
+      <div style={{flex:1,padding:isMobile?'10px 6px':'24px 24px 24px 40px',overflow:isMobile?'visible':'auto',minWidth:0}}
+        className={[isMobile?'':'scrollbar', cafeUI?'cafe-cal-sheet':''].join(' ').trim() || undefined}>
+        <div style={{display:'flex',alignItems:'center',gap:isMobile?6:16,marginBottom:isMobile?10:20,flexWrap:isMobile?'wrap':'nowrap'}}>
+          <button onClick={()=>nav(-1)} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:16,flexShrink:0}}>‹</button>
+          <h2 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?16:22,fontWeight:600,flex:1,minWidth:0}}>{MONTHS[month]} {year}</h2>
+          <button onClick={()=>nav(1)} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:16,flexShrink:0}}>›</button>
+          <button onClick={()=>update('ui',{...state.ui,calDate:today})} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:isMobile?11:12,flexShrink:0}}>Today</button>
+          <button onClick={requestNotifPerm}
+            title={notifPerm!=='granted'?'Enable alerts':pushActive?'Background push active':'Alerts on (foreground only)'}
+            style={{background:notifPerm==='granted'?(pushActive?'rgba(245,158,11,0.12)':'rgba(16,185,129,0.08)'):'none',
+              border:`1px solid ${notifPerm==='granted'?(pushActive?'rgba(245,158,11,.45)':'rgba(16,185,129,.4)'):'var(--border)'}`,
+              borderRadius:7,color:notifPerm==='granted'?(pushActive?'var(--warning)':'var(--success)'):'var(--text-muted)',
+              padding:'5px 8px',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center',gap:4,transition:'all 120ms'}}>
+            <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            {notifPerm==='granted' && pushActive && <span style={{fontSize:9,fontWeight:700,letterSpacing:'.04em',textTransform:'uppercase'}}>BG</span>}
+          </button>
+          {cafeUI&&(
+            <button type="button" onClick={cafeUI.openAmbience} title="Ambience" aria-label="Ambience"
+              style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 8px',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center'}}>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+            </button>
+          )}
+        </div>
+        {pushToast && (
+          <div style={{display:'flex',alignItems:'center',gap:8,padding:'9px 14px',borderRadius:8,marginBottom:12,
+            background:pushToast==='active'?'rgba(245,158,11,0.08)':'rgba(16,185,129,0.07)',
+            border:`1px solid ${pushToast==='active'?'rgba(245,158,11,0.25)':'rgba(16,185,129,0.25)'}`,
+            color:pushToast==='active'?'var(--warning)':'var(--success)',fontSize:12,animation:'fadeIn 200ms ease'}}>
+            <svg style={{width:13,height:13,flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+            {pushToast==='active'
+              ? 'Background alerts active — you\'ll be notified even when the app is closed'
+              : 'Alerts on (open app only) — connect sync to enable background alerts'}
+          </div>
+        )}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4,marginBottom:isMobile?3:6}}>
+          {DAY_SHORT.map(d=><div key={d} style={{fontSize:isMobile?9:11,color:'var(--text-muted)',textAlign:'center',fontWeight:600,padding:'4px 0'}}>{isMobile?d[0]:d}</div>)}
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4}}>
+          {cells.map((d,i)=> d===null ? <div key={`e${i}`}/> : (
+            <div key={d.toISOString()} className={`cal-cell${fmtKey(d)===today?' today':''}${fmtKey(d)===selDate?' sel':''}`}
+              onClick={()=>update('ui',{...state.ui,calDate:fmtKey(d)})}>
+              <div style={{fontSize:isMobile?10:12,fontWeight:fmtKey(d)===today?700:400,color:fmtKey(d)===today?'var(--accent)':'var(--text-tertiary)',marginBottom:2}}>{d.getDate()}</div>
+              {meetingsOnDay(d).slice(0,3).map((m,idx)=>(
+                <div key={m.id+idx} style={{display:'flex',alignItems:'center',gap:2,marginBottom:2}}>
+                  <div style={{width:'60%',height:isMobile?3:4,borderRadius:3,background: m.recurrence&&m.recurrence!=='none' ? 'var(--success)' : 'var(--accent)'}}/>
+                  {!isMobile&&m.recurrence&&m.recurrence!=='none'&&<span style={{fontSize:8,color:'var(--success)'}}>↻</span>}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* resize handle — desktop only */}
+      {!isMobile && (
+        <div className="resize-handle"
+          onMouseDown={e=>{
+            const startX=e.clientX, startW=panelWidth;
+            const onMove=mv=>setPanelWidth(Math.max(200,Math.min(520,startW-(mv.clientX-startX))));
+            const onUp=()=>{document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);document.body.style.cursor='';document.body.style.userSelect='';};
+            document.body.style.cursor='col-resize';document.body.style.userSelect='none';
+            document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);e.preventDefault();
+          }}
+        />
+      )}
+
+      {/* ── day panel ── */}
+      <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
+        <div style={{padding:'20px 16px 12px',borderBottom:'1px solid var(--border)',flexShrink:0}}>
+          <div style={{fontFamily:'Fraunces,serif',fontSize:16,fontWeight:600,marginBottom:2}}>
+            {selDate===today ? 'Today' : parseKey(selDate).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'})}
+          </div>
+          <button className="btn-primary" onClick={openModal} style={{fontSize:12,padding:'5px 12px',marginTop:10,width:'100%'}}>+ Add meeting</button>
+        </div>
+        <div style={{flex:1,overflow:'auto',padding:'12px'}} className="scrollbar">
+          {/* ── unified day timeline ── */}
+          {(()=>{
+            const tItems=[];
+            if(state.salah?.enabled&&state.salah?.lat!==null&&selSalahTimes){
+              const pt=selSalahTimes;
+              PRAYER_NAMES.filter(p=>state.salah.prayers?.[p]!==false).forEach(p=>{
+                const t=pt[p];if(!t||t==='--:--')return;
+                const [h,m]=t.split(':').map(Number);
+                tItems.push({type:'prayer',key:`p-${p}`,mins:h*60+m,time:t,label:PRAYER_LABELS[p]});
+              });
+            }
+            selDayMeetings.forEach(m=>{
+              const [h,mi]=(m.time||'00:00').split(':').map(Number);
+              tItems.push({type:'meeting',key:m.id,mins:h*60+mi,meeting:m});
+            });
+            tItems.sort((a,b)=>a.mins-b.mins);
+            let nowMins=null;
+            if(isToday){
+              const d=new Date(nowTick);
+              nowMins=d.getHours()*60+d.getMinutes();
+              tItems.push({type:'now',key:'now',mins:nowMins});
+              tItems.sort((a,b)=>a.mins-b.mins);
+            }
+            if(!tItems.length)return <div style={{color:'var(--text-muted)',fontSize:12,padding:'8px 4px'}}>Nothing scheduled.</div>;
+            return (
+              <div style={{position:'relative',paddingLeft:4}}>
+                <div style={{position:'absolute',left:15,top:14,bottom:14,width:1,background:'var(--border)',zIndex:0}}/>
+                {tItems.map((item,idx)=>{
+                  if(item.type==='now'){
+                    const upcoming=tItems.slice(idx+1).find(x=>x.type!=='now');
+                    let countdown=null;
+                    if(upcoming){
+                      const diff=upcoming.mins-item.mins;
+                      const h=Math.floor(diff/60), mn=diff%60;
+                      const label=upcoming.type==='prayer'?upcoming.label:upcoming.meeting.title;
+                      countdown=`${h>0?h+'h ':''}${mn}m until ${label}`;
+                    }
+                    const nowLabel=new Date(nowTick).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+                    return(
+                      <div key="now" style={{display:'flex',alignItems:'center',gap:10,marginBottom:12,position:'relative'}}>
+                        <div style={{width:22,height:22,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,zIndex:1,position:'relative'}}>
+                          <span style={{position:'absolute',width:14,height:14,borderRadius:'50%',background:'var(--danger)',animation:'ping 1.8s cubic-bezier(0,0,.2,1) infinite'}}/>
+                          <span style={{width:9,height:9,borderRadius:'50%',background:'var(--danger)',position:'relative',boxShadow:'0 0 0 3px var(--modal-bg)'}}/>
+                        </div>
+                        <div style={{flex:1,minWidth:0}}>
+                          <div style={{display:'flex',alignItems:'center',gap:7,flexWrap:'wrap'}}>
+                            <span style={{fontSize:11,fontWeight:700,color:'var(--danger)',fontFamily:'"JetBrains Mono",monospace'}}>{nowLabel}</span>
+                            <span style={{fontSize:11.5,color:'var(--danger)',fontWeight:700,textTransform:'uppercase',letterSpacing:'.04em'}}>Now</span>
+                          </div>
+                          <div style={{fontSize:11,color:countdown?'var(--text-secondary)':'var(--text-muted)',marginTop:1}}>
+                            {countdown||'Nothing else scheduled today'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                  if(item.type==='prayer')return(
+                    <div key={item.key} style={{display:'flex',alignItems:'center',gap:10,marginBottom:9,position:'relative'}}>
+                      <div style={{width:22,height:22,borderRadius:'50%',background:'rgba(245,158,11,0.14)',border:'1.5px solid rgba(245,158,11,0.42)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,zIndex:1}}>
+                        <svg style={{width:9,height:9}} viewBox="0 0 24 24" fill="none" stroke="var(--warning)" strokeWidth="2.5" strokeLinecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>
+                      </div>
+                      <div style={{display:'flex',alignItems:'center',gap:8}}>
+                        <span style={{fontSize:11,fontWeight:700,color:'var(--warning)',fontFamily:'"JetBrains Mono",monospace',minWidth:37}}>{item.time}</span>
+                        <span style={{fontSize:12,color:'#c9b97a',fontWeight:600}}>{item.label}</span>
+                      </div>
+                    </div>
+                  );
+                  const m=item.meeting,recLabel=recurLabel(m),isDelConf=confirmDel===m.id;
+                  return(
+                    <div key={item.key} style={{display:'flex',alignItems:'flex-start',gap:10,marginBottom:12,position:'relative'}}>
+                      <div style={{width:22,height:22,borderRadius:'50%',background:recLabel?'rgba(16,185,129,0.12)':'rgba(129,140,248,0.12)',border:`1.5px solid ${recLabel?'rgba(16,185,129,0.4)':'rgba(129,140,248,0.4)'}`,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,marginTop:1,zIndex:1}}>
+                        <div style={{width:6,height:6,borderRadius:'50%',background:recLabel?'var(--success)':'var(--accent)'}}/>
+                      </div>
+                      <div style={{flex:1,minWidth:0}}>
+                        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start'}}>
+                          <div style={{minWidth:0,flex:1}}>
+                            <div style={{display:'flex',alignItems:'center',gap:7,flexWrap:'wrap'}}>
+                              <span style={{fontSize:11,fontWeight:700,color:'var(--text-secondary)',fontFamily:'"JetBrains Mono",monospace'}}>{m.time}</span>
+                              <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',wordBreak:'break-word'}}>{m.title}</span>
+                            </div>
+                            <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:1}}>{m.duration} min{m.attendees?` · ${m.attendees}`:''}</div>
+                            {recLabel&&<div style={{display:'flex',alignItems:'center',gap:4,marginTop:3}}><span style={{fontSize:10,color:'var(--success)',fontWeight:700}}>↻</span><span style={{fontSize:11,color:'var(--success)'}}>{recLabel}{m.recurrenceEnd?` · until ${m.recurrenceEnd}`:''}</span></div>}
+                            {m.exceptionDate&&<div style={{fontSize:10,color:'var(--warning)',marginTop:2}}>Edited occurrence</div>}
+                          </div>
+                          <div style={{display:'flex',gap:4,marginLeft:8,flexShrink:0,alignItems:'center'}}>
+                            <button onClick={()=>openEditMeeting(m)} title="Edit meeting"
+                              style={{background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer',padding:'2px',display:'flex',alignItems:'center',transition:'color 120ms'}}
+                              onMouseEnter={e=>e.currentTarget.style.color='var(--accent)'}
+                              onMouseLeave={e=>e.currentTarget.style.color='var(--text-muted)'}>
+                              <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                            </button>
+                            <button onClick={()=>handleDeleteClick(m)} title="Delete meeting"
+                              style={{background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer',padding:'2px',display:'flex',alignItems:'center',transition:'color 120ms'}}
+                              onMouseEnter={e=>e.currentTarget.style.color='var(--danger)'}
+                              onMouseLeave={e=>e.currentTarget.style.color='var(--text-muted)'}>
+                              <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                            </button>
+                          </div>
+                        </div>
+                        {isDelConf&&(
+                          <div style={{marginTop:8,padding:'8px 10px',background:'#0f0f13',borderRadius:7,border:'1px solid var(--border-strong)'}}>
+                            <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:6}}>Delete recurring meeting:</div>
+                            <div style={{display:'flex',gap:5}}>
+                              <button onClick={()=>doDeleteOne(m)} style={{flex:1,background:'rgba(245,158,11,.1)',border:'1px solid rgba(245,158,11,.3)',borderRadius:6,color:'var(--warning)',fontSize:11,padding:'5px 4px',cursor:'pointer',fontFamily:'Manrope,sans-serif',fontWeight:600}}>This occurrence</button>
+                              <button onClick={()=>doDeleteAll(m)} style={{flex:1,background:'rgba(244,63,94,.1)',border:'1px solid rgba(244,63,94,.3)',borderRadius:6,color:'var(--danger)',fontSize:11,padding:'5px 4px',cursor:'pointer',fontFamily:'Manrope,sans-serif',fontWeight:600}}>All occurrences</button>
+                              <button onClick={()=>setConfirmDel(null)} style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-secondary)',fontSize:11,padding:'5px 8px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>Cancel</button>
+                            </div>
+                          </div>
+                        )}
+                        <button onClick={()=>openMeetingNote(m)}
+                          style={{marginTop:6,background:'none',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--accent)',fontSize:11.5,padding:'4px 10px',cursor:'pointer',width:'100%'}}>
+                          {m.noteId?'Open meeting note':'Create meeting note'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      </div>
+
+      {/* ── add meeting modal ── */}
+      {showModal&&(
+        <div className="modal-bg" onClick={e=>{if(e.target===e.currentTarget)setShowModal(false)}}>
+          <div className="modal fadeUp" style={{maxHeight:'90vh',overflowY:'auto'}}>
+            <div style={{padding:'20px 24px',borderBottom:'1px solid var(--border)',display:'flex',justifyContent:'space-between',alignItems:'center',position:'sticky',top:0,background:'var(--modal-bg)',zIndex:1}}>
+              <span style={{fontFamily:'Fraunces,serif',fontSize:17,fontWeight:600}}>New meeting</span>
+              <button onClick={()=>setShowModal(false)} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:20}}>×</button>
+            </div>
+            <form onSubmit={addMeeting} style={{padding:'20px 24px',display:'flex',flexDirection:'column',gap:16}}>
+
+              {/* title */}
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Title</label>
+                <input className="input" value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="Meeting title" autoFocus required/>
+              </div>
+
+              {/* time + duration */}
+              <div style={{display:'flex',gap:12}}>
+                <div style={{flex:1}}>
+                  <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Time</label>
+                  <input type="time" className="input" value={form.time} onChange={e=>setForm({...form,time:e.target.value})}/>
+                </div>
+                <div style={{flex:1}}>
+                  <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Duration (min)</label>
+                  <input type="number" className="input" value={form.duration} min={5} max={480} onChange={e=>setForm({...form,duration:+e.target.value})}/>
+                </div>
+              </div>
+
+              {/* attendees */}
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Attendees</label>
+                <input className="input" value={form.attendees} onChange={e=>setForm({...form,attendees:e.target.value})} placeholder="Names or emails"/>
+              </div>
+
+              {/* recurrence type */}
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:8}}>Recurrence</label>
+                <div style={{display:'flex',gap:6}}>
+                  {['none','daily','weekly','monthly'].map(r=>(
+                    <button type="button" key={r} onClick={()=>{
+                      const days = r==='weekly' ? [parseKey(selDate).getDay()] : [];
+                      setForm({...form, recurrence:r, recurrenceDays:days});
+                    }} style={tog(form.recurrence===r)}>
+                      {r==='none'?'None':r[0].toUpperCase()+r.slice(1)}
+                    </button>
+                  ))}
+                </div>
+
+                {/* weekly day picker */}
+                {form.recurrence==='weekly' && (
+                  <div style={{marginTop:10}}>
+                    <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:6}}>Repeats on</div>
+                    <div style={{display:'flex',gap:5}}>
+                      {DAY_SHORT.map((day,i)=>{
+                        const on = (form.recurrenceDays||[]).includes(i);
+                        return (
+                          <button type="button" key={i} onClick={()=>{
+                            const days = on
+                              ? form.recurrenceDays.filter(d=>d!==i)
+                              : [...(form.recurrenceDays||[]),i];
+                            setForm({...form,recurrenceDays:days});
+                          }} style={{...tog(on),flex:1,padding:'5px 0',fontSize:11}}>
+                            {day[0]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* end date */}
+                {form.recurrence!=='none' && (
+                  <div style={{marginTop:12}}>
+                    <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>
+                      End date <span style={{color:'var(--text-muted)'}}>(optional)</span>
+                    </label>
+                    <input type="date" className="input" value={form.recurrenceEnd}
+                      onChange={e=>setForm({...form,recurrenceEnd:e.target.value})}
+                      min={selDate}/>
+                  </div>
+                )}
+              </div>
+
+              <div style={{display:'flex',gap:8,justifyContent:'flex-end',paddingTop:4}}>
+                <button type="button" className="btn-ghost" onClick={()=>setShowModal(false)}>Cancel</button>
+                <button type="submit" className="btn-primary">Add meeting</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── edit meeting modal ── */}
+      {editModal&&(
+        <div className="modal-bg" onClick={e=>{if(e.target===e.currentTarget){setEditModal(null);setConfirmDel(null);}}}>
+          <div className="modal fadeUp" style={{maxHeight:'90vh',overflowY:'auto'}}>
+            <div style={{padding:'20px 24px',borderBottom:'1px solid var(--border)',display:'flex',justifyContent:'space-between',alignItems:'center',position:'sticky',top:0,background:'var(--modal-bg)',zIndex:1}}>
+              <span style={{fontFamily:'Fraunces,serif',fontSize:17,fontWeight:600}}>Edit meeting</span>
+              <button onClick={()=>setEditModal(null)} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:20}}>×</button>
+            </div>
+
+            {/* scope selector for recurring meetings */}
+            {editModal.recurrence && editModal.recurrence!=='none' && !editModal.exceptionDate && (
+              <div style={{padding:'12px 24px',borderBottom:'1px solid var(--border)',background:'#0f0f13'}}>
+                <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:8}}>Recurring meeting — save changes for:</div>
+                <div style={{display:'flex',gap:6}}>
+                  {[['all','All occurrences'],['one','This occurrence only']].map(([v,l])=>(
+                    <button type="button" key={v} onClick={()=>setEditScope(v)} style={tog(editScope===v)}>{l}</button>
+                  ))}
+                </div>
+                {editScope==='one'&&<div style={{fontSize:10,color:'var(--text-secondary)',marginTop:6}}>Creates a separate entry for {selDate} only.</div>}
+              </div>
+            )}
+
+            <form onSubmit={submitEditMeeting} style={{padding:'20px 24px',display:'flex',flexDirection:'column',gap:16}}>
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Title</label>
+                <input className="input" value={editForm.title} onChange={e=>setEditForm({...editForm,title:e.target.value})} autoFocus required/>
+              </div>
+              <div style={{display:'flex',gap:12}}>
+                <div style={{flex:1}}>
+                  <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Time</label>
+                  <input type="time" className="input" value={editForm.time} onChange={e=>setEditForm({...editForm,time:e.target.value})}/>
+                </div>
+                <div style={{flex:1}}>
+                  <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Duration (min)</label>
+                  <input type="number" className="input" value={editForm.duration} min={5} max={480} onChange={e=>setEditForm({...editForm,duration:+e.target.value})}/>
+                </div>
+              </div>
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Attendees</label>
+                <input className="input" value={editForm.attendees} onChange={e=>setEditForm({...editForm,attendees:e.target.value})} placeholder="Names or emails"/>
+              </div>
+              {editScope==='all' && (
+                <div>
+                  <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:8}}>Recurrence</label>
+                  <div style={{display:'flex',gap:6}}>
+                    {['none','daily','weekly','monthly'].map(r=>(
+                      <button type="button" key={r} onClick={()=>{
+                        const days=r==='weekly'?(editForm.recurrenceDays.length?editForm.recurrenceDays:[parseKey(selDate).getDay()]):[];
+                        setEditForm({...editForm,recurrence:r,recurrenceDays:days});
+                      }} style={tog(editForm.recurrence===r)}>
+                        {r==='none'?'None':r[0].toUpperCase()+r.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                  {editForm.recurrence==='weekly'&&(
+                    <div style={{marginTop:10}}>
+                      <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:6}}>Repeats on</div>
+                      <div style={{display:'flex',gap:5}}>
+                        {DAY_SHORT.map((day,i)=>{
+                          const on=(editForm.recurrenceDays||[]).includes(i);
+                          return <button type="button" key={i} onClick={()=>{const ds=on?editForm.recurrenceDays.filter(d=>d!==i):[...(editForm.recurrenceDays||[]),i];setEditForm({...editForm,recurrenceDays:ds});}} style={{...tog(on),flex:1,padding:'5px 0',fontSize:11}}>{day[0]}</button>;
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {editForm.recurrence!=='none'&&(
+                    <div style={{marginTop:12}}>
+                      <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>End date <span style={{color:'var(--text-muted)'}}>(optional)</span></label>
+                      <input type="date" className="input" value={editForm.recurrenceEnd} onChange={e=>setEditForm({...editForm,recurrenceEnd:e.target.value})}/>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div style={{display:'flex',gap:8,justifyContent:'flex-end',paddingTop:4}}>
+                <button type="button" className="btn-ghost" onClick={()=>setEditModal(null)}>Cancel</button>
+                <button type="submit" className="btn-primary">Save changes</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── TodayView ── */
+function TodayView({ state, update, isMobile, pom, setPom }) {
+  const today = todayKey();
+  const todayMeetings = state.meetings.filter(m=>occursOnDay(m,new Date())).sort((a,b)=>a.time.localeCompare(b.time));
+  const todayTasks   = state.tasks.filter(t=>!t.done&&t.due===today);
+  const overdueTasks = state.tasks.filter(t=>!t.done&&t.due&&t.due<today).sort((a,b)=>a.due.localeCompare(b.due));
+  const recent = [...state.notes].sort((a,b)=>b.updated-a.updated).slice(0,4);
+  const pinned = [...state.notes].filter(n=>n.pinned).sort((a,b)=>b.updated-a.updated);
+  const focusedSecs = (state.studyLog || {})[today]?.secs || 0;
+
+  const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
+  const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
+  const go = (view, extra) => update('ui', { ...state.ui, view, ...extra });
+  const openNote = id => go('notes', { noteId:id });
+  const pad = isMobile ? '20px 16px' : '32px 36px';
+  const nowHM = `${String(new Date().getHours()).padStart(2,'0')}:${String(new Date().getMinutes()).padStart(2,'0')}`;
+
+  /* Today's menu: meetings in time order, then anything overdue, then tasks due today. */
+  const menu = [
+    ...todayMeetings.map(m => ({ kind:'meeting', key:`m-${m.id}`, m })),
+    ...overdueTasks.map(t => ({ kind:'task', key:`t-${t.id}`, t, over:true })),
+    ...todayTasks.map(t => ({ kind:'task', key:`t-${t.id}`, t })),
+  ];
+
+  const stats = [
+    { n:todayTasks.length,    label:'Due today' },
+    { n:todayMeetings.length, label:todayMeetings.length === 1 ? 'Meeting' : 'Meetings' },
+    { n:focusedSecs ? fmtStudy(focusedSecs) : '0m', label:'Focused today' },
+  ];
+
+  const prayer = (() => {
+    if (!state.salah?.enabled || state.salah?.lat === null) return null;
+    const pt = todaySalahTimes;
+    const shown = PRAYER_NAMES.filter(p=>state.salah.prayers?.[p]!==false);
+    if (!shown.length) return null;
+    const st = todaySalahStatus?.state;
+    const next = pt ? shown.find(p => String(pt[p]).slice(0,5) > nowHM) : null;
+    return (
+      <div className="card" style={{ padding:'14px 18px', marginBottom:30 }}>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginBottom:10 }}>
+          <div style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>Prayer times</div>
+          {(st==='stale'||st==='error') && (
+            <button onClick={retrySalah} title={todaySalahStatus?.message||''}
+              style={{background:'none',border:'none',padding:0,cursor:'pointer',fontSize:10.5,color:st==='error'?'var(--danger)':'var(--warning)'}}>
+              {st==='error' ? 'unavailable · retry' : 'offline · retry'}
+            </button>
+          )}
+        </div>
+        {/* Nothing cached and nothing fetched yet — say so rather than silently rendering no times. */}
+        {!pt && st !== 'error' && <div style={{fontSize:12,color:'var(--text-muted)'}}>Loading timetable…</div>}
+        {!pt && st === 'error' && <div style={{fontSize:12,color:'var(--text-muted)'}}>No timetable available offline yet.</div>}
+        {pt && (
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(92px,1fr))', gap:8 }}>
+            {shown.map(p => (
+              <div key={p} className={`cafe-prayer${p === next ? ' next' : ''}`}>
+                <span style={{ fontSize:11, fontWeight:600, letterSpacing:'.04em' }}>{PRAYER_LABELS[p]}</span>
+                <span style={{ fontSize:15, fontWeight:600, fontFamily:'"JetBrains Mono",monospace' }}>{pt[p]}</span>
+                {p === next && <span style={{ fontSize:9.5, fontWeight:700, letterSpacing:'.1em', textTransform:'uppercase' }}>Next</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  })();
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{ flex:1, overflowY:'auto', overflowX:'hidden', padding:pad }}>
+      <div style={{ maxWidth:1120, margin:'0 auto' }}>
+        <CafeHero isMobile={isMobile}
+          eyebrow={<GreetingEyebrow state={state} update={update} isMobile={isMobile}/>}
+          title="Today"
+          subtitle="Your day at a glance — one cup at a time."
+          actions={<AmbienceButton/>}/>
+
+        <div className="cafe-top">
+          <div className="cafe-stats">
+            {stats.map(s => (
+              <div key={s.label} className="card cafe-stat">
+                <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:'var(--text-primary)', lineHeight:1.1 }}>{s.n}</span>
+                <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{s.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="cafe-board">
+            <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:8, marginBottom:6 }}>
+              <div style={{ fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600 }}>Up next</div>
+              <div style={{ fontSize:10, letterSpacing:'.14em', textTransform:'uppercase', opacity:.6 }}>Today's menu</div>
+            </div>
+            {menu.length === 0 && <div style={{ fontSize:13, opacity:.75, padding:'8px 0 4px' }}>All clear — enjoy your coffee ☕</div>}
+            {menu.map(item => item.kind === 'meeting' ? (
+              <div key={item.key} className="cafe-board-row" onClick={() => go('calendar', { calDate:today })} title="Open calendar">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flexShrink:0, opacity:.8, alignSelf:'center' }} aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+                  {item.m.title}{item.m.attendees ? <span style={{ opacity:.6 }}> · {item.m.attendees}</span> : null}
+                </span>
+                <span className="cafe-board-leader"/>
+                <span style={{ flexShrink:0, fontSize:12, fontFamily:'"JetBrains Mono",monospace', color:item.m.time < nowHM ? 'rgba(243,239,230,.5)' : '#f3cf7a' }}>{item.m.time}</span>
+              </div>
+            ) : (
+              <div key={item.key} className="cafe-board-row" onClick={() => go('tasks')} title="Open tasks">
+                <button type="button" className="cafe-chalk-tick" aria-label={`Mark "${item.t.title}" done`}
+                  onClick={e => { e.stopPropagation(); toggleTask(item.t.id); }}/>
+                <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{item.t.title}</span>
+                <span className="cafe-board-leader"/>
+                <span style={{ width:6, height:6, borderRadius:99, background:PRIO[item.t.priority || 'none'], flexShrink:0, alignSelf:'center' }}/>
+                <span style={{ flexShrink:0, fontSize:12, color:item.over ? '#f4a28c' : 'rgba(243,239,230,.8)' }}>{item.over ? 'Overdue' : 'Today'}</span>
+              </div>
+            ))}
+            <div style={{ display:'flex', gap:16, marginTop:10, fontSize:12 }}>
+              <button type="button" className="cafe-chalk-link" onClick={() => go('tasks')}>All tasks →</button>
+              <button type="button" className="cafe-chalk-link" onClick={() => go('calendar', { calDate:today })}>Calendar →</button>
+            </div>
+          </div>
+
+          <StudyTimerCard state={state} update={update} pom={pom} setPom={setPom}/>
+        </div>
+
+        {prayer}
+
+        <ShelfLabel action={<button type="button" className="cafe-shelf-link" onClick={() => go('notes')}>All notes →</button>}>Recent notes</ShelfLabel>
+        {recent.length === 0 ? (
+          <div className="card" style={{ padding:'22px 20px', marginBottom:30, fontSize:13, color:'var(--text-secondary)' }}>No notes yet — start one from Notes.</div>
+        ) : (
+          <div className="cafe-libgrid" style={{ marginBottom:30 }}>
+            {recent.map(n => <LibNoteCard key={n.id} note={n} onOpen={() => openNote(n.id)}/>)}
+          </div>
+        )}
+
+        {pinned.length > 0 && (
+          <>
+            <ShelfLabel>Pinned</ShelfLabel>
+            <div className="cafe-libgrid" style={{ marginBottom:30 }}>
+              {pinned.map(n => <LibNoteCard key={n.id} note={n} stamp="Pinned" onOpen={() => openNote(n.id)}/>)}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── TagsView ── */
+const TAG_SOURCES = [
+  { id:'all',     label:'All',     key:null,      noun:'use'   },
+  { id:'notes',   label:'Notes',   key:'notes',   noun:'note'  },
+  { id:'tasks',   label:'Tasks',   key:'tasks',   noun:'task'  },
+  { id:'journal', label:'Journal', key:'journal', noun:'entry' },
+];
+const plural = (n, noun) => n === 1 ? noun : noun === 'entry' ? 'entries' : noun + 's';
+
+/* ── FoldersView — full-page folder management ── */
+function FoldersView({ state, update, isMobile }) {
+  const cafeUI = useContext(CafeCtx);
+  const folders = state.folders || [];
+  const [expandedFolders, setExpandedFolders] = useState(() => new Set());
+  const [addingRootFolder, setAddingRootFolder] = useState(false);
+  const [addingSubId, setAddingSubId] = useState(null);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingId, setRenamingId] = useState(null);
+  const [pickerOpenId, setPickerOpenId] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [notesOpenIds, setNotesOpenIds] = useState(() => new Set());
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState(() => new Set());
+
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  const noteCounts = useMemo(() => {
+    const c = {};
+    state.notes.forEach(n => { if (n.folderId) c[n.folderId] = (c[n.folderId]||0)+1; });
+    return c;
+  }, [state.notes]);
+
+  const countWithDesc = fid =>
+    getFolderDescIds(fid, folders).reduce((s, id) => s + (noteCounts[id]||0), 0);
+
+  const toggleExpand = fid =>
+    setExpandedFolders(prev => {
+      const n = new Set(prev); n.has(fid) ? n.delete(fid) : n.add(fid); return n;
+    });
+
+  const toggleNotesOpen = fid =>
+    setNotesOpenIds(prev => {
+      const n = new Set(prev); n.has(fid) ? n.delete(fid) : n.add(fid); return n;
+    });
+
+  const updateFolderMeta = (fid, meta) =>
+    update('folders', folders.map(f => f.id===fid ? {...f,...meta} : f));
+
+  const createFolder = (e, parentId = null) => {
+    e.preventDefault();
+    const val = e.target.elements[0].value.trim();
+    if (!val) return;
+    const nf = {id:uid(), name:val, parentId};
+    update('folders', [...folders, nf]);
+    setNewFolderName(''); setAddingRootFolder(false); setAddingSubId(null);
+    if (parentId) setExpandedFolders(prev => new Set([...prev, parentId]));
+  };
+
+  const saveRename = e => {
+    e.preventDefault();
+    const val = e.target.elements[0].value.trim();
+    if (!val) return;
+    update('folders', folders.map(f => f.id===renamingId ? {...f, name:val} : f));
+    setRenamingId(null);
+  };
+
+  const deleteFolderFv = fid => {
+    const allIds = getFolderDescIds(fid, folders);
+    update('folders', folders.filter(f => !allIds.includes(f.id)));
+    update('notes', state.notes.map(n => allIds.includes(n.folderId) ? {...n, folderId:null} : n));
+    if (allIds.includes(state.ui.folderId)) update('ui', {...state.ui, folderId:null});
+    setConfirmDeleteId(null);
+  };
+
+  const totalNotes = folders.reduce((s, f) => s + (noteCounts[f.id]||0), 0);
+  const allExpandable = folders.filter(f => folders.some(c => c.parentId === f.id)).map(f => f.id);
+  const allExpanded = allExpandable.length > 0 && allExpandable.every(id => expandedFolders.has(id));
+
+  const inputStyle = {
+    flex:1, background:'var(--bg-surface)', border:'1px solid var(--accent-ring)',
+    borderRadius:6, color:'var(--text-primary)', fontSize:13, padding:'6px 10px',
+    outline:'none', fontFamily:'Manrope,sans-serif', minWidth:0,
+  };
+  const btnSm = (extra={}) => ({
+    border:'1px solid var(--border)', background:'none', color:'var(--text-secondary)',
+    fontSize:11, padding:'4px 9px', borderRadius:6, cursor:'pointer',
+    fontFamily:'Manrope,sans-serif', flexShrink:0, ...extra,
+  });
+
+  const FolderCard = ({node, depth}) => {
+    const isExpanded   = expandedFolders.has(node.id);
+    const hasChildren  = node.children.length > 0;
+    const isRenaming   = renamingId === node.id;
+    const isAddingSub  = addingSubId === node.id;
+    const isPickerOpen = pickerOpenId === node.id;
+    const isConfirmDel = confirmDeleteId === node.id;
+    const isNotesOpen  = notesOpenIds.has(node.id);
+    const count        = countWithDesc(node.id);
+    /* All notes in this folder AND every descendant subfolder, grouped by their
+       immediate parent folder so the user can see which subfolder each note is in. */
+    const allDescFolderIds = isNotesOpen ? getFolderDescIds(node.id, folders) : [];
+    const allDescNotes = isNotesOpen
+      ? [...state.notes].filter(n => allDescFolderIds.includes(n.folderId)).sort((a,b) => b.updated - a.updated)
+      : [];
+    /* Build groups: first group = notes directly here, then one group per subfolder that has notes */
+    const noteGroups = isNotesOpen ? (() => {
+      const groups = [];
+      const direct = allDescNotes.filter(n => n.folderId === node.id);
+      if (direct.length) groups.push({folder:null, notes:direct});
+      const subFolderIds = allDescFolderIds.filter(id => id !== node.id);
+      subFolderIds.forEach(fid => {
+        const fNotes = allDescNotes.filter(n => n.folderId === fid);
+        if (fNotes.length) {
+          const f = folders.find(ff => ff.id === fid);
+          groups.push({folder:f||null, notes:fNotes});
+        }
+      });
+      return groups;
+    })() : [];
+    const fColor       = node.color || 'slate';
+    const indent       = depth * 20;
+
+    return (
+      <div>
+        {/* main row */}
+        <div style={{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',
+          paddingLeft:12+indent,borderRadius:10,background:'var(--bg-surface-2)',color:'var(--text-primary)',
+          border:'1px solid var(--border)',marginBottom:4,minHeight:50,flexWrap:'wrap',boxShadow:'var(--shadow-1)'}}>
+          {/* chevron */}
+          {hasChildren ? (
+            <button onClick={()=>toggleExpand(node.id)} style={{background:'none',border:'none',cursor:'pointer',
+              padding:3,color:'var(--text-muted)',display:'flex',flexShrink:0,
+              transform:isExpanded?'rotate(90deg)':'none',transition:'transform 150ms'}}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:12,height:12}}><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          ) : <span style={{width:18,flexShrink:0}}/>}
+          {/* folder icon */}
+          <button onClick={()=>setPickerOpenId(isPickerOpen?null:node.id)} title="Customise"
+            style={{background:'none',border:'none',padding:2,cursor:'pointer',display:'flex',flexShrink:0,borderRadius:6}}>
+            <FolderIconSvg color={fColor} iconId={node.icon} size={30}/>
+          </button>
+          {/* name / rename form */}
+          {isRenaming ? (
+            <form onSubmit={saveRename} style={{flex:1,display:'flex',gap:6,alignItems:'center',minWidth:160}}>
+              <input autoFocus defaultValue={node.name} style={inputStyle}/>
+              <button type="submit" style={btnSm({background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',color:'var(--accent)',fontWeight:600})}>Save</button>
+              <button type="button" onClick={()=>setRenamingId(null)} style={btnSm()}>Cancel</button>
+            </form>
+          ) : (
+            <span style={{flex:1,fontWeight:500,fontSize:14,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+              {node.name}
+            </span>
+          )}
+          {/* note count — click to toggle inline notes */}
+          {count > 0 && (
+            <button onClick={()=>toggleNotesOpen(node.id)}
+              style={{fontSize:11,background:isNotesOpen?'var(--accent-soft)':'var(--fill)',
+                color:isNotesOpen?'var(--accent)':'var(--text-muted)',
+                border:isNotesOpen?'1px solid var(--accent-ring)':'1px solid transparent',
+                borderRadius:99,padding:'2px 8px',flexShrink:0,cursor:'pointer',
+                fontFamily:'Manrope,sans-serif'}}>
+              {count} note{count!==1?'s':''}
+            </button>
+          )}
+          {/* actions */}
+          {!isRenaming && !isConfirmDel && (
+            <div style={{display:'flex',gap:4,flexShrink:0}}>
+              <button onClick={()=>update('ui',{...state.ui,view:'notes',folderId:node.id})} style={btnSm()}>View</button>
+              <button onClick={()=>{setAddingSubId(node.id);setNewFolderName('');setAddingRootFolder(false);setPickerOpenId(null);setExpandedFolders(prev=>new Set([...prev,node.id]));}}
+                style={btnSm({padding:'4px 7px'})} title="Add subfolder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:10,height:10,display:'block'}}>
+                  <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+              </button>
+              <button onClick={()=>{setRenamingId(node.id);setPickerOpenId(null);}} style={btnSm({fontSize:14,padding:'1px 7px'})}>&#9998;</button>
+              <button onClick={()=>setConfirmDeleteId(node.id)} style={btnSm({color:'var(--danger)',opacity:0.8})}>&#10005;</button>
+            </div>
+          )}
+          {/* delete confirm */}
+          {isConfirmDel && (
+            <div style={{display:'flex',gap:6,alignItems:'center',flexShrink:0,flexWrap:'wrap'}}>
+              <span style={{fontSize:11,color:'var(--text-secondary)'}}>
+                {node.children.length > 0 ? 'Delete folder and subfolders?' : 'Delete this folder?'}
+              </span>
+              <button onClick={()=>deleteFolderFv(node.id)}
+                style={{background:'var(--danger)',border:'none',color:'#fff',fontSize:11,fontWeight:600,padding:'3px 10px',borderRadius:6,cursor:'pointer'}}>
+                Delete
+              </button>
+              <button onClick={()=>setConfirmDeleteId(null)} style={btnSm()}>Cancel</button>
+            </div>
+          )}
+        </div>
+        {/* style picker */}
+        {isPickerOpen && (
+          <div onClick={e=>e.stopPropagation()}
+            style={{marginLeft:12+indent,marginBottom:6,background:'var(--bg-surface-2)',
+              border:'1px solid var(--border-strong)',borderRadius:10,padding:'12px',
+              overflow:'hidden',boxShadow:'var(--shadow-3)'}}>
+            <div style={{fontSize:10,fontWeight:700,letterSpacing:'.07em',textTransform:'uppercase',color:'var(--text-muted)',marginBottom:8}}>Color</div>
+            <div style={{display:'flex',gap:6,marginBottom:12,flexWrap:'wrap'}}>
+              {FOLDER_COLORS.map(c=>(
+                <button key={c.id} title={c.id} onClick={()=>updateFolderMeta(node.id,{color:c.id})}
+                  style={{width:24,height:24,borderRadius:'50%',background:c.hex,
+                    border:fColor===c.id?'2.5px solid #fff':'2.5px solid transparent',
+                    boxShadow:fColor===c.id?`0 0 0 2.5px ${c.hex}`:'none',
+                    cursor:'pointer',padding:0,outline:'none',flexShrink:0}}/>
+              ))}
+            </div>
+            <div style={{fontSize:10,fontWeight:700,letterSpacing:'.07em',textTransform:'uppercase',color:'var(--text-muted)',marginBottom:8}}>Icon</div>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(6,1fr)',gap:4}}>
+              {FOLDER_ICON_OPTS.map(ic=>{
+                const isSel = ic.id==='none' ? !node.icon : node.icon===ic.id;
+                return (
+                  <button key={ic.id} title={ic.id}
+                    onClick={()=>updateFolderMeta(node.id,{icon:ic.id==='none'?null:ic.id})}
+                    style={{aspectRatio:'1',display:'flex',alignItems:'center',justifyContent:'center',
+                      borderRadius:8,cursor:'pointer',padding:0,border:'none',outline:'none',
+                      background:isSel?'var(--accent-soft)':'transparent',transition:'background 100ms'}}>
+                    {ic.id==='none'
+                      ? <svg viewBox="0 0 24 24" width="24" height="24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" fill="var(--text-muted)" opacity="0.35"/></svg>
+                      : <FolderIconSvg color={fColor} iconId={ic.id} size={28}/>
+                    }
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {/* inline notes panel */}
+        {isNotesOpen && (
+          <div style={{marginLeft:12+indent,marginBottom:6,background:'var(--bg-surface-2)',
+            border:'1px solid var(--border)',borderRadius:10,overflow:'hidden'}}>
+            {allDescNotes.length === 0 ? (
+              <div style={{padding:'14px 16px',fontSize:12,color:'var(--text-muted)',textAlign:'center'}}>
+                No notes in this folder or its subfolders
+              </div>
+            ) : (
+              noteGroups.map((group, gi) => {
+                const gk = noteGroups.length > 1 ? `${node.id}::${group.folder ? group.folder.id : 'direct'}` : null;
+                const isGCollapsed = gk ? collapsedGroupKeys.has(gk) : false;
+                const toggleG = () => {
+                  if (!gk) return;
+                  setCollapsedGroupKeys(prev => { const next = new Set(prev); next.has(gk) ? next.delete(gk) : next.add(gk); return next; });
+                };
+                return (
+                  <div key={gi}>
+                    {/* subfolder section header — collapsible when multiple groups */}
+                    {noteGroups.length > 1 && (
+                      <button onClick={toggleG} style={{display:'flex',alignItems:'center',gap:6,padding:'6px 14px',
+                        background:'var(--bg-surface-3)',borderTop:gi>0?'1px solid var(--border)':'none',
+                        width:'100%',border:'none',cursor:'pointer',textAlign:'left'}}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+                          style={{width:10,height:10,flexShrink:0,color:'var(--text-muted)',
+                            transform:isGCollapsed?'none':'rotate(90deg)',transition:'transform 150ms'}}>
+                          <polyline points="9 18 15 12 9 6"/>
+                        </svg>
+                        {group.folder
+                          ? <><FolderIconSvg color={group.folder.color||'slate'} iconId={group.folder.icon} size={13}/>
+                              <span style={{fontSize:10,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase',
+                                color:'var(--text-muted)'}}>{group.folder.name}</span></>
+                          : <span style={{fontSize:10,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase',
+                              color:'var(--text-muted)'}}>This folder</span>
+                        }
+                      </button>
+                    )}
+                    {!isGCollapsed && group.notes.map((n, i) => {
+                      const preview = notePreview(n.body, 90);
+                      return (
+                        <div key={n.id}
+                          style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',
+                            borderBottom:i<group.notes.length-1?'1px solid var(--border)':'none'}}>
+                          <span style={{fontSize:16,flexShrink:0}}>{n.emoji||'📝'}</span>
+                          <div style={{flex:1,minWidth:0}}>
+                            <div style={{fontSize:13,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',
+                              whiteSpace:'nowrap',color:'var(--text-primary)',marginBottom:2}}>
+                              {n.title||'Untitled'}
+                            </div>
+                            {preview&&<div style={{fontSize:11,color:'var(--text-muted)',overflow:'hidden',
+                              textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{preview}</div>}
+                          </div>
+                          {n.tags&&n.tags.length>0&&(
+                            <span style={{fontSize:10,color:tagColor(n.tags[0]),flexShrink:0,maxWidth:54,
+                              overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                              {n.tags[0]}
+                            </span>
+                          )}
+                          <span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0,whiteSpace:'nowrap'}}>
+                            {new Date(n.updated).toLocaleDateString('en-GB',{day:'numeric',month:'short'})}
+                          </span>
+                          <button
+                            onClick={()=>update('ui',{...state.ui,view:'notes',folderId:n.folderId,noteId:n.id})}
+                            style={{background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',
+                              color:'var(--accent)',fontSize:11,fontWeight:600,padding:'4px 10px',
+                              borderRadius:6,cursor:'pointer',flexShrink:0,display:'flex',
+                              alignItems:'center',gap:4,fontFamily:'Manrope,sans-serif'}}>
+                            Open
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:9,height:9}}>
+                              <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+                            </svg>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })
+            )}
+            <div style={{padding:'7px 14px',borderTop:'1px solid var(--border)',display:'flex',justifyContent:'flex-end'}}>
+              <button onClick={()=>update('ui',{...state.ui,view:'notes',folderId:node.id})}
+                style={{background:'none',border:'none',color:'var(--accent)',fontSize:11,
+                  cursor:'pointer',fontFamily:'Manrope,sans-serif',fontWeight:600}}>
+                Open in Notes &#8594;
+              </button>
+            </div>
+          </div>
+        )}
+        {/* add subfolder form */}
+        {isAddingSub && (
+          <form onSubmit={e=>createFolder(e,node.id)}
+            style={{display:'flex',gap:6,alignItems:'center',marginLeft:12+indent+18+8,marginBottom:6}}>
+            <FolderIconSvg color="slate" iconId={null} size={20}/>
+            <input autoFocus defaultValue="" placeholder="Subfolder name" style={inputStyle}/>
+            <button type="submit" style={btnSm({background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',color:'var(--accent)',fontWeight:600})}>Add</button>
+            <button type="button" onClick={()=>setAddingSubId(null)} style={btnSm()}>&#10005;</button>
+          </form>
+        )}
+        {/* children */}
+        {isExpanded && node.children.length > 0 && (
+          <div style={{marginLeft:20,paddingLeft:8,borderLeft:'2px solid var(--border)',marginBottom:2}}>
+            {node.children.map(child => <FolderCard key={child.id} node={child} depth={depth+1}/>)}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px 80px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>{folders.length} folder{folders.length!==1?'s':''}{totalNotes > 0 ? ' · ' + totalNotes + ' note' + (totalNotes!==1?'s':'') : ''}</span></>}
+        title="Folders"
+        subtitle="Your notes, shelved by subject."
+        actions={<>
+          {allExpandable.length > 0 && (
+            <button type="button" onClick={()=>setExpandedFolders(allExpanded ? new Set() : new Set(allExpandable))} className={cafeSecondaryCls(cafeUI)}>
+              {allExpanded ? 'Collapse all' : 'Expand all'}
+            </button>
+          )}
+          <AmbienceButton/>
+          <button type="button" onClick={()=>{setAddingRootFolder(true);setNewFolderName('');setAddingSubId(null);setPickerOpenId(null);}}
+            className="btn-primary" style={{display:'inline-flex',alignItems:'center',gap:6}}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:13,height:13}}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            New folder
+          </button>
+        </>}/>
+      {/* empty state */}
+      {folders.length === 0 && !addingRootFolder && (
+        <div style={{textAlign:'center',padding:'60px 20px',color:'var(--text-muted)'}}>
+          <div style={{marginBottom:14}}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{width:52,height:52,opacity:0.3,display:'inline-block'}}>
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+          </div>
+          <div style={{fontSize:15,fontWeight:600,marginBottom:6,color:'var(--text-secondary)'}}>No folders yet</div>
+          <div style={{fontSize:13,marginBottom:20}}>Organise your notes into folders and subfolders</div>
+          <button onClick={()=>{setAddingRootFolder(true);setNewFolderName('');}}
+            style={{background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',color:'var(--accent)',
+              fontSize:13,fontWeight:600,padding:'8px 18px',borderRadius:8,cursor:'pointer'}}>
+            Create your first folder
+          </button>
+        </div>
+      )}
+
+      {/* folder tree */}
+      {(folders.length > 0 || addingRootFolder) && (
+        <div style={{display:'flex',flexDirection:'column'}}>
+          {folderTree.map(node => <FolderCard key={node.id} node={node} depth={0}/>)}
+          {/* root create form */}
+          {addingRootFolder && (
+            <form onSubmit={e=>createFolder(e,null)}
+              style={{display:'flex',gap:8,alignItems:'center',padding:'10px 12px',
+                background:'var(--bg-surface-2)',border:'1px dashed var(--accent-ring)',
+                borderRadius:10,marginTop:4}}>
+              <FolderIconSvg color="slate" iconId={null} size={26}/>
+              <input autoFocus value={newFolderName} onChange={e=>setNewFolderName(e.target.value)}
+                placeholder="Folder name" style={inputStyle}/>
+              <button type="submit" style={btnSm({background:'var(--accent-soft)',border:'1px solid var(--accent-ring)',color:'var(--accent)',fontWeight:600,fontSize:12,padding:'6px 14px'})}>Create</button>
+              <button type="button" onClick={()=>setAddingRootFolder(false)} style={btnSm({fontSize:12,padding:'6px 10px'})}>Cancel</button>
+            </form>
+          )}
+          {!addingRootFolder && (
+            <button onClick={()=>{setAddingRootFolder(true);setNewFolderName('');}}
+              style={{display:'flex',alignItems:'center',gap:6,marginTop:6,padding:'8px 12px',
+                background:'none',border:'1px dashed var(--border)',borderRadius:10,
+                color:'var(--text-muted)',fontSize:13,cursor:'pointer',
+                fontFamily:'Manrope,sans-serif',width:'100%',justifyContent:'flex-start'}}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{width:14,height:14}}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add root folder
+            </button>
+          )}
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}
+
+function TagsView({ state, update, isMobile }) {
+  const cafeUI = useContext(CafeCtx);
+  const [query, setQuery]   = useState('');
+  const [sort, setSort]     = useState('used'); /* 'used' | 'az' */
+  const [source, setSource] = useState('all');  /* see TAG_SOURCES */
+  const [confirmDeleteTag, setConfirmDeleteTag] = useState(null);
+  const [renaming, setRenaming] = useState(null); /* { from, value } */
+
+  /* Tags live on notes, tasks and journal entries. All tags in state.tags are
+     always shown (with 0 counts when unused) so deleting all items that use a
+     tag does not silently remove it from the list. */
+  const ranked = useMemo(() => {
+    const counts = new Map();
+    (state.tags||[]).forEach(t => counts.set(t, { tag:t, notes:0, tasks:0, journal:0, total:0 }));
+    const bump = (t, kind) => {
+      const c = counts.get(t) || { tag:t, notes:0, tasks:0, journal:0, total:0 };
+      c[kind]++; c.total++; counts.set(t, c);
+    };
+    state.notes.forEach(n => (n.tags||[]).forEach(t => bump(t,'notes')));
+    state.tasks.forEach(t2 => (t2.tags||[]).forEach(t => bump(t,'tasks')));
+    (state.journal||[]).forEach(j => (j.tags||[]).forEach(t => bump(t,'journal')));
+    return [...counts.values()];
+  }, [state.notes, state.tasks, state.journal, state.tags]);
+
+  const deleteGlobalTag = tag => {
+    retagEverywhere(state, update, tag, null);
+    setConfirmDeleteTag(null);
+  };
+  const renameTo   = renaming ? normTag(renaming.value) : null;
+  const renameInfo = renaming ? ranked.find(c => c.tag === renaming.from) : null;
+  const renameInto = renameTo && renameTo !== renaming?.from ? ranked.find(c => c.tag === renameTo) : null;
+  const saveRename = () => {
+    if (!renaming || !renameTo || renameTo === renaming.from) { setRenaming(null); return; }
+    retagEverywhere(state, update, renaming.from, renameTo);
+    setRenaming(null);
+  };
+  const renameBtn = (tag, style) => (
+    <button type="button" onClick={e => { e.stopPropagation(); setRenaming({ from:tag, value:tag.replace(/^#/, '') }); }}
+      className="icon-btn" title="Rename tag" aria-label={`Rename ${tag}`} style={style}>
+      <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+    </button>
+  );
+
+  /* Which count the screen is ranking and showing. Filtering by source is not
+     the same as filtering the list: a tag used on ten notes and one task is a
+     different thing under Notes than under Tasks, so the count switches with
+     the source and the ordering follows it. */
+  const src   = TAG_SOURCES.find(s => s.id === source) || TAG_SOURCES[0];
+  const countOf = c => src.key ? c[src.key] : c.total;
+
+  const inSource = useMemo(
+    () => src.key ? ranked.filter(c => c[src.key] > 0) : ranked,
+    [ranked, src.key],
+  );
+
+  const visible = useMemo(() => {
+    const q = query.trim().replace(/^#/, '').toLowerCase();
+    const list = q ? inSource.filter(c => c.tag.toLowerCase().includes(q)) : inSource;
+    return [...list].sort(sort === 'az'
+      ? (a,b) => a.tag.localeCompare(b.tag)
+      : (a,b) => countOf(b) - countOf(a) || a.tag.localeCompare(b.tag));
+  }, [inSource, query, sort, src.key]);
+
+  const openTag = t => update('ui', { ...state.ui, view:'notes', filterTag:t, noteId:null });
+
+  /* The most-used handful get a real card with a breakdown; everything else
+     becomes a dense capsule. A tag used once doesn't need the same footprint
+     as one used twenty times, and giving it that footprint is exactly what
+     made this screen a wall to scan. Suppressed while searching or sorting
+     A–Z, where a single uniform list is what you actually want. */
+  const featured = (sort === 'used' && !query.trim()) ? visible.slice(0, 6) : [];
+  const rest     = featured.length ? visible.slice(featured.length) : visible;
+
+  const totalUses = inSource.reduce((n,c) => n + countOf(c), 0);
+  /* Where a tag click should land. Following the source you're browsing is the
+     only behaviour that isn't a surprise — clicking a tag under Tasks used to
+     drop you into filtered Notes. */
+  const openTagIn = t => source === 'tasks'
+    ? update('ui', { ...state.ui, view:'tasks', filterTag:t })
+    : source === 'journal'
+      ? update('ui', { ...state.ui, view:'journal', filterTag:t })
+      : openTag(t);
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg><span>{inSource.length} tag{inSource.length!==1?'s':''} · {totalUses} {plural(totalUses, src.noun)}</span></>}
+        title="Tags"
+        subtitle="Everything you've labelled, in one place."
+        actions={<AmbienceButton/>}/>
+
+      {ranked.length === 0 ? (
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>No tags yet. Add tags to your notes.</div>
+      ) : (<>
+        {/* Where a tag is used is usually the question — a task tag and a note
+            tag do different jobs even when they share a name. Sources, sort and
+            the filter share one card so they read on any scene. */}
+        <div className="card" style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',padding:'10px 12px',marginBottom:22}}>
+        <div className="no-scrollbar" style={{display:'flex',gap:6,overflowX:'auto',paddingBottom:2,flex:'1 1 auto',minWidth:0}}>
+          {TAG_SOURCES.map(o => {
+            const n = o.key ? ranked.filter(c => c[o.key] > 0).length : ranked.length;
+            const on = source === o.id;
+            return (
+              <button key={o.id} onClick={()=>setSource(o.id)} aria-pressed={on}
+                className={`pill${on ? ' on' : ''}`} disabled={n === 0 && !on}
+                style={n === 0 && !on ? {opacity:.4,cursor:'default'} : undefined}>
+                {o.label}<span className="pill-count">{n}</span>
+              </button>
+            );
+          })}
+        </div>
+        {ranked.length > 1 && (
+          <div className="seg" role="group" aria-label="Sort tags" style={{flexShrink:0}}>
+            <button aria-pressed={sort==='used'} onClick={()=>setSort('used')}>Most used</button>
+            <button aria-pressed={sort==='az'}   onClick={()=>setSort('az')}>A–Z</button>
+          </div>
+        )}
+        {inSource.length > 8 && (
+          <div style={{position:'relative',flex:'1 1 220px',maxWidth:340}}>
+            <svg style={{position:'absolute',left:11,top:'50%',transform:'translateY(-50%)',width:13,height:13,color:'var(--text-muted)',pointerEvents:'none'}}
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input className="input" value={query} onChange={e=>setQuery(e.target.value)}
+              placeholder="Filter tags…" style={{paddingLeft:32,borderRadius:'var(--r-pill)'}}/>
+            {query && (
+              <button onClick={()=>setQuery('')} className="icon-btn"
+                style={{position:'absolute',right:4,top:'50%',transform:'translateY(-50%)',width:24,height:24}} title="Clear">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            )}
+          </div>
+        )}
+        </div>
+
+        {featured.length > 0 && (
+          <div style={{marginBottom:26}}>
+            <div className={cafeUI?.onScene?'cafe-on-scene':undefined} style={{fontSize:10.5,fontWeight:700,letterSpacing:'.09em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,textTransform:'uppercase',marginBottom:10}}>Most used</div>
+            <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr 1fr':'repeat(auto-fill,minmax(190px,1fr))',gap:10}}>
+              {featured.map(c => (
+                <div key={c.tag} style={{position:'relative'}}>
+                  <button onClick={()=>openTagIn(c.tag)} className="card"
+                    style={{padding:'14px 15px',cursor:'pointer',textAlign:'left',border:'1px solid var(--border)',
+                            fontFamily:'Manrope,sans-serif',width:'100%',transition:'transform var(--dur) var(--ease),border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)'}}
+                    onMouseEnter={e=>{e.currentTarget.style.borderColor=`${tagColor(c.tag)}66`;e.currentTarget.style.transform='translateY(-2px)';e.currentTarget.style.boxShadow='var(--shadow-2)';}}
+                    onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border)';e.currentTarget.style.transform='none';e.currentTarget.style.boxShadow='var(--shadow-1)';}}>
+                    <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:9,paddingRight:40}}>
+                      <span style={{width:26,height:26,borderRadius:'var(--r-sm)',background:`${tagColor(c.tag)}24`,color:tagColor(c.tag),
+                                    display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,fontSize:13,fontWeight:700}}>#</span>
+                      <span style={{fontSize:13.5,fontWeight:600,color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',minWidth:0,flex:1}}>
+                        {c.tag.replace(/^#/,'')}
+                      </span>
+                      <span style={{fontSize:15,fontWeight:700,color:tagColor(c.tag),fontFamily:'"JetBrains Mono",monospace'}}>{countOf(c)}</span>
+                    </div>
+                    {/* Under All, the breakdown is the interesting part; under a
+                        single source there is nothing to break down. */}
+                    <div style={{display:'flex',gap:8,fontSize:11,color:'var(--text-secondary)',flexWrap:'wrap'}}>
+                      {src.key
+                        ? <span>{countOf(c)} {plural(countOf(c), src.noun)}</span>
+                        : <>
+                            {c.notes>0   && <span>{c.notes} {plural(c.notes,'note')}</span>}
+                            {c.tasks>0   && <span>{c.tasks} {plural(c.tasks,'task')}</span>}
+                            {c.journal>0 && <span>{c.journal} {plural(c.journal,'entry')}</span>}
+                          </>}
+                    </div>
+                  </button>
+                  {renameBtn(c.tag, {position:'absolute',top:7,right:31,padding:'3px 4px',zIndex:1,width:24,height:24})}
+                  <button onClick={()=>setConfirmDeleteTag(c.tag)} className="icon-btn danger"
+                    title="Delete tag" aria-label={`Delete ${c.tag}`}
+                    style={{position:'absolute',top:7,right:7,padding:'3px 4px',zIndex:1,width:24,height:24}}>
+                    <svg style={{width:11,height:11}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {rest.length > 0 && (
+          <div>
+            {featured.length > 0 && (
+              <div className={cafeUI?.onScene?'cafe-on-scene':undefined} style={{fontSize:10.5,fontWeight:700,letterSpacing:'.09em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,textTransform:'uppercase',marginBottom:10}}>
+                Everything else
+              </div>
+            )}
+            {/* A capsule cloud, not a card grid: one line each, so thirty tags
+                read as one block you can scan rather than thirty objects. */}
+            <div style={{display:'flex',flexWrap:'wrap',gap:7}}>
+              {rest.map(c => (
+                <span key={c.tag} className="pill"
+                  style={{display:'inline-flex',alignItems:'center',gap:0,color:tagColor(c.tag),background:`${tagColor(c.tag)}14`,padding:0}}>
+                  <span onClick={()=>openTagIn(c.tag)} style={{cursor:'pointer',padding:'5px 4px 5px 10px'}}
+                    title={`${c.notes} notes · ${c.tasks} tasks · ${c.journal} journal`}>
+                    {c.tag}<span className="pill-count" style={{marginLeft:4}}>{countOf(c)}</span>
+                  </span>
+                  {renameBtn(c.tag, {width:20,height:20,color:'inherit',opacity:.6})}
+                  <span onClick={()=>setConfirmDeleteTag(c.tag)}
+                    style={{cursor:'pointer',padding:'5px 8px 5px 4px',opacity:.55,fontSize:13,lineHeight:1,transition:'opacity 120ms'}}
+                    title="Delete tag"
+                    onMouseEnter={e=>e.currentTarget.style.opacity=1}
+                    onMouseLeave={e=>e.currentTarget.style.opacity=.55}>×</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {visible.length === 0 && (
+          <div style={{color:'var(--text-muted)',fontSize:13}}>
+            {query.trim() ? `No tags match "${query}".` : (state.tags||[]).length === 0 ? 'No tags yet. Add tags to your notes or tasks.' : `No tags used on ${src.label.toLowerCase()} yet.`}
+          </div>
+        )}
+      </>)}
+
+      {renaming && (
+        <div className="modal-bg" onClick={()=>setRenaming(null)}>
+          <form className="modal fadeUp" style={{padding:'22px 26px',maxWidth:380,width:'92%'}}
+            onClick={e=>e.stopPropagation()} onSubmit={e=>{e.preventDefault();saveRename();}}>
+            <div style={{fontFamily:'Fraunces,serif',fontSize:17,fontWeight:600,marginBottom:4}}>Rename tag</div>
+            <div style={{fontSize:12.5,color:'var(--text-secondary)',marginBottom:14,lineHeight:1.5}}>
+              Changes <span style={{color:tagColor(renaming.from),fontWeight:600}}>{renaming.from}</span> on {renameInfo?.total || 0} {plural(renameInfo?.total || 0, 'item')}, on every device.
+            </div>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <span style={{fontSize:16,fontWeight:700,color:'var(--text-secondary)'}}>#</span>
+              <input autoFocus className="input" value={renaming.value} aria-label="New tag name"
+                onChange={e=>setRenaming(r=>({...r,value:e.target.value}))}
+                onKeyDown={e=>{ if (e.key==='Escape') setRenaming(null); }}/>
+            </div>
+            <div style={{fontSize:12,minHeight:18,marginTop:8,color:renameInto?'var(--warning)':'var(--text-secondary)',lineHeight:1.5}}>
+              {!renameTo ? 'Type a name.'
+                : renameTo === renaming.from ? 'That’s the current name.'
+                : renameInto ? `${renameTo} already exists — they’ll be merged into one tag.`
+                : `Will become ${renameTo}`}
+            </div>
+            <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:14}}>
+              <button type="button" className="btn-ghost" onClick={()=>setRenaming(null)}>Cancel</button>
+              <button type="submit" className="btn-primary" disabled={!renameTo || renameTo === renaming.from}
+                style={!renameTo || renameTo === renaming.from ? {opacity:.5,cursor:'default'} : undefined}>
+                {renameInto ? 'Merge' : 'Rename'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {confirmDeleteTag && (
+        <div className="modal-bg" onClick={()=>setConfirmDeleteTag(null)}>
+          <div className="modal fadeUp" style={{padding:'22px 26px',maxWidth:340,width:'90%'}}
+            onClick={e=>e.stopPropagation()}>
+            <div style={{fontSize:15,fontWeight:700,marginBottom:8}}>Delete tag?</div>
+            <div style={{fontSize:13,color:'var(--text-secondary)',marginBottom:18,lineHeight:1.5}}>
+              Remove <span style={{color:tagColor(confirmDeleteTag),fontWeight:600}}>{confirmDeleteTag}</span> from all notes, tasks, and journal entries? This cannot be undone.
+            </div>
+            <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+              <button onClick={()=>setConfirmDeleteTag(null)}
+                style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:7,color:'var(--text-secondary)',padding:'7px 16px',cursor:'pointer',fontSize:13,fontFamily:'Manrope,sans-serif'}}>
+                Cancel
+              </button>
+              <button onClick={()=>deleteGlobalTag(confirmDeleteTag)}
+                style={{background:'rgba(244,63,94,.1)',border:'1px solid rgba(244,63,94,.3)',borderRadius:7,color:'var(--danger)',padding:'7px 16px',cursor:'pointer',fontSize:13,fontWeight:600,fontFamily:'Manrope,sans-serif'}}>
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}
+
+/* ── JournalView ── */
+/* `allTags` is every tag used across journal history (most-used first — see
+   JournalView), so a previously-typed tag like #gratitude becomes a one-click
+   pick instead of retyping it on every entry. Suggestions show as soon as the
+   input is focused, even before typing anything, same as the note-tag picker. */
+function JournalEntryTags({ tags, onChange, allTags=[] }) {
+  const [input, setInput]     = useState('');
+  const [focused, setFocused] = useState(false);
+  const add = raw => {
+    const clean = (raw ?? input).trim().replace(/^#*/,'#');
+    if (clean.length > 1 && !tags.includes(clean)) onChange([...tags, clean]);
+    setInput('');
+  };
+  const suggestions = allTags.filter(t =>
+    !tags.includes(t) &&
+    (!input || t.toLowerCase().includes(input.replace(/^#/,'').toLowerCase()))
+  ).slice(0,8);
+  return (
+    <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+      {tags.map(t=>(
+        <span key={t} className="tag" style={{background:`${tagColor(t)}18`,color:tagColor(t)}}>
+          {t}<span onClick={()=>onChange(tags.filter(x=>x!==t))} style={{cursor:'pointer',opacity:.7,marginLeft:2}}>×</span>
+        </span>
+      ))}
+      <div style={{position:'relative'}}>
+        <input value={input} onChange={e=>setInput(e.target.value)}
+          onFocus={()=>setFocused(true)}
+          onBlur={()=>setTimeout(()=>setFocused(false),150)}
+          onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}}
+          placeholder="#tag"
+          style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'2px 8px',color:'var(--text-primary)',fontSize:12,width:80,outline:'none'}}/>
+        {focused && suggestions.length>0 && (
+          <div style={{position:'absolute',top:'100%',left:0,marginTop:4,background:'var(--modal-bg)',border:'1px solid var(--glass-border)',borderRadius:8,padding:'4px',zIndex:20,minWidth:140,boxShadow:'var(--shadow-3)'}}>
+            {suggestions.map(t=>(
+              <div key={t} onMouseDown={()=>add(t)}
+                style={{display:'flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:5,cursor:'pointer',transition:'background 100ms'}}
+                onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
+                onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                <span style={{width:7,height:7,borderRadius:99,background:tagColor(t),flexShrink:0,display:'inline-block'}}/>
+                <span style={{fontSize:12,color:'var(--text-tertiary)'}}>{t}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MoodPicker({ value, onChange }) {
+  return (
+    <div style={{display:'flex',gap:6}}>
+      {MOODS.map(m=>(
+        <button key={m.id} type="button" title={m.label} onClick={()=>onChange(value===m.id?null:m.id)}
+          style={{background:value===m.id?`${m.color}22`:'var(--bg-surface)',border:`1.5px solid ${value===m.id?m.color:'var(--border-strong)'}`,borderRadius:8,width:32,height:32,fontSize:16,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'all 120ms'}}>
+          {m.emoji}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function JournalView({ state, update, isMobile }) {
+  const entries = state.journal || [];
+  const [composerText, setComposerText]   = useState('');
+  const [composerMood, setComposerMood]   = useState(null);
+  const [composerTags, setComposerTags]   = useState([]);
+  const [usePrompt, setUsePrompt]         = useState(false);
+  const [cbtId, setCbtId]                 = useState(null);
+  const [showCbtExample, setShowCbtExample] = useState(false);
+  const cbtTemplate = CBT_TEMPLATES.find(t => t.id === cbtId) || null;
+  /* Drops the template into the composer (after anything already written)
+     and tags the entry #cbt so these are easy to find again later. */
+  const insertCbt = t => {
+    setCbtId(t.id); setShowCbtExample(false);
+    setComposerText(txt => txt.trim() ? `${txt.trimEnd()}\n\n${t.template}` : t.template);
+    setComposerTags(tags => tags.includes('#cbt') ? tags : [...tags, '#cbt']);
+  };
+  const [editingId, setEditingId]         = useState(null);
+  const [editText, setEditText]           = useState('');
+  const [editMood, setEditMood]           = useState(null);
+  const [editTags, setEditTags]           = useState([]);
+  const [search, setSearch]               = useState(() => state.ui.filterTag || '');
+  const [tagFilter, setTagFilter]         = useState('');
+  const [timeRange, setTimeRange]         = useState('all');
+  /* Handed over from the Tags view — journal search already matches tags, so
+     the tag becomes the query. Cleared once consumed. */
+  useEffect(() => {
+    if (!state.ui.filterTag) return;
+    setSearch(state.ui.filterTag);
+    update('ui', { ...state.ui, filterTag:'' });
+  }, [state.ui.filterTag]);
+  /* Which Monday–Sunday week the feed shows. Defaults to the week containing
+     today, so a fresh week starts empty and fills in day by day — browsing
+     history via JournalWeekNav moves this without touching "today" itself. */
+  const [viewDate, setViewDate]           = useState(todayKey());
+
+  const streak   = useMemo(() => computeStreak(entries), [entries]);
+  const prompt   = useMemo(() => dailyPrompt(), []);
+  const usedPromptToday = useMemo(() => entries.some(e => e.date === todayKey() && e.prompt != null), [entries]);
+  const onThisDay = useMemo(() => entriesOnThisDay(entries), [entries]);
+  /* Every tag ever used on a journal entry, most-used first, so a tag you
+     reach for constantly (#gratitude…) sits at the top of the suggestion list
+     — see JournalEntryTags. Built from the whole history, not the currently
+     viewed week, so it doesn't thin out to nothing right after a new week starts. */
+  const { allJournalTags, journalTagCounts } = useMemo(() => {
+    const counts = {};
+    entries.forEach(e => (e.tags||[]).forEach(t => { counts[t] = (counts[t]||0) + 1; }));
+    const sorted = Object.keys(counts).sort((a,b) => counts[b]-counts[a] || a.localeCompare(b));
+    return { allJournalTags: sorted, journalTagCounts: new Map(sorted.map(t=>[t, counts[t]])) };
+  }, [entries]);
+
+  const getTimeCutoff = range => {
+    const now = new Date();
+    if (range === 'week') {
+      const d = new Date(now);
+      const day = d.getDay();
+      d.setDate(d.getDate() - (day === 0 ? 6 : day - 1));
+      return fmtKey(d);
+    }
+    if (range === 'month') return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
+    if (range === '3months') { const d = new Date(now); d.setMonth(d.getMonth()-3); return fmtKey(d); }
+    return null;
+  };
+  const { startKey: weekStart, endKey: weekEnd } = useMemo(() => weekRangeKeys(viewDate), [viewDate]);
+
+  const grouped = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const isFiltering = q || tagFilter;
+    let visible = isFiltering
+      ? entries.filter(e => {
+          const textMatch = !q || e.body.toLowerCase().includes(q) || (e.prompt||'').toLowerCase().includes(q);
+          const tagMatch  = !tagFilter || (e.tags||[]).includes(tagFilter);
+          return textMatch && tagMatch;
+        })
+      : entries.filter(e => e.date >= weekStart && e.date <= weekEnd);
+    /* Time range only applies when filtering by text */
+    if (q && timeRange !== 'all') {
+      const cutoff = getTimeCutoff(timeRange);
+      if (cutoff) visible = visible.filter(e => (e.date||'') >= cutoff);
+    }
+    const today = todayKey();
+    const yesterday = fmtKey(new Date(Date.now() - 86400000));
+    const byKey = {};
+    [...visible].sort((a,b)=>(b.created||0)-(a.created||0)).forEach(e => {
+      const key = e.date || '0000-00-00';
+      const label = key === today ? 'Today' : key === yesterday ? 'Yesterday' : parseKey(key).toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric',year:'numeric'});
+      if (!byKey[key]) byKey[key] = { label, items: [] };
+      byKey[key].items.push(e);
+    });
+    return Object.entries(byKey).sort(([a],[b])=>b.localeCompare(a)).map(([,v])=>v);
+  }, [entries, search, tagFilter, timeRange, weekStart, weekEnd]);
+
+  const addEntry = () => {
+    if (!composerText.trim()) return;
+    const entry = { id:uid(), date:todayKey(), created:Date.now(), updated:Date.now(), body:composerText.trim(), prompt:usePrompt?prompt:null, mood:composerMood, tags:composerTags };
+    update('journal', [entry, ...entries]);
+    setComposerText(''); setComposerMood(null); setUsePrompt(false); setCbtId(null); setShowCbtExample(false);
+    /* A new entry is always dated today — jump the view back to this week so
+       it's actually visible, rather than landing silently in a week you're
+       not looking at because you were browsing old entries when you wrote it. */
+    setViewDate(todayKey());
+  };
+  const startEdit = e => { setEditingId(e.id); setEditText(e.body); setEditMood(e.mood); setEditTags(e.tags||[]); };
+  const saveEdit = () => {
+    update('journal', entries.map(e=>e.id===editingId?{...e,body:editText.trim(),mood:editMood,tags:editTags,updated:Date.now()}:e));
+    setEditingId(null);
+  };
+  const deleteEntry = id => {
+    update('journal', entries.filter(e=>e.id!==id));
+    update('journalDeleted', [...(state.journalDeleted||[]), { id, deletedAt: Date.now() }]);
+  };
+
+  const cardLabel = { fontSize:11,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:10 };
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflowY:'auto',overflowX:'hidden',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:900,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>{entries.length} {entries.length===1?'entry':'entries'}{streak?` · ${streak}-day streak`:''}</span></>}
+        title="Journal"
+        subtitle="A quiet page for your thoughts."
+        actions={<AmbienceButton/>}/>
+
+      {/* insight cards */}
+      <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'repeat(3,1fr)',gap:14,maxWidth:900,marginBottom:22}}>
+        <div className="card" style={{padding:'16px 18px'}}>
+          <div style={{...cardLabel,color:'var(--warning)'}}>Streak</div>
+          <div style={{fontSize:26,fontWeight:700,fontFamily:'Fraunces,serif'}}>{streak} {streak===1?'day':'days'}</div>
+        </div>
+        <div className="card" style={{padding:'16px 18px',gridColumn:isMobile?'auto':'span 2'}}>
+          <div style={{...cardLabel,color:'var(--accent)'}}>Today's prompt</div>
+          <div style={{fontSize:13.5,color:'var(--text-tertiary)',lineHeight:1.5}}>{prompt}</div>
+        </div>
+      </div>
+
+      {onThisDay.length > 0 && (
+        <div className="card" style={{padding:'16px 18px',maxWidth:900,marginBottom:22}}>
+          <div style={{...cardLabel,color:'var(--success)'}}>On this day</div>
+          {onThisDay.map(e=>(
+            <div key={e.id} style={{padding:'8px 0',borderBottom:'1px solid var(--border)'}}>
+              <div style={{fontSize:11.5,color:'var(--text-secondary)',marginBottom:3}}>{e.yearsAgo} year{e.yearsAgo!==1?'s':''} ago</div>
+              <div style={{fontSize:13,color:'var(--text-quaternary)',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',overflow:'hidden'}}>{e.body}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* composer */}
+      <div className="card" style={{padding:'16px 18px',maxWidth:900,marginBottom:26,display:'flex',flexDirection:'column',gap:12}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10}}>
+          <span style={{fontSize:11.5,color:'var(--text-muted)'}}>{usePrompt ? "Replying to today's prompt" : 'Writing freely'}</span>
+          {!usedPromptToday && (
+            <span onClick={()=>setUsePrompt(v=>!v)} style={{fontSize:11.5,color:'var(--accent)',cursor:'pointer',userSelect:'none'}}>
+              {usePrompt ? 'Skip prompt' : "Use today's prompt"}
+            </span>
+          )}
+        </div>
+        {/* CBT templates — insert a structure, optionally peek at a worked example */}
+        <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+          <span style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginRight:2}}>CBT</span>
+          {CBT_TEMPLATES.map(t=>(
+            <button type="button" key={t.id} onClick={()=>insertCbt(t)} title={t.blurb}
+              style={{fontSize:11.5,padding:'4px 10px',borderRadius:999,cursor:'pointer',fontFamily:'Manrope,sans-serif',
+                border:`1px solid ${cbtId===t.id?'var(--accent)':'var(--border)'}`,
+                background:cbtId===t.id?'rgba(129,140,248,.12)':'transparent',
+                color:cbtId===t.id?'var(--accent)':'var(--text-secondary)'}}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {cbtTemplate && (
+          <div style={{fontSize:12,color:'var(--text-secondary)',lineHeight:1.5}}>
+            {cbtTemplate.blurb}{' '}
+            <span onClick={()=>setShowCbtExample(v=>!v)} style={{color:'var(--accent)',cursor:'pointer',userSelect:'none'}}>
+              {showCbtExample ? 'Hide example' : 'See an example'}
+            </span>
+            {showCbtExample && (
+              <div style={{marginTop:8,padding:'10px 12px',borderRadius:8,background:'var(--bg-surface)',border:'1px solid var(--border)'}}>
+                <div style={{fontSize:10.5,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:6}}>Worked example</div>
+                <MarkdownView content={cbtTemplate.example}/>
+              </div>
+            )}
+          </div>
+        )}
+        <textarea value={composerText} onChange={e=>setComposerText(e.target.value)}
+          placeholder={usePrompt ? prompt : "Write whatever's on your mind…"} rows={Math.min(14, Math.max(3, composerText.split('\n').length + 1))}
+          style={{background:'transparent',border:'none',outline:'none',resize:'vertical',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%'}}/>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:10}}>
+          <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
+            <MoodPicker value={composerMood} onChange={setComposerMood}/>
+            <JournalEntryTags tags={composerTags} onChange={setComposerTags} allTags={allJournalTags}/>
+          </div>
+          <button className="btn-primary" onClick={addEntry} disabled={!composerText.trim()}
+            style={{opacity:composerText.trim()?1:.5}}>Save entry</button>
+        </div>
+      </div>
+
+      {/* tag filter + search + time range, on one card */}
+      <div className="card" style={{maxWidth:900,marginBottom:18,display:'flex',flexDirection:'column',gap:10,padding:'12px 14px'}}>
+        {allJournalTags.length > 0 && (
+          <TagFilterBar tags={allJournalTags} counts={journalTagCounts} value={tagFilter} onChange={setTagFilter}/>
+        )}
+        <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search entries by text…"/>
+        {search.trim() && (
+          <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
+            {[['all','All time'],['week','This week'],['month','This month'],['3months','3 months']].map(([val,label])=>(
+              <button key={val} onClick={()=>setTimeRange(val)}
+                style={{fontSize:11,padding:'4px 11px',borderRadius:99,border:`1px solid ${timeRange===val?'var(--accent)':'var(--border-strong)'}`,background:timeRange===val?'var(--accent)':'transparent',color:timeRange===val?'#fff':'var(--text-secondary)',cursor:'pointer',fontFamily:'Manrope,sans-serif',transition:'all 100ms'}}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* week navigator */}
+      {!search.trim() && !tagFilter && <JournalWeekNav viewDate={viewDate} onChange={setViewDate}/>}
+
+      {/* entries feed */}
+      {grouped.map(({label,items})=>(
+        <div key={label} style={{marginBottom:22,maxWidth:900}}>
+          <ShelfLabel>{label}</ShelfLabel>
+          {items.map(e=>{
+            const mood = moodById(e.mood);
+            const isEditing = editingId===e.id;
+            return (
+              <div key={e.id} className="card" style={{padding:'16px 18px',marginBottom:10,position:'relative'}}>
+                <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
+                  {mood && <span title={mood.label} style={{fontSize:16}}>{mood.emoji}</span>}
+                  <span style={{fontSize:11.5,color:'var(--text-muted)'}}>{new Date(e.created).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span>
+                  <div style={{flex:1}}/>
+                  {!isEditing && (<>
+                    <button className="del-btn" onClick={()=>startEdit(e)} title="Edit">
+                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    </button>
+                    <button className="del-btn" onClick={()=>deleteEntry(e.id)} title="Delete">
+                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                    </button>
+                  </>)}
+                </div>
+                {e.prompt && !isEditing && (
+                  <div style={{fontSize:13.5,fontFamily:'Fraunces,serif',fontStyle:'italic',color:'var(--text-secondary)',marginBottom:8}}>{e.prompt}</div>
+                )}
+                {isEditing ? (
+                  <div style={{display:'flex',flexDirection:'column',gap:10}}>
+                    <textarea value={editText} onChange={ev=>setEditText(ev.target.value)} rows={4}
+                      style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:8,padding:10,outline:'none',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%',resize:'vertical'}}/>
+                    <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
+                      <MoodPicker value={editMood} onChange={setEditMood}/>
+                      <JournalEntryTags tags={editTags} onChange={setEditTags} allTags={allJournalTags}/>
+                    </div>
+                    <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+                      <button className="btn-ghost" onClick={()=>setEditingId(null)}>Cancel</button>
+                      <button className="btn-primary" onClick={saveEdit}>Save</button>
+                    </div>
+                  </div>
+                ) : (<>
+                  <MarkdownView content={e.body}/>
+                  {e.tags?.length>0 && (
+                    <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+                      {e.tags.map(t=>(
+                        <span key={t} className="tag" onClick={()=>setTagFilter(tagFilter===t?'':t)}
+                          style={{background:`${tagColor(t)}18`,color:tagColor(t),cursor:'pointer',outline:tagFilter===t?`1px solid ${tagColor(t)}`:'none'}}>
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </>)}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {entries.length===0 && (
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>No entries yet — write your first one above.</div>
+      )}
+      {entries.length>0 && grouped.length===0 && (search.trim()||tagFilter) && (
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>
+          No entries match{search.trim()?` "${search}"`:''}
+          {tagFilter ? ` tagged ${tagFilter}` : ''}
+          {search.trim() && timeRange!=='all' ? ` in this time range` : ''}.
+        </div>
+      )}
+      {/* Week has entries elsewhere but none in the currently viewed range —
+          this is the expected state right after a new week starts, not an
+          error, so it reads as a plain status rather than a dead end. */}
+      {entries.length>0 && grouped.length===0 && !search.trim() && (
+        <div className="card" style={{color:'var(--text-secondary)',fontSize:13,padding:'18px 20px'}}>
+          {weekLabel(weekStart,weekEnd)==='This week' ? 'No entries yet this week.' : `No entries for ${weekLabel(weekStart,weekEnd)}.`}
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}
+
+/* ── SyncIconBtn ── */
+function SyncIconBtn({ onClick, syncStatus }) {
+  const dotColor =
+    syncStatus==='synced'  ? 'var(--success)' :
+    syncStatus==='saving'  ? 'var(--warning)' :
+    syncStatus==='syncing' ? 'var(--accent)' :
+    syncStatus==='offline' ? 'var(--danger)' :
+    syncStatus==='unauth'  ? 'var(--warning)' : null;
+  const spinning = syncStatus==='syncing' || syncStatus==='saving';
+  const label =
+    syncStatus==='synced'  ? 'Synced — click to pull latest' :
+    syncStatus==='syncing' ? 'Syncing…' :
+    syncStatus==='saving'  ? 'Saving…' :
+    syncStatus==='offline' ? 'Offline — click to retry' :
+    syncStatus==='unauth'  ? 'Auth error — click to reconnect' : 'Set up sync';
+  return (
+    <button onClick={onClick} title={label}
+      style={{background:'linear-gradient(135deg,var(--accent),var(--accent-strong))',border:'none',borderRadius:7,cursor:'pointer',width:28,height:28,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,position:'relative',boxShadow:'0 4px 10px rgba(99,102,241,.35)',transition:'box-shadow 120ms'}}
+      onMouseEnter={e=>e.currentTarget.style.boxShadow='0 4px 16px rgba(99,102,241,.6)'}
+      onMouseLeave={e=>e.currentTarget.style.boxShadow='0 4px 10px rgba(99,102,241,.35)'}>
+      <svg style={{width:13,height:13,animation:spinning?'spin 0.8s linear infinite':'none'}} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round">
+        <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
+      </svg>
+      {dotColor && <span style={{position:'absolute',top:-3,right:-3,width:8,height:8,borderRadius:99,background:dotColor,border:'2px solid var(--bg-sidebar)'}}/>}
+    </button>
+  );
+}
+/* ── InstallBanner ── */
+function InstallBanner() {
+  const [prompt, setPrompt] = useState(window._installPrompt || null);
+
+  useEffect(() => {
+    const onReady = () => setPrompt(window._installPrompt);
+    const onDone  = () => setPrompt(null);
+    window.addEventListener('installpromptready', onReady);
+    window.addEventListener('appinstalled_done', onDone);
+    return () => {
+      window.removeEventListener('installpromptready', onReady);
+      window.removeEventListener('appinstalled_done', onDone);
+    };
+  }, []);
+
+  if (!prompt) return null;
+
+  const install = async () => {
+    prompt.prompt();
+    const { outcome } = await prompt.userChoice;
+    if (outcome === 'accepted') setPrompt(null);
+  };
+
+  return (
+    <div style={{
+      position:'fixed',top:0,left:0,right:0,zIndex:110,
+      background:'var(--bg-sidebar)',borderBottom:'1px solid var(--border)',
+      padding:'10px 16px',
+      display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,
+      boxShadow:'var(--shadow-3)',
+    }}>
+      <div style={{display:'flex',alignItems:'center',gap:10,minWidth:0}}>
+        <img src="/folio-icon.svg" alt="" style={{width:28,height:28,borderRadius:7,flexShrink:0}}/>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:12,fontWeight:600,color:'var(--text-primary)'}}>Add to Home Screen</div>
+          <div style={{fontSize:10,color:'var(--text-secondary)'}}>Install Folio for offline access</div>
+        </div>
+      </div>
+      <div style={{display:'flex',alignItems:'center',gap:8,flexShrink:0}}>
+        <button onClick={()=>setPrompt(null)} className="btn-ghost" style={{fontSize:10,padding:'5px 10px'}}>Not now</button>
+        <button onClick={install} className="btn-primary" style={{fontSize:11,padding:'6px 14px'}}>Install</button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Sidebar ── */
+function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
+  const { view } = state.ui;
+  const recent = [...state.notes].sort((a,b)=>b.updated-a.updated).slice(0,5);
+  const folders = state.folders || [];
+  const [addingRootFolder, setAddingRootFolder] = useState(false);
+  const [addingSubId, setAddingSubId] = useState(null);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameVal, setRenameVal] = useState('');
+  const [hoveredFolder, setHoveredFolder] = useState(null);
+  const [expandedFolders, setExpandedFolders] = useState(() => new Set());
+  const [pickerOpenId, setPickerOpenId] = useState(null);
+
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  /* Note counts per folder ID (direct only; descendants accumulated at render) */
+  const noteCounts = useMemo(() => {
+    const c = {};
+    state.notes.forEach(n => { if (n.folderId) c[n.folderId] = (c[n.folderId]||0)+1; });
+    return c;
+  }, [state.notes]);
+
+  const countWithDesc = fid => getFolderDescIds(fid, folders).reduce((s,id)=>s+(noteCounts[id]||0),0);
+
+  /* Auto-expand ancestors when navigating to a nested folder */
+  useEffect(() => {
+    if (!state.ui.folderId) return;
+    const ancestors = new Set();
+    let cur = folders.find(f=>f.id===state.ui.folderId);
+    while (cur?.parentId) { ancestors.add(cur.parentId); cur = folders.find(f=>f.id===cur.parentId); }
+    if (ancestors.size) setExpandedFolders(prev => new Set([...prev,...ancestors]));
+  }, [state.ui.folderId]);
+
+  const toggleExpand = (fid, e) => {
+    e.stopPropagation();
+    setExpandedFolders(prev => { const n=new Set(prev); n.has(fid)?n.delete(fid):n.add(fid); return n; });
+  };
+
+  const nav = v => update('ui',{...state.ui,view:v,folderId:null,...(v==='calendar'?{calDate:todayKey()}:{})});
+  const navFolder = fid => update('ui',{...state.ui,view:'notes',folderId:fid});
+
+  const newNote = () => {
+    const n={id:uid(),emoji:'📝',title:'',body:'',tags:[],links:[],images:[],folderId:state.ui.folderId||null,created:Date.now(),updated:Date.now()};
+    update('notes',[n,...state.notes]);
+    update('ui',{...state.ui,view:'notes',noteId:n.id});
+  };
+
+  const createFolder = (e, parentId = null) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) return;
+    const nf = {id:uid(), name:newFolderName.trim(), parentId};
+    update('folders',[...folders, nf]);
+    setNewFolderName(''); setAddingRootFolder(false); setAddingSubId(null);
+    if (parentId) setExpandedFolders(prev => new Set([...prev, parentId]));
+  };
+
+  const deleteFolder = fid => {
+    const allIds = getFolderDescIds(fid, folders);
+    update('folders', folders.filter(f=>!allIds.includes(f.id)));
+    update('notes', state.notes.map(n=>allIds.includes(n.folderId)?{...n,folderId:null}:n));
+    if (allIds.includes(state.ui.folderId)) update('ui',{...state.ui,folderId:null});
+  };
+
+  const saveRename = e => {
+    e.preventDefault();
+    if (!renameVal.trim()) return;
+    update('folders', folders.map(f=>f.id===renamingId?{...f,name:renameVal.trim()}:f));
+    setRenamingId(null);
+  };
+
+  const updateFolderMeta = (fid, meta) =>
+    update('folders', folders.map(f => f.id===fid ? {...f,...meta} : f));
+
+  const navItems = [
+    {id:'today',    label:'Today',    icon:Ic.today},
+    {id:'notes',    label:'Notes',    icon:Ic.notes},
+    {id:'journal',  label:'Journal',  icon:Ic.journal},
+    {id:'tasks',    label:'Tasks',    icon:Ic.tasks},
+    {id:'calendar', label:'Calendar', icon:Ic.cal},
+    {id:'tags',     label:'Tags',     icon:Ic.tags},
+    {id:'folders',  label:'Folders',  icon:Ic.folders},
+    {id:'student',  label:'Student',  icon:Ic.student},
+    {id:'admin',    label:'Admin',    icon:Ic.admin},
+  ];
+
+  /* Shared inline-input style for folder name inputs */
+  const folderInputStyle = {
+    flex:1, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)',
+    borderRadius:6, color:'var(--text-primary)', fontSize:12, padding:'3px 7px',
+    outline:'none', minWidth:0, fontFamily:'Manrope,sans-serif',
+  };
+
+  /* Recursive folder tree node */
+  const FolderNode = ({node, depth}) => {
+    const isActive   = state.ui.folderId === node.id;
+    const isExpanded = expandedFolders.has(node.id);
+    const hasChildren = node.children.length > 0;
+    const isRenaming  = renamingId === node.id;
+    const isAddingSub = addingSubId === node.id;
+    const isPickerOpen = pickerOpenId === node.id;
+    const count  = countWithDesc(node.id);
+    const indent = depth * 14;
+    const fColor = node.color || 'slate';
+
+    return (
+      <div>
+        {isRenaming ? (
+          <form onSubmit={saveRename}
+            style={{display:'flex',gap:4,padding:'3px 8px',paddingLeft:8+indent}}>
+            <FolderIconSvg color={fColor} iconId={node.icon} size={18}/>
+            <input autoFocus value={renameVal} onChange={e=>setRenameVal(e.target.value)}
+              style={folderInputStyle}/>
+            <button type="submit" style={{background:'none',border:'none',color:'var(--accent)',fontSize:11,cursor:'pointer',flexShrink:0}}>ok</button>
+            <button type="button" onClick={()=>setRenamingId(null)} style={{background:'none',border:'none',color:'var(--text-secondary)',fontSize:11,cursor:'pointer',flexShrink:0}}>×</button>
+          </form>
+        ) : (
+          <div
+            className={`folder-row${isActive?' active':''}`}
+            style={{paddingLeft:8+indent}}
+            onClick={()=>{navFolder(node.id);setPickerOpenId(null);}}
+            onMouseEnter={()=>setHoveredFolder(node.id)}
+            onMouseLeave={()=>setHoveredFolder(null)}>
+            {/* chevron */}
+            {hasChildren ? (
+              <span className={`folder-chevron${isExpanded?' open':''}`}
+                onClick={e=>toggleExpand(node.id,e)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:9,height:9}}>
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </span>
+            ) : (
+              <span style={{width:12,flexShrink:0}}/>
+            )}
+            {/* folder icon — click to open style picker */}
+            <span title="Change color & icon"
+              onClick={e=>{e.stopPropagation();setPickerOpenId(isPickerOpen?null:node.id);}}
+              style={{display:'flex',borderRadius:4,padding:1,cursor:'pointer',flexShrink:0,
+                      transition:'opacity 120ms',opacity:isActive?1:0.82}}>
+              <FolderIconSvg color={fColor} iconId={node.icon} size={20}/>
+            </span>
+            {/* name */}
+            <span style={{flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{node.name}</span>
+            {/* note count — hidden on hover */}
+            {count > 0 && <span className="folder-count">{count}</span>}
+            {/* action buttons */}
+            <span className="folder-actions" onClick={e=>e.stopPropagation()}>
+              <button className="folder-action add-sub" title="Add subfolder"
+                onClick={()=>{setAddingSubId(node.id);setNewFolderName('');setAddingRootFolder(false);setPickerOpenId(null);}}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{width:9,height:9,pointerEvents:'none'}}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button className="folder-action rename" title="Rename"
+                onClick={()=>{setRenamingId(node.id);setRenameVal(node.name);setPickerOpenId(null);}}>✎</button>
+              <button className="folder-action del" title="Delete"
+                onClick={()=>deleteFolder(node.id)}>✕</button>
+            </span>
+          </div>
+        )}
+        {/* style picker */}
+        {isPickerOpen && (
+          <div onClick={e=>e.stopPropagation()}
+            style={{margin:'2px 6px 6px',background:'var(--bg-surface-2)',
+                    border:'1px solid var(--border-strong)',borderRadius:8,
+                    padding:'10px 10px 8px',overflow:'hidden',
+                    boxShadow:'var(--shadow-3)'}}>
+            <div style={{fontSize:9.5,fontWeight:700,letterSpacing:'.07em',textTransform:'uppercase',color:'var(--text-muted)',marginBottom:7}}>Color</div>
+            <div style={{display:'flex',gap:4,marginBottom:10,flexWrap:'wrap'}}>
+              {FOLDER_COLORS.map(c=>(
+                <button key={c.id} title={c.id} onClick={()=>updateFolderMeta(node.id,{color:c.id})}
+                  style={{width:18,height:18,borderRadius:'50%',background:c.hex,border:fColor===c.id?'2px solid #fff':'2px solid transparent',
+                          boxShadow:fColor===c.id?`0 0 0 2px ${c.hex}`:'none',
+                          cursor:'pointer',padding:0,outline:'none',flexShrink:0,transition:'transform 100ms'}}/>
+              ))}
+            </div>
+            <div style={{fontSize:9.5,fontWeight:700,letterSpacing:'.07em',textTransform:'uppercase',color:'var(--text-muted)',marginBottom:6}}>Icon</div>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:4}}>
+              {FOLDER_ICON_OPTS.map(ic=>{
+                const isSel = ic.id==='none' ? !node.icon : node.icon===ic.id;
+                return (
+                  <button key={ic.id} title={ic.id}
+                    onClick={()=>updateFolderMeta(node.id,{icon:ic.id==='none'?null:ic.id})}
+                    style={{aspectRatio:'1',display:'flex',alignItems:'center',justifyContent:'center',
+                            borderRadius:7,cursor:'pointer',padding:0,border:'none',outline:'none',
+                            background:isSel?'var(--accent-soft)':'transparent',
+                            transition:'background 100ms'}}>
+                    {ic.id==='none'
+                      ? <svg viewBox="0 0 24 24" width="22" height="22"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" fill="var(--text-muted)" opacity="0.35"/></svg>
+                      : <FolderIconSvg color={fColor} iconId={ic.id} size={26}/>
+                    }
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {/* inline subfolder add form */}
+        {isAddingSub && (
+          <form onSubmit={e=>createFolder(e,node.id)}
+            style={{display:'flex',gap:4,padding:'3px 8px 4px',paddingLeft:8+indent+14}}>
+            <FolderIconSvg color={fColor} iconId={node.icon} size={16}/>
+            <input autoFocus value={newFolderName} onChange={e=>setNewFolderName(e.target.value)}
+              placeholder="Subfolder name…" style={folderInputStyle}/>
+            <button type="submit" style={{background:'none',border:'none',color:'var(--accent)',fontSize:11,cursor:'pointer',flexShrink:0}}>add</button>
+            <button type="button" onClick={()=>setAddingSubId(null)} style={{background:'none',border:'none',color:'var(--text-secondary)',fontSize:11,cursor:'pointer',flexShrink:0}}>×</button>
+          </form>
+        )}
+        {/* children */}
+        {hasChildren && isExpanded && (
+          <div style={{borderLeft:'1px solid var(--border)',marginLeft:20+indent}}>
+            {node.children.map(child=>(
+              <FolderNode key={child.id} node={child} depth={depth+1}/>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  if (collapsed) {
+    return (
+      <div className="sidebar sidebar-collapsed" style={{alignItems:'center'}}>
+        <div style={{padding:'14px 0 12px',borderBottom:'1px solid var(--border)',width:'100%',display:'flex',justifyContent:'center',flexShrink:0}}>
+          <img src="/folio-icon.svg" alt="" onClick={onToggle} title="Expand sidebar"
+            style={{width:28,height:28,borderRadius:7,flexShrink:0,cursor:'pointer',boxShadow:'0 4px 12px rgba(0,0,0,.45)'}}/>
+        </div>
+        <div style={{padding:'8px 0',width:'100%',display:'flex',flexDirection:'column',alignItems:'center',gap:2,flexShrink:0}}>
+          {navItems.map(({id,label,icon})=>(
+            <div key={id} className={`nav-item${view===id?' active':''}`} onClick={()=>nav(id)} title={label}
+              style={{width:'calc(100% - 12px)',justifyContent:'center',padding:'8px 0'}}>
+              <span style={{width:15,height:15,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{padding:'4px 0',width:'100%',display:'flex',justifyContent:'center',flexShrink:0}}>
+          <button onClick={newNote} title="New note"
+            style={{background:'none',border:'1px dashed var(--border-strong)',borderRadius:8,color:'var(--text-muted)',width:32,height:32,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'all 120ms'}}
+            onMouseEnter={e=>{e.currentTarget.style.borderColor='var(--accent)';e.currentTarget.style.color='var(--accent)'}}
+            onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border-strong)';e.currentTarget.style.color='var(--text-muted)'}}>
+            <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
+        <div style={{flex:1}}/>
+        <div style={{padding:'10px 0',borderTop:'1px solid var(--border)',width:'100%',display:'flex',flexDirection:'column',alignItems:'center',gap:4,flexShrink:0}}>
+          <SyncIconBtn onClick={onSync} syncStatus={syncStatus}/>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sidebar">
+      {/* logo + collapse */}
+      <div style={{padding:'18px 14px 12px',borderBottom:'1px solid var(--border)',flexShrink:0}}>
+        <div style={{display:'flex',alignItems:'center',gap:9}}>
+          <img src="/folio-icon.svg" alt="" style={{width:30,height:30,borderRadius:7,flexShrink:0}}/>
+          <span style={{fontFamily:'Fraunces,serif',fontSize:17,fontWeight:600,color:'var(--text-primary)',flex:1}}>Folio</span>
+          <button onClick={onToggle} title="Collapse sidebar"
+            style={{background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer',padding:'2px 5px',borderRadius:5,fontSize:15,lineHeight:1,flexShrink:0,transition:'color 110ms'}}
+            onMouseEnter={e=>e.currentTarget.style.color='var(--text-primary)'}
+            onMouseLeave={e=>e.currentTarget.style.color='var(--text-muted)'}>‹</button>
+        </div>
+      </div>
+
+      {/* nav */}
+      <div style={{padding:'10px 8px',flexShrink:0}}>
+        {navItems.map(({id,label,icon})=>(
+          <div key={id} className={`nav-item${view===id&&!state.ui.folderId?' active':''}`} onClick={()=>nav(id)}>
+            <span style={{width:15,height:15,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
+            {label}
+          </div>
+        ))}
+      </div>
+
+      <div className="divider" style={{margin:'4px 8px'}}/>
+
+      {/* motivational quote — rotates every 2 hours */}
+      {(()=>{
+        const QQ = [
+          {t:'An investment in knowledge pays the best interest.',a:'Benjamin Franklin'},
+          {t:'The secret of getting ahead is getting started.',a:'Mark Twain'},
+          {t:'Learning never exhausts the mind.',a:'Leonardo da Vinci'},
+          {t:'Your brain is for having ideas, not holding them.',a:'David Allen'},
+          {t:'Done is better than perfect.',a:'Sheryl Sandberg'},
+          {t:'Focus on being productive instead of busy.',a:'Tim Ferriss'},
+          {t:'It always seems impossible until it is done.',a:'Nelson Mandela'},
+          {t:'Every expert was once a beginner.',a:'Helen Hayes'},
+          {t:'Simplicity is the ultimate sophistication.',a:'Leonardo da Vinci'},
+          {t:'The best time to plant a tree was 20 years ago. The second best time is now.',a:'Chinese Proverb'},
+          {t:'One day or day one. You decide.',a:''},
+          {t:'Small steps consistently taken lead to extraordinary outcomes.',a:''},
+          {t:'Clarity about what matters provides clarity about what does not.',a:'Cal Newport'},
+          {t:'The only way to do great work is to love what you do.',a:'Steve Jobs'},
+          {t:'Excellence is not a destination but a continuous journey.',a:''},
+          {t:'A goal without a plan is just a wish.',a:'Antoine de Saint-Exupéry'},
+          {t:'You are what you repeatedly do.',a:'Aristotle'},
+          {t:'The quality of your life depends on the quality of your thoughts.',a:'Marcus Aurelius'},
+          {t:'Ideas are worthless without execution.',a:''},
+          {t:'Build momentum — action creates clarity, not the other way around.',a:''},
+          {t:'The secret of change is to focus not on fighting the old, but on building the new.',a:'Socrates'},
+          {t:'What gets measured gets managed.',a:'Peter Drucker'},
+          {t:'Absorb what is useful, discard what is not.',a:'Bruce Lee'},
+          {t:'Write it down. Written goals have a way of transforming wishes into wants.',a:''},
+          {t:'The mind is not a vessel to be filled, but a fire to be kindled.',a:'Plutarch'},
+          {t:'You do not rise to the level of your goals. You fall to the level of your systems.',a:'James Clear'},
+          {t:'Motivation gets you started. Habit keeps you going.',a:'Jim Ryun'},
+          {t:'In the middle of every difficulty lies opportunity.',a:'Albert Einstein'},
+          {t:'Strive not to be a success, but rather to be of value.',a:'Albert Einstein'},
+          {t:'The beautiful thing about learning is that no one can take it away from you.',a:'B.B. King'},
+          {t:'Live as if you were to die tomorrow. Learn as if you were to live forever.',a:'Mahatma Gandhi'},
+          {t:'Knowing is not enough; we must apply. Wishing is not enough; we must do.',a:'Goethe'},
+          {t:'Deep work produces rare and valuable results.',a:'Cal Newport'},
+          {t:'Wherever you are, be all there.',a:'Jim Elliot'},
+          {t:'The future depends on what you do today.',a:'Mahatma Gandhi'},
+          {t:'A year from now you will wish you had started today.',a:'Karen Lamb'},
+          {t:'It is not enough to be busy. What are we busy about?',a:'Henry David Thoreau'},
+          {t:'Focus is the art of knowing what to ignore.',a:''},
+          {t:'Perseverance is not a long race; it is many short races one after another.',a:'Walter Elliot'},
+          {t:'Knowledge without action is wasted.',a:'Abu Bakr'},
+          {t:'The key is not to prioritise what is on your schedule, but to schedule your priorities.',a:'Stephen Covey'},
+          {t:'Either write something worth reading or do something worth writing.',a:'Benjamin Franklin'},
+          {t:'The true measure of intelligence is the ability to change.',a:'Albert Einstein'},
+          {t:'Reading is to the mind what exercise is to the body.',a:'Joseph Addison'},
+          {t:'Act as if what you do makes a difference. It does.',a:'William James'},
+          {t:'Success is the sum of small efforts repeated day in and day out.',a:'Robert Collier'},
+          {t:'Great things are not done by impulse, but by a series of small things brought together.',a:'Van Gogh'},
+          {t:'Energy and persistence conquer all things.',a:'Benjamin Franklin'},
+          {t:'The beginning is the most important part of the work.',a:'Plato'},
+          {t:'Do what you can, with what you have, where you are.',a:'Theodore Roosevelt'},
+          {t:'First, solve the problem. Then, write the code.',a:'John Johnson'},
+          {t:'Any fool can write code a computer understands. Good programmers write code humans understand.',a:'Martin Fowler'},
+          {t:'The most dangerous phrase in the language is: we have always done it this way.',a:'Grace Hopper'},
+          {t:'Move fast and learn things.',a:''},
+          {t:'The best error message is the one that never shows up.',a:'Thomas Fuchs'},
+          {t:'Code is like humour. When you have to explain it, it is bad.',a:'Cory House'},
+          {t:'Programs must be written for people to read, and only incidentally for machines to execute.',a:'Harold Abelson'},
+          {t:'Make it work, make it right, make it fast.',a:'Kent Beck'},
+          {t:'Premature optimisation is the root of all evil.',a:'Donald Knuth'},
+          {t:'The best way to predict the future is to create it.',a:'Peter Drucker'},
+          {t:'Innovation distinguishes between a leader and a follower.',a:'Steve Jobs'},
+          {t:'Your work is going to fill a large part of your life. Be proud of it.',a:'Steve Jobs'},
+          {t:'The only limit to our realisation of tomorrow is our doubts of today.',a:'Franklin D. Roosevelt'},
+          {t:'We generate fears while we sit. We overcome them by action.',a:'Dr. Henry Link'},
+          {t:'Whether you think you can or think you cannot, you are right.',a:'Henry Ford'},
+          {t:'Start where you are. Use what you have. Do what you can.',a:'Arthur Ashe'},
+          {t:'Be yourself; everyone else is already taken.',a:'Oscar Wilde'},
+          {t:'Logic will get you from A to B. Imagination will take you everywhere.',a:'Albert Einstein'},
+          {t:'You miss 100% of the shots you do not take.',a:'Wayne Gretzky'},
+          {t:'When something is important enough, you do it even if the odds are not in your favour.',a:'Elon Musk'},
+          {t:'Do one thing every day that scares you.',a:'Eleanor Roosevelt'},
+          {t:'Well done is better than well said.',a:'Benjamin Franklin'},
+        ];
+        const q = QQ[Math.floor(Date.now()/(2*60*60*1000))%QQ.length];
+        return (
+          <div style={{padding:'6px 10px 4px',flexShrink:0}}>
+            <div style={{padding:'10px 12px',background:'var(--fill)',borderRadius:10,
+              borderLeft:'2px solid var(--accent-ring)',position:'relative'}}>
+              <div style={{fontSize:22,color:'var(--accent)',opacity:0.35,lineHeight:1,
+                fontFamily:'Fraunces,serif',fontWeight:600,marginBottom:3}}>&ldquo;</div>
+              <p style={{fontSize:11,color:'var(--text-tertiary)',lineHeight:1.6,fontStyle:'italic',margin:0,
+                marginBottom:q.a?5:0}}>
+                {q.t}
+              </p>
+              {q.a&&(
+                <div style={{fontSize:9.5,color:'var(--text-muted)',fontWeight:700,letterSpacing:'.03em'}}>
+                  &mdash; {q.a}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      <div className="divider" style={{margin:'4px 8px'}}/>
+
+      {/* quick new note */}
+      <div style={{padding:'8px 8px 4px',flexShrink:0}}>
+        <button onClick={newNote} style={{width:'100%',background:'none',border:'1px dashed var(--border-strong)',borderRadius:8,color:'var(--text-muted)',padding:'7px 10px',fontSize:12.5,cursor:'pointer',display:'flex',alignItems:'center',gap:7,fontFamily:'Manrope,sans-serif',transition:'all 120ms'}}
+          onMouseEnter={e=>{e.currentTarget.style.borderColor='var(--accent)';e.currentTarget.style.color='var(--accent)'}}
+          onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border-strong)';e.currentTarget.style.color='var(--text-muted)'}}>
+          <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          New note
+        </button>
+      </div>
+
+      {/* recent notes */}
+      <div style={{flex:1,overflow:'auto',padding:'8px 8px'}} className="scrollbar">
+        <div style={{fontSize:10.5,fontWeight:700,letterSpacing:'.07em',color:'var(--text-secondary)',textTransform:'uppercase',opacity:.75,padding:'4px 4px 8px'}}>Recent</div>
+        {recent.map(n=>(
+          <div key={n.id} className={`nav-item${state.ui.noteId===n.id&&view==='notes'?' active':''}`}
+            onClick={()=>update('ui',{...state.ui,view:'notes',noteId:n.id})}
+            style={{fontSize:12.5}}>
+            <span style={{fontSize:13,flexShrink:0}}>{n.emoji||'📝'}</span>
+            <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{n.title||'Untitled'}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* footer */}
+      <div style={{padding:'10px 12px',borderTop:'1px solid var(--border)',flexShrink:0,display:'flex',justifyContent:'space-between',alignItems:'center',gap:6}}>
+        <div style={{fontSize:12,color:'var(--text-secondary)',minWidth:0,flex:1}}>
+          {(()=>{const due=state.tasks.filter(t=>!t.done&&t.due===todayKey()).length;return due>0&&(
+            <span><span style={{color:'var(--accent)',fontWeight:700}}>{due}</span> task{due!==1?'s':''} due</span>
+          );})()}
+        </div>
+        <div style={{display:'flex',alignItems:'center',gap:5}}>
+          <SyncIconBtn onClick={onSync} syncStatus={syncStatus}/>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── MobileNav ── */
+function MobileNav({ state, update, syncStatus }) {
+  const { view } = state.ui;
+  const goAdmin = () => update('ui',{...state.ui,view:'admin'});
+  const nav = v => update('ui',{...state.ui,view:v,...(v==='calendar'?{calDate:todayKey()}:{})});
+  const pending = state.tasks.filter(t=>!t.done&&t.due===todayKey()).length;
+  const spinning = syncStatus==='syncing' || syncStatus==='saving';
+  const dotColor =
+    syncStatus==='synced'  ? 'var(--success)' :
+    syncStatus==='saving'  ? 'var(--warning)' :
+    syncStatus==='syncing' ? 'var(--accent)' :
+    syncStatus==='offline' ? 'var(--danger)' :
+    syncStatus==='unauth'  ? 'var(--warning)' : null;
+  const navBtnStyle = active => ({
+    flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',
+    gap:2,border:'none',cursor:'pointer',overflow:'hidden',
+    /* iOS 27: the selected tab sits in its own pill, darker than the bar. */
+    background:active?'var(--tab-selected)':'transparent',borderRadius:'var(--r-md)',margin:'5px 1px',
+    color:active?'var(--accent)':'var(--text-muted)',
+    /* Sentence case like iOS tab labels — and narrower, which matters with
+       eight tabs on a 390px screen. */
+    fontSize:10.5,fontFamily:'Manrope,sans-serif',fontWeight:600,
+    letterSpacing:0,whiteSpace:'nowrap',textOverflow:'ellipsis',
+    transition:'color 110ms,background 160ms var(--ease)',position:'relative',padding:'5px 2px',
+  });
+  const navUtilStyle = extra => ({
+    flex:'0 0 44px',width:44,display:'flex',alignItems:'center',justifyContent:'center',
+    background:'none',border:'none',cursor:'pointer',color:'var(--text-muted)',
+    transition:'color 110ms',position:'relative',padding:'6px 0',
+    ...extra,
+  });
+  return (
+    <div className="mobile-nav">
+      {[
+        {id:'today',   label:'Today',  icon:Ic.today},
+        {id:'notes',   label:'Notes',  icon:Ic.notes},
+        {id:'journal', label:'Log',    icon:Ic.journal},
+        {id:'tasks',   label:'Tasks',  icon:Ic.tasks},
+        {id:'calendar',label:'Cal',    icon:Ic.cal},
+        {id:'tags',    label:'Tags',   icon:Ic.tags},
+        {id:'folders', label:'Folder', icon:Ic.folders},
+        {id:'student', label:'Student',icon:Ic.student},
+      ].map(({id,label,icon})=>(
+        <button key={id} onClick={()=>nav(id)} style={navBtnStyle(view===id)}>
+          <span style={{width:20,height:20,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
+          {label}
+          {id==='tasks'&&pending>0&&(
+            <span style={{position:'absolute',top:4,right:'calc(50% - 16px)',background:'var(--accent)',borderRadius:99,fontSize:8,fontWeight:700,color:'#fff',minWidth:14,height:14,display:'flex',alignItems:'center',justifyContent:'center',padding:'0 3px'}}>
+              {pending}
+            </span>
+          )}
+        </button>
+      ))}
+      <div style={{display:'flex',flexShrink:0,borderLeft:'1px solid var(--border)'}}>
+        <button onClick={goAdmin} style={navUtilStyle({color:view==='admin'?'var(--accent)':'var(--text-muted)'})} title="Admin">
+          <svg style={{width:15,height:15,animation:spinning?'spin 0.8s linear infinite':'none'}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
+          </svg>
+          {dotColor && <span style={{position:'absolute',top:4,right:4,width:6,height:6,borderRadius:99,background:dotColor,border:'1.5px solid var(--bg-sidebar)'}}/>}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ── PrayerSettings (Admin → Prayer times tab) ── */
+function PrayerSettings({ state, update }) {
+  const s = state.salah || {};
+  const [enabled,  setEnabled]  = useState(!!s.enabled);
+  const [notify,   setNotify]   = useState(s.notify !== false);
+  const [lat,      setLat]      = useState(s.lat !== null && s.lat !== undefined ? String(s.lat) : '');
+  const [lng,      setLng]      = useState(s.lng !== null && s.lng !== undefined ? String(s.lng) : '');
+  const [method,   setMethod]   = useState(s.method || 'mwl');
+  const [asr,      setAsr]      = useState(s.asr || 'standard');
+  const [prayers,  setPrayers]  = useState({fajr:true,sunrise:false,dhuhr:true,asr:true,maghrib:true,isha:true,...(s.prayers||{})});
+  const [offsets,  setOffsets]  = useState(() => salahOffsets(s));
+  const [locMsg,   setLocMsg]   = useState('');
+  const [saveMsg,  setSaveMsg]  = useState('');
+  const [preview,  setPreview]  = useState(null);
+  const [previewState, setPreviewState] = useState('idle'); /* idle | loading | ok | stale | error */
+  const previewSeq = useRef(0);
+
+  /* Auto-preview whenever the inputs that affect the timetable change. This
+     doubles as validation: it's what proves a coordinate actually resolves to
+     prayer times before Save writes it to synced state (and to every other
+     device). Offsets are applied locally, so they never trigger a refetch. */
+  useEffect(()=>{
+    const la=parseFloat(lat), lo=parseFloat(lng);
+    if (isNaN(la) || isNaN(lo)) { setPreview(null); setPreviewState('idle'); return; }
+    const seq = ++previewSeq.current;
+    setPreviewState('loading');
+    (async () => {
+      try {
+        const { days, source } = await loadSalahMonth(todayKey(), { lat:la, lng:lo, method, asr });
+        if (seq !== previewSeq.current) return;
+        setPreview(days);
+        setPreviewState(source === 'stale' ? 'stale' : 'ok');
+      } catch {
+        if (seq !== previewSeq.current) return;
+        setPreview(null); setPreviewState('error');
+      }
+    })();
+  },[lat,lng,method,asr]);
+
+  /* Re-derived rather than refetched, so nudging an offset is instant. */
+  const previewTimes = useMemo(
+    () => preview ? salahDayFrom(preview, todayKey(), { offsets }) : null,
+    [preview, offsets],
+  );
+
+  const detectLocation = () => {
+    if (!navigator.geolocation){setLocMsg('✗ Geolocation not supported');return;}
+    setLocMsg('Detecting location…');
+    navigator.geolocation.getCurrentPosition(
+      pos=>{setLat(pos.coords.latitude.toFixed(6));setLng(pos.coords.longitude.toFixed(6));setLocMsg('✓ Location detected');},
+      err=>{setLocMsg('✗ '+(err?.code===1?'Location blocked — enter coordinates manually':err.message));},
+      {timeout:10000, maximumAge:5*60000}
+    );
+  };
+
+  const setOffset = (p, v) => {
+    const n = Number(v);
+    setOffsets(o => ({ ...o, [p]: Number.isFinite(n) ? Math.max(-SALAH_OFFSET_LIMIT, Math.min(SALAH_OFFSET_LIMIT, Math.round(n))) : 0 }));
+  };
+
+  const save = () => {
+    const la=parseFloat(lat), lo=parseFloat(lng);
+    if (enabled) {
+      if (isNaN(la)||isNaN(lo)) { setLocMsg('✗ Enter valid latitude and longitude first'); return; }
+      if (Math.abs(la)>90 || Math.abs(lo)>180) { setLocMsg('✗ Coordinates out of range'); return; }
+      /* Don't commit a location that hasn't produced a timetable — it would be
+         pushed to every device and to the notification schedule before anyone
+         knew whether it works. */
+      if (previewState==='error') { setLocMsg('✗ No prayer times for those coordinates — check them and retry'); return; }
+      if (previewState==='loading') { setLocMsg('Still checking those coordinates…'); return; }
+    }
+    update('salah',{enabled, notify, lat:isNaN(la)?null:la, lng:isNaN(lo)?null:lo, method, asr, prayers, offsets});
+    setSaveMsg('✓ Saved');
+    setTimeout(()=>setSaveMsg(''), 2000);
+  };
+
+  const togBtn = active => ({
+    flex:1, padding:'7px 8px', borderRadius:7, fontSize:12, fontWeight:600,
+    cursor:'pointer', border:'1px solid', transition:'all 110ms',
+    background:active?'var(--accent)':'transparent',
+    borderColor:active?'var(--accent)':'var(--border)',
+    color:active?'#fff':'var(--text-secondary)',
+  });
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:18,maxWidth:560}}>
+      <div style={{fontSize:12,color:'var(--text-secondary)'}}>Automatic salah times in your calendar &amp; Today view.</div>
+
+      {/* enable toggle */}
+          <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12}}>
+            <div>
+              <div style={{fontSize:14,fontWeight:600,color:'var(--text-primary)'}}>Show prayer times</div>
+              <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:2}}>Displays salah times in the calendar day panel and Today view</div>
+            </div>
+            <button type="button" onClick={()=>setEnabled(v=>!v)}
+              style={{width:42,height:24,borderRadius:12,border:'none',cursor:'pointer',transition:'background 150ms',background:enabled?'var(--success)':'var(--border-strong)',position:'relative',flexShrink:0}}>
+              <span style={{position:'absolute',top:3,left:enabled?21:3,width:18,height:18,borderRadius:9,background:'#fff',transition:'left 150ms'}}/>
+            </button>
+          </div>
+
+          {enabled && (<>
+            {/* prayer-time notifications — saves at once, independent of the Save button */}
+            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12}}>
+              <div>
+                <div style={{fontSize:14,fontWeight:600,color:'var(--text-primary)'}}>Prayer-time notifications</div>
+                <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:2}}>{notify ? 'Alerts at each prayer time, and 15 and 5 minutes before' : 'Off — times still show in the calendar and Today view'}</div>
+              </div>
+              <button type="button" data-testid="salah-notify" aria-pressed={notify} onClick={()=>{ const v=!notify; setNotify(v); update('salah',{...(state.salah||{}), notify:v}); }}
+                style={{width:42,height:24,borderRadius:12,border:'none',cursor:'pointer',transition:'background 150ms',background:notify?'var(--success)':'var(--border-strong)',position:'relative',flexShrink:0}}>
+                <span style={{position:'absolute',top:3,left:notify?21:3,width:18,height:18,borderRadius:9,background:'#fff',transition:'left 150ms'}}/>
+              </button>
+            </div>
+
+            {/* location */}
+            <div>
+              <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:8}}>Location</label>
+              <button type="button" onClick={detectLocation}
+                style={{width:'100%',marginBottom:10,background:'rgba(99,91,255,.08)',border:'1px solid rgba(99,91,255,.25)',borderRadius:8,color:'#a09cf7',fontSize:12,fontWeight:600,padding:'8px 14px',cursor:'pointer',display:'flex',alignItems:'center',gap:8,justifyContent:'center',fontFamily:'Manrope,sans-serif',transition:'all 120ms'}}
+                onMouseEnter={e=>{e.currentTarget.style.background='rgba(99,91,255,.15)';}}
+                onMouseLeave={e=>{e.currentTarget.style.background='rgba(99,91,255,.08)';}}>
+                <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <circle cx="12" cy="10" r="3"/><path d="M12 2a8 8 0 0 1 8 8c0 5.25-8 13-8 13S4 15.25 4 10a8 8 0 0 1 8-8z"/>
+                </svg>
+                Use my current location
+              </button>
+              <div style={{display:'flex',gap:10}}>
+                <div style={{flex:1}}>
+                  <label style={{fontSize:11,color:'var(--text-muted)',display:'block',marginBottom:4}}>Latitude</label>
+                  <input className="input" type="number" step="any" value={lat} onChange={e=>setLat(e.target.value)} placeholder="51.5074"/>
+                </div>
+                <div style={{flex:1}}>
+                  <label style={{fontSize:11,color:'var(--text-muted)',display:'block',marginBottom:4}}>Longitude</label>
+                  <input className="input" type="number" step="any" value={lng} onChange={e=>setLng(e.target.value)} placeholder="-0.1278"/>
+                </div>
+              </div>
+              {locMsg && <div style={{fontSize:11,marginTop:6,color:locMsg.startsWith('✓')?'var(--success)':locMsg.startsWith('✗')?'var(--danger)':'var(--warning)'}}>{locMsg}</div>}
+            </div>
+
+            {/* calculation method */}
+            <div>
+              <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:8}}>Calculation Method</label>
+              <select value={method} onChange={e=>setMethod(e.target.value)}
+                style={{width:'100%',background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:8,color:'var(--text-primary)',fontSize:13,padding:'8px 10px',fontFamily:'Manrope,sans-serif',cursor:'pointer',outline:'none'}}>
+                {Object.entries(SALAH_METHODS).map(([k,v])=>(
+                  <option key={k} value={k}>{v.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* asr juristic method */}
+            <div>
+              <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:8}}>Asr Juristic Method</label>
+              <div style={{display:'flex',gap:6}}>
+                {[['standard','Standard (Shafi / Maliki / Hanbali)'],['hanafi','Hanafi']].map(([v,l])=>(
+                  <button type="button" key={v} onClick={()=>setAsr(v)} style={togBtn(asr===v)}>{l}</button>
+                ))}
+              </div>
+            </div>
+
+            {/* which prayers to show */}
+            <div>
+              <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:8}}>Prayers to display</label>
+              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}}>
+                {PRAYER_NAMES.map(p=>(
+                  <label key={p} style={{display:'flex',alignItems:'center',gap:8,padding:'7px 10px',background:'var(--bg-surface)',borderRadius:7,cursor:'pointer',border:`1px solid ${prayers[p]?'rgba(129,140,248,.3)':'var(--border)'}`,transition:'border-color 120ms'}}>
+                    <input type="checkbox" checked={!!prayers[p]} onChange={e=>setPrayers({...prayers,[p]:e.target.checked})}
+                      style={{accentColor:'var(--accent)',width:13,height:13,flexShrink:0}}/>
+                    <span style={{fontSize:12,color:prayers[p]?'var(--text-primary)':'var(--text-secondary)'}}>{PRAYER_LABELS[p]}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* per-prayer offsets — e.g. a jama'ah that starts a few minutes late */}
+            <div>
+              <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:4}}>Adjustments</label>
+              <div style={{fontSize:11,color:'var(--text-muted)',marginBottom:8}}>Minutes to shift each prayer — for a jama'ah that starts after the calculated time.</div>
+              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}}>
+                {PRAYER_NAMES.filter(p=>prayers[p]).map(p=>(
+                  <div key={p} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 10px',background:'var(--bg-surface)',borderRadius:7,border:'1px solid var(--border)'}}>
+                    <span style={{fontSize:12,color:'var(--text-tertiary)',flex:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{PRAYER_LABELS[p]}</span>
+                    <input type="number" step="1" min={-SALAH_OFFSET_LIMIT} max={SALAH_OFFSET_LIMIT}
+                      value={offsets[p] ?? 0} onChange={e=>setOffset(p, e.target.value)}
+                      style={{width:52,background:'var(--bg-base)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--text-primary)',fontSize:12,padding:'3px 6px',fontFamily:'"JetBrains Mono",monospace',outline:'none',textAlign:'right'}}/>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* live preview — also the check that these coordinates actually work */}
+            <div style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:10,padding:'14px 16px'}}>
+              <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:10}}>
+                <div style={{fontSize:10,fontWeight:700,letterSpacing:'.08em',color:'var(--warning)',textTransform:'uppercase'}}>
+                  Today's times (preview)
+                </div>
+                {previewState==='loading' && <span style={{fontSize:10,color:'var(--text-muted)'}}>checking…</span>}
+                {previewState==='stale'   && <span style={{fontSize:10,color:'var(--warning)'}}>offline · cached</span>}
+              </div>
+              {previewState==='idle' && <div style={{fontSize:12,color:'var(--text-muted)'}}>Set a location to preview.</div>}
+              {previewState==='error' && <div style={{fontSize:12,color:'var(--danger)'}}>Couldn't load prayer times for those coordinates.</div>}
+              {previewTimes && PRAYER_NAMES.filter(p=>prayers[p]).map(p=>(
+                <div key={p} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'4px 0',borderBottom:'1px solid #1f1f2415'}}>
+                  <span style={{fontSize:12,color:'var(--text-tertiary)'}}>
+                    {PRAYER_LABELS[p]}
+                    {offsets[p] ? <span style={{color:'var(--text-muted)',marginLeft:6}}>{offsets[p]>0?`+${offsets[p]}`:offsets[p]}m</span> : null}
+                  </span>
+                  <span style={{fontSize:12,fontWeight:600,color:'var(--text-primary)',fontFamily:'"JetBrains Mono",monospace'}}>{previewTimes[p]}</span>
+                </div>
+              ))}
+            </div>
+          </>)}
+
+      <div style={{display:'flex',gap:10,alignItems:'center',justifyContent:'flex-end',paddingTop:4}}>
+        {saveMsg && <span style={{fontSize:12,color:'var(--success)'}}>{saveMsg}</span>}
+        <button type="button" className="btn-primary" onClick={save}>Save</button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Background image picker (Admin → Appearance tab) ── */
+function UnsplashCredit({ attribution }) {
+  if (!attribution?.name) return null;
+  const utm = 'utm_source=folio&utm_medium=referral';
+  const profile = safeHttpUrl(attribution.profileUrl);
+  return (
+    <div style={{position:'fixed',bottom:10,right:12,zIndex:40,fontSize:11,color:'rgba(255,255,255,.75)',textShadow:'0 1px 3px rgba(0,0,0,.6)',fontFamily:'Manrope,sans-serif'}}>
+      Photo by{' '}
+      {profile
+        ? <a href={`${profile}?${utm}`} target="_blank" rel="noopener noreferrer" style={{color:'inherit',fontWeight:600}}>{attribution.name}</a>
+        : <span style={{fontWeight:600}}>{attribution.name}</span>}
+      {' '}on{' '}
+      <a href={`https://unsplash.com/?${utm}`} target="_blank" rel="noopener noreferrer" style={{color:'inherit',fontWeight:600}}>Unsplash</a>
+    </div>
+  );
+}
+
+function BackgroundSection({ background, onChange }) {
+  const [urlInput, setUrlInput] = useState(background?.source==='url' ? background.url : '');
+  const [query, setQuery]       = useState('');
+  const [results, setResults]   = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchMsg, setSearchMsg] = useState(null);
+
+  const applyUrl = () => {
+    const url = urlInput.trim();
+    if (!url) return;
+    onChange({ url, source:'url', attribution:null });
+  };
+  const runSearch = async e => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    if (!Sync.configured()) { setSearchMsg('Set up sync first — the Unsplash proxy uses the same token.'); return; }
+    setSearching(true); setSearchMsg(null);
+    try {
+      const r = await fetch(`/api/unsplash?q=${encodeURIComponent(query.trim())}`, {
+        headers: { Authorization: `Bearer ${Sync.getToken()}` },
+      });
+      const data = await r.json();
+      if (data.error === 'not_configured') { setSearchMsg('Add an Unsplash key to enable search — pasting a link still works.'); setResults([]); }
+      else if (data.error) { setSearchMsg('Search failed — try again.'); setResults([]); }
+      else { setResults(data.results || []); if (!data.results?.length) setSearchMsg('No results.'); }
+    } catch { setSearchMsg('Search failed — try again.'); }
+    setSearching(false);
+  };
+  const pickResult = r => {
+    onChange({ url:r.fullUrl, source:'unsplash', attribution:r.photographer });
+    if (r.downloadLocation && Sync.configured()) {
+      fetch('/api/unsplash', {
+        method:'POST',
+        headers: { Authorization:`Bearer ${Sync.getToken()}`, 'Content-Type':'application/json' },
+        body: JSON.stringify({ downloadLocation:r.downloadLocation }),
+      }).catch(()=>{});
+    }
+  };
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:16}}>
+      {/* paste a link */}
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:8}}>Paste a link</div>
+        <div style={{display:'flex',gap:8}}>
+          <input value={urlInput} onChange={e=>setUrlInput(e.target.value)} placeholder="https://images.unsplash.com/… or a .gif link"
+            className="input" style={{flex:1}}/>
+          <button className="btn-primary" onClick={applyUrl}>Apply</button>
+        </div>
+      </div>
+
+      {/* unsplash search */}
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:8}}>Search Unsplash</div>
+        <form onSubmit={runSearch} style={{display:'flex',gap:8,marginBottom:10}}>
+          <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="cozy cafe, forest, rain…" className="input" style={{flex:1}}/>
+          <button className="btn-ghost" type="submit" disabled={searching}>{searching?'Searching…':'Search'}</button>
+        </form>
+        {searchMsg && <div style={{fontSize:12,color:'var(--text-secondary)',marginBottom:10}}>{searchMsg}</div>}
+        {results.length > 0 && (
+          <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(90px,1fr))',gap:8,maxHeight:220,overflowY:'auto'}} className="scrollbar">
+            {results.map(r=>(
+              <div key={r.id} onClick={()=>pickResult(r)} title={r.photographer?.name}
+                style={{cursor:'pointer',borderRadius:8,overflow:'hidden',border:'1.5px solid var(--border)',aspectRatio:'1',backgroundImage:cssUrl(r.thumbUrl)||'none',backgroundSize:'cover',backgroundPosition:'center',transition:'border-color 120ms'}}
+                onMouseEnter={e=>e.currentTarget.style.borderColor='var(--accent)'}
+                onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}/>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {background?.url && (
+        <button className="btn-ghost" onClick={()=>onChange(null)} style={{alignSelf:'flex-start'}}>Remove background</button>
+      )}
+    </div>
+  );
+}
+
+/* ── BannerPickerModal — cover picker for section banners, mirrors BackgroundSection ── */
+function BannerPickerModal({ sectionId, banner, onChange, onClose }) {
+  const [urlInput, setUrlInput]   = useState(banner?.type==='image' ? banner.url : '');
+  const [query, setQuery]         = useState('');
+  const [results, setResults]     = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchMsg, setSearchMsg] = useState(null);
+
+  const applyUrl = () => {
+    const url = urlInput.trim();
+    if (!url) return;
+    onChange({ type:'image', url, source:'url', attribution:null, positionY:50 });
+  };
+  const runSearch = async e => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    if (!Sync.configured()) { setSearchMsg('Set up sync first — the Unsplash proxy uses the same token.'); return; }
+    setSearching(true); setSearchMsg(null);
+    try {
+      const r = await fetch(`/api/unsplash?q=${encodeURIComponent(query.trim())}`, {
+        headers: { Authorization: `Bearer ${Sync.getToken()}` },
+      });
+      const data = await r.json();
+      if (data.error === 'not_configured') { setSearchMsg('Add an Unsplash key to enable search — pasting a link still works.'); setResults([]); }
+      else if (data.error) { setSearchMsg('Search failed — try again.'); setResults([]); }
+      else { setResults(data.results || []); if (!data.results?.length) setSearchMsg('No results.'); }
+    } catch { setSearchMsg('Search failed — try again.'); }
+    setSearching(false);
+  };
+  const pickResult = r => {
+    onChange({ type:'image', url:r.fullUrl, source:'unsplash', attribution:r.photographer, positionY:50 });
+    if (r.downloadLocation && Sync.configured()) {
+      fetch('/api/unsplash', {
+        method:'POST',
+        headers: { Authorization:`Bearer ${Sync.getToken()}`, 'Content-Type':'application/json' },
+        body: JSON.stringify({ downloadLocation:r.downloadLocation }),
+      }).catch(()=>{});
+    }
+  };
+
+  return (
+    <div className="modal-bg" onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+      <div className="modal fadeUp" style={{maxHeight:'90vh',overflowY:'auto',width:480,maxWidth:'95vw'}}>
+        <div style={{padding:'20px 24px',borderBottom:'1px solid var(--border)',display:'flex',justifyContent:'space-between',alignItems:'center',position:'sticky',top:0,background:'var(--modal-bg)',zIndex:1}}>
+          <div style={{fontFamily:'Fraunces,serif',fontSize:17,fontWeight:600}}>Change cover — {SECTION_LABELS[sectionId]||sectionId}</div>
+          <button onClick={onClose} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:20,lineHeight:1}}>×</button>
+        </div>
+
+        <div style={{padding:'20px 24px',display:'flex',flexDirection:'column',gap:18}}>
+          <div>
+            <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:8}}>Gradients</div>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:8}}>
+              {BANNER_GRADIENTS.map((g,i)=>(
+                <div key={i} onClick={()=>onChange({type:'gradient',value:g})} title="Use this gradient"
+                  style={{aspectRatio:'1',borderRadius:8,cursor:'pointer',background:g,border:banner?.type==='gradient'&&banner.value===g?'2px solid var(--accent)':'2px solid transparent',transition:'border-color 120ms'}}/>
+              ))}
+            </div>
+          </div>
+
+          <div className="divider"/>
+
+          <div>
+            <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:8}}>Paste a link</div>
+            <div style={{display:'flex',gap:8}}>
+              <input value={urlInput} onChange={e=>setUrlInput(e.target.value)} placeholder="https://images.unsplash.com/… or a .gif link"
+                className="input" style={{flex:1}}/>
+              <button className="btn-primary" onClick={applyUrl}>Apply</button>
+            </div>
+          </div>
+
+          <div>
+            <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:8}}>Search Unsplash</div>
+            <form onSubmit={runSearch} style={{display:'flex',gap:8,marginBottom:10}}>
+              <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="mountains, minimal, coffee…" className="input" style={{flex:1}}/>
+              <button className="btn-ghost" type="submit" disabled={searching}>{searching?'Searching…':'Search'}</button>
+            </form>
+            {searchMsg && <div style={{fontSize:12,color:'var(--text-secondary)',marginBottom:10}}>{searchMsg}</div>}
+            {results.length > 0 && (
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(90px,1fr))',gap:8,maxHeight:220,overflowY:'auto'}} className="scrollbar">
+                {results.map(r=>(
+                  <div key={r.id} onClick={()=>pickResult(r)} title={r.photographer?.name}
+                    style={{cursor:'pointer',borderRadius:8,overflow:'hidden',border:'1.5px solid var(--border)',aspectRatio:'16/10',backgroundImage:cssUrl(r.thumbUrl)||'none',backgroundSize:'cover',backgroundPosition:'center',transition:'border-color 120ms'}}
+                    onMouseEnter={e=>e.currentTarget.style.borderColor='var(--accent)'}
+                    onMouseLeave={e=>e.currentTarget.style.borderColor='var(--border)'}/>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {banner && (
+            <button className="btn-ghost" onClick={()=>onChange(null)} style={{alignSelf:'flex-start'}}>Remove cover</button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── SectionBanner — Notion-style cover banner shown above each main nav section ── */
+function SectionBanner({ sectionId, banner, onChange, isMobile }) {
+  const [hover, setHover]                 = useState(false); /* "Add cover" affordance only — no banner set yet */
+  const [active, setActive]               = useState(false); /* edit controls for an existing banner — shown only after a click/tap */
+  const [pickerOpen, setPickerOpen]       = useState(false);
+  const [repositioning, setRepositioning] = useState(false);
+  const [dragY, setDragY]                 = useState(banner?.positionY ?? 50);
+  const dragRef = useRef(null);
+
+  useEffect(() => { setDragY(banner?.positionY ?? 50); setRepositioning(false); setHover(false); setActive(false); }, [sectionId]);
+
+  /* Clicking anywhere outside the banner closes the edit controls again —
+     otherwise clicking once and then working elsewhere on the page leaves
+     Reposition/Change cover/Remove sitting there indefinitely. Suspended while
+     repositioning or the picker modal is open so those flows aren't cut short. */
+  useEffect(() => {
+    if (!active || repositioning || pickerOpen) return;
+    const onDocPointerDown = e => {
+      if (dragRef.current && !dragRef.current.contains(e.target)) setActive(false);
+    };
+    document.addEventListener('mousedown', onDocPointerDown);
+    document.addEventListener('touchstart', onDocPointerDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocPointerDown);
+      document.removeEventListener('touchstart', onDocPointerDown);
+    };
+  }, [active, repositioning, pickerOpen]);
+
+  const pillBtn = { background:'rgba(0,0,0,.55)', color:'#fff', border:'none', borderRadius:6, padding:'6px 10px', fontSize:12, cursor:'pointer', display:'flex', alignItems:'center', gap:5, backdropFilter:'blur(4px)', fontFamily:'Manrope,sans-serif' };
+
+  const startDrag = e => {
+    if (!repositioning || banner?.type !== 'image' || banner?.fit === 'contain') return;
+    e.preventDefault();
+    const rectH = dragRef.current.offsetHeight;
+    const startY = e.clientY;
+    const startPos = dragY;
+    const onMove = mv => {
+      const deltaPct = ((mv.clientY - startY) / rectH) * 100;
+      setDragY(Math.max(0, Math.min(100, startPos - deltaPct)));
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  };
+
+  const closeAndChange = v => { onChange(v); setPickerOpen(false); };
+
+  if (!banner) {
+    return (
+      <div style={{height:isMobile?30:38,flexShrink:0,display:'flex',alignItems:'center',padding:isMobile?'0 16px':'0 36px'}}
+        onMouseEnter={()=>setHover(true)} onMouseLeave={()=>setHover(false)}>
+        <button onClick={()=>setPickerOpen(true)}
+          style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:6,color:'var(--text-secondary)',fontSize:12,padding:'5px 10px',cursor:'pointer',display:'flex',alignItems:'center',gap:5,opacity:(hover||isMobile)?1:0,transition:'opacity 120ms',fontFamily:'Manrope,sans-serif'}}>
+          <span style={{width:13,height:13,display:'flex'}}>{Ic.img}</span> Add cover
+        </button>
+        {pickerOpen && <BannerPickerModal sectionId={sectionId} banner={banner} onChange={closeAndChange} onClose={()=>setPickerOpen(false)}/>}
+      </div>
+    );
+  }
+
+  const isImage = banner.type === 'image';
+  const isFit   = isImage && banner.fit === 'contain'; /* whole photo visible, no crop — see the blurred backdrop below */
+
+  return (
+    <div ref={dragRef} onMouseDown={startDrag} onClick={()=>{ if (!repositioning) setActive(true); }}
+      style={{
+        position:'relative', height:isMobile?120:200, flexShrink:0, overflow:'hidden',
+        backgroundImage: banner.type==='gradient' ? banner.value : undefined,
+        backgroundSize:'cover', backgroundRepeat:'no-repeat', backgroundPosition:'center',
+        cursor: repositioning ? 'grab' : 'default',
+      }}>
+      {isImage && (isFit ? (<>
+        {/* Most photos aren't nearly as wide as this banner, so showing the
+            whole image (object-fit: contain) leaves gaps on the sides or top
+            and bottom — and object-fit: contain / background-size: cover both
+            resize with the container automatically, so this holds up whether
+            the banner is the short mobile strip, a desktop one with the
+            sidebar open or collapsed, or anything in between; only the blur
+            radius is a fixed pixel value, so that's scaled down on the
+            shorter mobile banner to avoid over-smearing it.
+            Filling the gaps with a blurred, dimmed copy of the same photo
+            reads as intentional rather than empty — same trick as Spotify/
+            Apple Music "now playing" backgrounds. Oversized well beyond the
+            blur radius and clipped by the container's overflow:hidden so the
+            blur's soft edge never peeks into view. */}
+        <div style={{position:'absolute', inset:-40, backgroundImage:cssUrl(banner.url)||'none', backgroundSize:'cover', backgroundRepeat:'no-repeat', backgroundPosition:'center', filter:`blur(${isMobile?16:28}px) brightness(0.55)`}}/>
+        <img src={safeImageSrc(banner.url) || undefined} alt="" style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'contain', objectPosition:'center'}}/>
+      </>) : (
+        <div style={{position:'absolute', inset:0, backgroundImage:cssUrl(banner.url)||'none', backgroundSize:'cover', backgroundRepeat:'no-repeat', backgroundPosition:`center ${repositioning?dragY:(banner.positionY??50)}%`}}/>
+      ))}
+      {active && !repositioning && (
+        /* Icon-only on mobile: this row can hold up to four buttons now, and
+           text labels alongside icons don't reliably fit a narrow phone
+           screen. Desktop keeps the labels since there's usually room —
+           but "desktop" here just means isMobile is false, a single fixed
+           breakpoint that says nothing about actual window width. A snapped/
+           split-screen desktop window narrower than that breakpoint's typical
+           layout still hits this branch with full labels, so flex-wrap plus a
+           maxWidth tied to the container (not a guessed pixel figure) lets the
+           row fold onto a second line instead of overflowing off the banner
+           at sizes this component has no other way to detect. */
+        <div style={{position:'absolute',right:isMobile?12:20,bottom:12,display:'flex',flexWrap:'wrap',justifyContent:'flex-end',rowGap:4,columnGap:isMobile?4:6,maxWidth:`calc(100% - ${isMobile?24:40}px)`}}>
+          {isImage && !isFit && (
+            <button onClick={()=>setRepositioning(true)} style={pillBtn} title="Reposition">
+              <span style={{width:12,height:12,display:'flex'}}>{Ic.move}</span> {!isMobile && 'Reposition'}
+            </button>
+          )}
+          {isImage && (
+            <button onClick={()=>onChange({...banner, fit: isFit ? undefined : 'contain'})} style={pillBtn}
+              title={isFit ? 'Crop the photo to fill the banner' : 'Show the whole photo — fills the gaps with a blurred backdrop'}>
+              <span style={{width:12,height:12,display:'flex'}}>{Ic.fit}</span> {!isMobile && (isFit ? 'Fill banner' : 'Fit whole image')}
+            </button>
+          )}
+          <button onClick={()=>setPickerOpen(true)} style={pillBtn} title="Change cover">
+            <span style={{width:12,height:12,display:'flex'}}>{Ic.img}</span> {!isMobile && 'Change cover'}
+          </button>
+          <button onClick={()=>onChange(null)} style={pillBtn} title="Remove cover">
+            <span style={{width:12,height:12,display:'flex'}}>{Ic.x}</span>
+          </button>
+        </div>
+      )}
+      {repositioning && (
+        <div style={{position:'absolute',left:'50%',bottom:12,transform:'translateX(-50%)',display:'flex',gap:8}}>
+          <button onClick={()=>{setDragY(banner.positionY??50);setRepositioning(false);}} style={pillBtn}>Cancel</button>
+          <button onClick={()=>{onChange({...banner,positionY:dragY});setRepositioning(false);}} style={{...pillBtn,background:'var(--accent)'}}>Save position</button>
+        </div>
+      )}
+      {banner.source==='unsplash' && banner.attribution?.name && !repositioning && (
+        <div style={{position:'absolute',left:isMobile?12:20,bottom:12,fontSize:10.5,color:'rgba(255,255,255,.8)',textShadow:'0 1px 3px rgba(0,0,0,.6)',fontFamily:'Manrope,sans-serif'}}>
+          Photo by {banner.attribution.name} on Unsplash
+        </div>
+      )}
+      {pickerOpen && <BannerPickerModal sectionId={sectionId} banner={banner} onChange={closeAndChange} onClose={()=>setPickerOpen(false)}/>}
+    </div>
+  );
+}
+
+/* ── AppearanceSettings (Admin → Appearance tab) ── */
+/* Live preview of the clarity setting: the same glass tokens the app uses,
+   over a busy backdrop so the difference is actually visible. */
+function GlassSetting({ value, onChange }) {
+  return (
+    <div>
+      <div style={{position:'relative',height:96,borderRadius:'var(--r-lg)',overflow:'hidden',marginBottom:12,border:'1px solid var(--border)',
+        background:'linear-gradient(120deg,#6366f1 0%,#ec4899 38%,#f59e0b 68%,#10b981 100%)'}}>
+        {[8,22,40,58,76].map((l,i)=>(
+          <span key={i} style={{position:'absolute',top:i%2?58:10,left:`${l}%`,width:34,height:34,borderRadius:99,background:'rgba(255,255,255,.55)'}}/>
+        ))}
+        <div style={{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',display:'flex',alignItems:'center',gap:10,
+          padding:'9px 16px',borderRadius:'var(--r-pill)',background:'var(--vibrancy)',WebkitBackdropFilter:'var(--glass-blur)',backdropFilter:'var(--glass-blur)',
+          border:'1px solid var(--glass-border)',boxShadow:'var(--shadow-3)',fontSize:13,fontWeight:600,whiteSpace:'nowrap'}}>
+          <span style={{width:9,height:9,borderRadius:99,background:'var(--accent)'}}/>Liquid Glass
+        </div>
+      </div>
+      <input type="range" min="0" max="100" step="1" value={value} className="glass-slider" aria-label="Glass clarity"
+        style={{'--pct':`${value}%`}} onChange={e=>onChange(+e.target.value)}/>
+      <div style={{display:'flex',justifyContent:'space-between',fontSize:11.5,color:'var(--text-muted)',marginTop:2}}>
+        <span>Ultra Clear</span><span>Tinted</span>
+      </div>
+      <div style={{fontSize:12,color:'var(--text-secondary)',marginTop:8,lineHeight:1.5}}>
+        Controls menus, dialogs, popovers and the tab bar. If your device is set to Reduce Transparency or Increase Contrast, that takes priority.
+      </div>
+    </div>
+  );
+}
+
+function AppearanceSettings({ theme, onChangeTheme, glass, onChangeGlass, background, onChangeBackground }) {
+  const cafeUI = useContext(CafeCtx);
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:22,maxWidth:640}}>
+      <div style={{fontSize:12,color:'var(--text-secondary)'}}>Applies to this device only — not synced.</div>
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Theme</div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))',gap:12}}>
+          {Object.entries(THEMES).map(([id,t])=>(
+            <div key={id} onClick={()=>onChangeTheme(id)}
+              style={{cursor:'pointer',borderRadius:12,border:`1.5px solid ${theme===id?'var(--accent)':'var(--border)'}`,overflow:'hidden',transition:'border-color 120ms'}}>
+              <div style={{display:'flex',height:56}}>
+                {t.swatch.map((c,i)=>(<div key={i} style={{flex:1,background:c}}/>))}
+              </div>
+              <div style={{padding:'8px 10px',display:'flex',alignItems:'center',justifyContent:'space-between',background:'var(--bg-surface)'}}>
+                <span style={{fontSize:12.5,fontWeight:600,color:'var(--text-primary)'}}>{t.label}</span>
+                {theme===id && <span style={{color:'var(--accent)',fontSize:13}}>✓</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+        {theme==='cafe' && (
+          <div style={{fontSize:12,color:'var(--text-secondary)',marginTop:10,lineHeight:1.5}}>
+            Each section has its own scene, and one card style runs through them all — change them with the Ambience button at the top of any page.
+          </div>
+        )}
+      </div>
+
+      <div className="divider"/>
+
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Glass</div>
+        <GlassSetting value={glass} onChange={onChangeGlass}/>
+      </div>
+
+      <div className="divider"/>
+
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Background</div>
+        {theme==='cafe' ? (
+          <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+            <div style={{fontSize:12.5,color:'var(--text-secondary)',lineHeight:1.5,flex:'1 1 260px'}}>
+              In Study Café, each section's scene takes the place of the background image (and the cover banners). Switch theme to use them again.
+            </div>
+            {cafeUI && <button type="button" className="btn-ghost" onClick={cafeUI.openAmbience}>Open Ambience</button>}
+          </div>
+        ) : (
+          <BackgroundSection background={background} onChange={onChangeBackground}/>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── SyncSettings (Admin → Sync tab) ── */
+function SyncSettings({ onConnected, onSync, syncStatus }) {
+  const [token, setToken] = useState(Sync.getToken() || '');
+  const [status, setStatus] = useState('');
+
+  const save = async e => {
+    e.preventDefault();
+    const t = token.trim();
+    if (!t) { Sync.setToken(null); setStatus('cleared'); return; }
+    Sync.setToken(t);
+    setStatus('testing…');
+    try {
+      const remote = await Sync.load();
+      setStatus('✓ Connected!');
+      onConnected && onConnected(remote);
+    } catch(err) {
+      if (err.message === 'UNAUTHORIZED') {
+        const health = await fetch('/api/health').then(r => r.json()).catch(() => ({}));
+        setStatus(!health.sync_configured
+          ? '✗ Server SYNC_TOKEN not set — add it in Cloudflare Pages → Settings → Environment variables (Production)'
+          : '✗ Wrong token — must match SYNC_TOKEN exactly');
+      } else if (err.message === 'HTTP_413') {
+        setStatus('✗ Data too large to sync (over 5 MB)');
+      } else if (err.message.startsWith('HTTP_5')) {
+        setStatus('✗ Server error — check D1 binding in Cloudflare Pages');
+      } else {
+        setStatus('✗ Could not reach API');
+      }
+    }
+  };
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:18,maxWidth:520}}>
+      <div style={{fontSize:12,color:'var(--text-secondary)'}}>Connect to Cloudflare D1 for cross-device sync.</div>
+
+      {Sync.configured() && onSync && (
+        <div style={{padding:'12px 14px',background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:8,display:'flex',alignItems:'center',justifyContent:'space-between',gap:10}}>
+          <div style={{fontSize:12}}>
+            <span style={{color:syncStatus==='synced'?'var(--success)':syncStatus==='offline'?'var(--danger)':syncStatus==='unauth'?'var(--warning)':'var(--text-secondary)',fontWeight:600}}>
+              {syncStatus==='synced'?'Synced':syncStatus==='syncing'?'Syncing…':syncStatus==='saving'?'Saving…':syncStatus==='offline'?'Offline':syncStatus==='unauth'?'Auth error':'Connected'}
+            </span>
+            <span style={{color:'var(--text-muted)',marginLeft:6}}>· pull latest from D1</span>
+          </div>
+          <button type="button" onClick={onSync}
+            style={{background:'linear-gradient(135deg,var(--accent),var(--accent-strong))',border:'none',borderRadius:7,color:'#fff',fontSize:12,fontWeight:700,padding:'6px 14px',cursor:'pointer',fontFamily:'Manrope,sans-serif',flexShrink:0,display:'flex',alignItems:'center',gap:6}}>
+            <svg style={{width:11,height:11,animation:(syncStatus==='syncing'||syncStatus==='saving')?'spin 0.8s linear infinite':'none'}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
+            </svg>
+            Sync now
+          </button>
+        </div>
+      )}
+
+      <form onSubmit={save} style={{display:'flex',flexDirection:'column',gap:14}}>
+        <div>
+          <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:6}}>Sync token <span style={{color:'var(--text-muted)'}}>(set as SYNC_TOKEN in Cloudflare Pages env vars)</span></label>
+          <input className="input" type="password" value={token} onChange={e=>setToken(e.target.value)}
+            placeholder="Paste your secret token…"/>
+        </div>
+        {status && (
+          <div style={{fontSize:12,color:status.startsWith('✓')?'var(--success)':status.startsWith('✗')?'var(--danger)':'var(--warning)',wordBreak:'break-word',overflowWrap:'anywhere'}}>{status}</div>
+        )}
+        <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+          {token && <button type="button" className="btn-ghost" onClick={()=>{Sync.setToken(null);setToken('');setStatus('cleared');}}>Disconnect</button>}
+          <button type="submit" className="btn-primary">Save &amp; test</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/* ── NotificationsSettings (Admin → Notifications tab) ──
+   Subscribe control + real diagnostics (what THIS device thinks vs. what the
+   SERVER has on file — they can disagree for weeks with no error, see the
+   GET handler in functions/api/push.js) + a local test notification, plus a
+   view of what's coming up and what's actually fired recently. */
+function NotificationsSettings({ state }) {
+  const [notifPerm, setNotifPerm] = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
+  const [enabling, setEnabling]   = useState(false);
+  const [deviceSub, setDeviceSub] = useState(null);   /* null=checking, false=none, PushSubscription */
+  const [serverInfo, setServerInfo] = useState(null); /* null=checking, false=not registered, {updatedAt,sentToday} */
+  const [pushBusy, setPushBusy]   = useState(false);
+  const [msg, setMsg]             = useState(null);   /* plain string — reconnect and test share one slot */
+  const [upcoming, setUpcoming]   = useState(null);
+  const [history, setHistory]     = useState(null);
+
+  const refreshDeviceStatus = useCallback(async () => {
+    if (notifPerm !== 'granted' || !('serviceWorker' in navigator)) { setDeviceSub(false); return; }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      setDeviceSub(sub || false);
+    } catch { setDeviceSub(false); }
+  }, [notifPerm]);
+
+  useEffect(() => { refreshDeviceStatus(); }, [refreshDeviceStatus]);
+
+  useEffect(() => {
+    if (deviceSub === null) return;
+    if (!deviceSub) { setServerInfo(false); return; }
+    const token = Sync.getToken();
+    if (!token) { setServerInfo(false); return; }
+    (async () => {
+      try {
+        const r = await fetch(`/api/push?id=${encodeURIComponent(deviceSub.endpoint)}`, { headers: { Authorization: `Bearer ${token}` } });
+        const data = await r.json();
+        setServerInfo(data.registered ? data : false);
+      } catch { setServerInfo(false); }
+    })();
+  }, [deviceSub]);
+
+  useEffect(() => {
+    (async () => {
+      if (!state?.meetings) { setUpcoming([]); return; }
+      try {
+        const all = await buildSchedule(state.meetings, state.salah);
+        const now = Date.now();
+        setUpcoming(all.filter(n => n.fireAt > now).sort((a,b) => a.fireAt - b.fireAt).slice(0, 10));
+      } catch { setUpcoming([]); }
+    })();
+  }, [state?.meetings, state?.salah]);
+
+  useEffect(() => { readNotificationLog().then(setHistory); }, []);
+
+  const enableNotifications = async () => {
+    if (!('Notification' in window)) return;
+    setEnabling(true);
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPerm(perm);
+      if (perm === 'granted') {
+        scheduleNotifications(state);
+        await activatePush();
+        await refreshDeviceStatus();
+      }
+    } finally { setEnabling(false); }
+  };
+
+  /* Tear the existing subscription down and build a fresh one. Unsubscribing
+     first matters: if the old subscription is the broken one, re-POSTing it
+     would just re-register the same dead endpoint. */
+  const reconnectPush = async () => {
+    setPushBusy(true); setMsg(null);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const old = await reg.pushManager.getSubscription();
+      if (old) {
+        const token = Sync.getToken();
+        if (token) {
+          fetch('/api/push', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ endpoint: old.endpoint }),
+          }).catch(()=>{});
+        }
+        await old.unsubscribe().catch(()=>{});
+      }
+      const ok = await registerPush();
+      await refreshDeviceStatus();
+      setMsg(ok
+        ? 'Reconnected — this device is registered for background alerts.'
+        : 'Could not reconnect. Check the sync token and notification permission.');
+    } catch (e) {
+      setMsg(e?.message || 'Could not reconnect.');
+    }
+    setPushBusy(false);
+  };
+
+  const sendTestNotification = async () => {
+    setMsg(null);
+    const ok = await showNotificationViaSW('Test notification', 'If you can see this, notifications are working on this device.', 'folio-test');
+    setMsg(ok ? 'Sent — check your notification tray.' : 'Could not show a test notification.');
+  };
+
+  const fmtWhen = ms => new Date(ms).toLocaleString([], { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:22,maxWidth:640}}>
+      {notifPerm !== 'granted' ? (
+        <div style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:10,padding:'14px 16px',display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}>
+          <div>
+            <div style={{fontSize:13,fontWeight:600}}>Notifications are off</div>
+            <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:2}}>Enable them for meeting and prayer-time alerts, even when Folio isn't open.</div>
+          </div>
+          <button className="btn-primary" onClick={enableNotifications} disabled={enabling}>{enabling ? 'Requesting…' : 'Enable notifications'}</button>
+        </div>
+      ) : (
+        <div>
+          <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Status</div>
+          <div style={{display:'flex',flexDirection:'column',gap:8}}>
+            <div style={{display:'flex',alignItems:'center',gap:10,padding:'8px 12px',background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:8}}>
+              <span style={{fontSize:12,color:'var(--text-secondary)',flex:1}}>This device</span>
+              {deviceSub===null && <span style={{fontSize:11,color:'var(--text-muted)'}}>checking…</span>}
+              {deviceSub===false && <span style={{fontSize:11,color:'var(--text-muted)'}}>Not registered</span>}
+              {deviceSub && <span style={{fontSize:11,fontWeight:700,color:'var(--warning)',background:'rgba(245,158,11,0.1)',border:'1px solid rgba(245,158,11,0.3)',borderRadius:4,padding:'2px 8px'}}>ACTIVE</span>}
+            </div>
+            <div style={{display:'flex',alignItems:'center',gap:10,padding:'8px 12px',background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:8,flexWrap:'wrap'}}>
+              <span style={{fontSize:12,color:'var(--text-secondary)',flex:1,minWidth:80}}>Server</span>
+              {serverInfo===null && <span style={{fontSize:11,color:'var(--text-muted)'}}>checking…</span>}
+              {serverInfo===false && <span style={{fontSize:11,color:'var(--text-muted)'}}>Not registered</span>}
+              {serverInfo && (
+                <span style={{fontSize:11,color:'var(--text-secondary)'}}>
+                  Confirmed {fmtWhen(serverInfo.updatedAt)} · {serverInfo.sentToday} sent today
+                </span>
+              )}
+            </div>
+            {/* A push subscription can be silently invalidated by the browser
+                (site data cleared, PWA reinstalled, key rotation) and there's
+                no event for most of these cases — the device just stops
+                receiving. Re-subscribing is the fix. */}
+            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              <button type="button" className="btn-ghost" onClick={reconnectPush} disabled={pushBusy}>{pushBusy ? 'Reconnecting…' : 'Reconnect'}</button>
+              <button type="button" className="btn-ghost" onClick={sendTestNotification}>Send test notification</button>
+            </div>
+            {msg && <div data-testid="push-msg" style={{fontSize:11,color:'var(--text-secondary)',padding:'6px 10px',background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:6}}>{msg}</div>}
+          </div>
+        </div>
+      )}
+
+      <div className="divider"/>
+
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Upcoming</div>
+        {!upcoming?.length ? (
+          <div style={{fontSize:12,color:'var(--text-muted)'}}>Nothing scheduled in the next 14 days.</div>
+        ) : (
+          <div style={{display:'flex',flexDirection:'column',gap:4}}>
+            {upcoming.map(n=>(
+              <div key={n.id} style={{display:'flex',justifyContent:'space-between',gap:10,padding:'6px 10px',background:'var(--bg-surface)',borderRadius:7,fontSize:12}}>
+                <span style={{color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{n.title}</span>
+                <span style={{color:'var(--text-muted)',flexShrink:0,fontFamily:'"JetBrains Mono",monospace'}}>{fmtWhen(n.fireAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Recently delivered</div>
+        {!history?.length ? (
+          <div style={{fontSize:12,color:'var(--text-muted)'}}>Nothing delivered on this device yet.</div>
+        ) : (
+          <div style={{display:'flex',flexDirection:'column',gap:4}}>
+            {history.map((n,i)=>(
+              <div key={i} style={{display:'flex',justifyContent:'space-between',gap:10,padding:'6px 10px',background:'var(--bg-surface)',borderRadius:7,fontSize:12}}>
+                <span style={{color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{n.title}</span>
+                <span style={{color:'var(--text-muted)',flexShrink:0,fontFamily:'"JetBrains Mono",monospace'}}>{fmtWhen(n.firedAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── DataSettings (Admin → Data tab) ── */
+function DataSettings({ state, hydrate, replaceState }) {
+  const [confirmClear, setConfirmClear] = useState(null); /* 'data' | 'cache' | null */
+  const [pendingImportFile, setPendingImportFile] = useState(null);
+  const [importMsg, setImportMsg] = useState(null);
+  const fileInputRef = useRef(null);
+
+  const exportState = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `folio-backup-${todayKey()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImportFile) return;
+    try {
+      const parsed = JSON.parse(await pendingImportFile.text());
+      replaceState(tombMissing(state, hydrate(parsed)));
+      setImportMsg({ text: 'Backup restored.' });
+    } catch {
+      setImportMsg({ text: "Could not read that file — is it a folio backup JSON?", error: true });
+    }
+    setPendingImportFile(null);
+  };
+
+  const clearLocalData = () => {
+    localStorage.removeItem('folio_v1');
+    window.location.reload();
+  };
+  const clearCacheAndReload = async () => {
+    if (navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+      await Promise.all(regs.map(r => r.unregister()));
+    }
+    const keys = await caches.keys().catch(() => []);
+    await Promise.all(keys.map(k => caches.delete(k)));
+    window.location.reload();
+  };
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:22,maxWidth:560}}>
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Backup</div>
+        <div style={{fontSize:12,color:'var(--text-secondary)',marginBottom:10}}>Download everything as a JSON file, or restore from one.</div>
+        <div style={{display:'flex',flexDirection:'column',gap:8}}>
+          <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+            <button type="button" className="btn-ghost" onClick={exportState}>Export data</button>
+            {!pendingImportFile && (
+              <button type="button" className="btn-ghost" onClick={()=>fileInputRef.current?.click()}>Import data…</button>
+            )}
+            <input ref={fileInputRef} type="file" accept="application/json" style={{display:'none'}}
+              onChange={e=>{ const f=e.target.files?.[0]; e.target.value=''; setImportMsg(null); if (f) setPendingImportFile(f); }}/>
+          </div>
+          {pendingImportFile && (
+            <div style={{display:'flex',gap:6,alignItems:'center'}}>
+              <span style={{fontSize:11,color:'var(--warning)',flex:1}}>Restoring "{pendingImportFile.name}" replaces current data — anything it doesn't have will be deleted on next sync.</span>
+              <button type="button" onClick={()=>setPendingImportFile(null)} className="btn-ghost" style={{fontSize:11,padding:'4px 10px'}}>Cancel</button>
+              <button type="button" onClick={confirmImport}
+                style={{background:'var(--warning)',border:'none',borderRadius:6,color:'var(--bg-app)',fontSize:11,fontWeight:700,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>Confirm restore</button>
+            </div>
+          )}
+          {importMsg && <div style={{fontSize:11,color:importMsg.error?'var(--danger)':'var(--success)'}}>{importMsg.text}</div>}
+        </div>
+      </div>
+
+      <div className="divider"/>
+
+      <div>
+        <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Reset</div>
+        <div style={{fontSize:12,color:'var(--text-secondary)',marginBottom:10}}>Use these if the PWA is showing stale data or won't load correctly.</div>
+        <div style={{display:'flex',flexDirection:'column',gap:8}}>
+          {confirmClear === 'data' ? (
+            <div style={{display:'flex',gap:6,alignItems:'center'}}>
+              <span style={{fontSize:11,color:'var(--warning)',flex:1}}>This will delete local data and reload — sync will pull it back if connected.</span>
+              <button type="button" onClick={()=>setConfirmClear(null)} className="btn-ghost" style={{fontSize:11,padding:'4px 10px'}}>Cancel</button>
+              <button type="button" onClick={clearLocalData}
+                style={{background:'var(--warning)',border:'none',borderRadius:6,color:'var(--bg-app)',fontSize:11,fontWeight:700,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>Confirm</button>
+            </div>
+          ) : (
+            <button type="button" onClick={()=>setConfirmClear('data')}
+              style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:7,color:'var(--text-secondary)',fontSize:12,padding:'7px 12px',cursor:'pointer',textAlign:'left',fontFamily:'Manrope,sans-serif',transition:'all 120ms'}}
+              onMouseEnter={e=>{e.currentTarget.style.borderColor='var(--warning)';e.currentTarget.style.color='var(--warning)'}}
+              onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border-strong)';e.currentTarget.style.color='var(--text-secondary)'}}>
+              Clear local data &amp; reload
+              <span style={{display:'block',fontSize:10,color:'var(--text-muted)',marginTop:1}}>Removes cached app state — re-pulled from D1 on next open</span>
+            </button>
+          )}
+
+          {confirmClear === 'cache' ? (
+            <div style={{display:'flex',gap:6,alignItems:'center'}}>
+              <span style={{fontSize:11,color:'var(--danger)',flex:1}}>This unregisters the service worker and clears all caches. App will reload fresh.</span>
+              <button type="button" onClick={()=>setConfirmClear(null)} className="btn-ghost" style={{fontSize:11,padding:'4px 10px'}}>Cancel</button>
+              <button type="button" onClick={clearCacheAndReload}
+                style={{background:'var(--danger)',border:'none',borderRadius:6,color:'#fff',fontSize:11,fontWeight:700,padding:'4px 10px',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>Confirm</button>
+            </div>
+          ) : (
+            <button type="button" onClick={()=>setConfirmClear('cache')}
+              style={{background:'none',border:'1px solid var(--border-strong)',borderRadius:7,color:'var(--text-secondary)',fontSize:12,padding:'7px 12px',cursor:'pointer',textAlign:'left',fontFamily:'Manrope,sans-serif',transition:'all 120ms'}}
+              onMouseEnter={e=>{e.currentTarget.style.borderColor='var(--danger)';e.currentTarget.style.color='var(--danger)'}}
+              onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border-strong)';e.currentTarget.style.color='var(--text-secondary)'}}>
+              Clear PWA cache &amp; reload
+              <span style={{display:'block',fontSize:10,color:'var(--text-muted)',marginTop:1}}>Unregisters service worker and wipes all cached assets — fixes stale PWA installs</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── floating media panel ───────────────────────────────────────────────────
+   One draggable, resizable window for both kinds of media a note can carry:
+     • YouTube — the official embedded player (IFrame Player API), nothing is
+       downloaded;
+     • audio   — a lecture recording Folio kept, stored as ~4.5-minute
+       segments in R2 and played back as one continuous timeline.
+   It lives at App level, like the Pomodoro widget, so it keeps playing while
+   you move between notes. Position and size are remembered per device. */
+const MEDIA_RECT_KEY = 'folio_media_rect';
+const MEDIA_RATE_KEY = 'folio_media_rate';
+const MEDIA_HEADER_H = 38;
+const MEDIA_AUDIO_H  = 172;
+const openMedia = detail => { try { window.dispatchEvent(new CustomEvent('folio-media', { detail })); } catch {} };
+
+const loadMediaRect = () => {
+  try {
+    const r = JSON.parse(localStorage.getItem(MEDIA_RECT_KEY));
+    if (r && [r.x, r.y, r.w, r.h].every(Number.isFinite)) return r;
+  } catch {}
+  return null;
+};
+
+/* ── YouTube ── */
+let _ytApi = null;
+function ytApi() {
+  if (_ytApi) return _ytApi;
+  _ytApi = new Promise((resolve, reject) => {
+    if (window.YT?.Player) return resolve(window.YT);
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { try { prev?.(); } catch {} resolve(window.YT); };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { _ytApi = null; reject(new Error('Couldn’t load the YouTube player — are you offline?')); };
+    document.head.appendChild(s);
+  });
+  return _ytApi;
+}
+const YT_ERRORS = {
+  2:   'That video link isn’t valid.',
+  5:   'The player hit an error — try again.',
+  100: 'This video was removed or is private.',
+  101: 'The video’s owner doesn’t allow it to play outside YouTube.',
+  150: 'The video’s owner doesn’t allow it to play outside YouTube.',
+  153: 'YouTube couldn’t identify Folio as the page embedding the video.',
+};
+
+function YouTubePlayer({ videoId, seekReq, onTime, interacting, onBlocked }) {
+  const host = useRef(null), player = useRef(null), ready = useRef(false), pending = useRef(null);
+  const blockedRef = useRef(onBlocked);
+  blockedRef.current = onBlocked;
+  const [error, setError]     = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let dead = false, timer = null;
+    ready.current = false; setError(null); setLoading(true);
+    ytApi().then(YT => {
+      if (dead || !host.current) return;
+      const mount = document.createElement('div');
+      host.current.textContent = '';
+      host.current.appendChild(mount);
+      player.current = new YT.Player(mount, {
+        host: 'https://www.youtube-nocookie.com',
+        videoId, width:'100%', height:'100%',
+        /* origin is what YouTube uses to identify the embedding page; without it
+           (or a Referer) it refuses to play (error 153). */
+        playerVars: { playsinline:1, rel:0, modestbranding:1, enablejsapi:1, origin: location.origin },
+        events: {
+          onReady: () => {
+            if (dead) return;
+            ready.current = true; setLoading(false);
+            if (pending.current != null) {
+              const t = pending.current; pending.current = null;
+              try { player.current.seekTo(t, true); player.current.playVideo(); } catch {}
+            }
+            timer = setInterval(() => { try { onTime(player.current.getCurrentTime()); } catch {} }, 500);
+          },
+          onError: e => {
+            if (dead) return;
+            setError(YT_ERRORS[e.data] || `YouTube error ${e.data}`);
+            /* The owner/label blocks embedding. oEmbed says "embeddable" for many such
+               videos (music especially), so the player's own verdict is the one to trust. */
+            if (e.data === 101 || e.data === 150) blockedRef.current?.();
+          },
+        },
+      });
+    }).catch(e => { if (!dead) setError(e.message); });
+    return () => {
+      dead = true; clearInterval(timer);
+      try { player.current?.destroy(); } catch {}
+      player.current = null; ready.current = false;
+    };
+  }, [videoId]);
+
+  useEffect(() => {
+    if (!seekReq) return;
+    if (ready.current && player.current) { try { player.current.seekTo(seekReq.t, true); player.current.playVideo(); } catch {} }
+    else pending.current = seekReq.t;
+  }, [seekReq?.nonce]);
+
+  const cover = { position:'absolute', inset:0, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:10, padding:16, textAlign:'center', fontSize:13 };
+  return (
+    <div style={{position:'relative',width:'100%',aspectRatio:'16 / 9',background:'#000',flexShrink:0,pointerEvents:interacting?'none':'auto'}}>
+      <div ref={host} style={{position:'absolute',inset:0}}/>
+      {loading && !error && <div style={{...cover,color:'rgba(255,255,255,.6)'}}>Loading player…</div>}
+      {error && (
+        <div style={{...cover,color:'#fff',background:'#0b0b0e'}}>
+          <div>{error}</div>
+          <a className="btn-primary" style={{textDecoration:'none'}} target="_blank" rel="noopener noreferrer"
+            href={`https://www.youtube.com/watch?v=${videoId}`}>Open on YouTube ↗</a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── recording playback ──
+   A recording kept earlier is several independent files, so playback is a
+   single <audio> element swapped between parts on a virtual timeline: the
+   slider spans the whole recording, seeks pick the part and offset, and the
+   next part is fetched while the current one plays. Part lengths were measured
+   when it was recorded — a MediaRecorder file has no reliable duration. */
+function AudioRecordingPlayer({ item, seekReq, onTime }) {
+  const parts = item.parts || [];
+  const offsets = useMemo(() => { let a = 0; return parts.map(p => { const o = a; a += p.ms || 0; return o; }); }, [item.id]);
+  const total   = useMemo(() => parts.reduce((s, p) => s + (p.ms || 0), 0), [item.id]);
+  const audio   = useRef(null);
+  const cur     = useRef({ i:-1, token:0, switching:false });
+  const rateRef = useRef(1);
+  const api     = useRef({});
+  const [pos, setPos]         = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr]         = useState(null);
+  const [rate, setRate]       = useState(() => {
+    try { const v = Number(localStorage.getItem(MEDIA_RATE_KEY)); return v >= .5 && v <= 3 ? v : 1; } catch { return 1; }
+  });
+  rateRef.current = rate;
+
+  const partAt = ms => { for (let k = parts.length - 1; k >= 0; k--) if (offsets[k] <= ms) return k; return 0; };
+
+  const loadPart = async (i, atMs, play) => {
+    const a = audio.current;
+    if (!a || !parts[i]) return;
+    const token = ++cur.current.token;
+    cur.current.i = i; cur.current.switching = !!play;
+    setLoading(true); setErr(null);
+    try {
+      const url = await Files.url(parts[i].key);
+      if (token !== cur.current.token) return;
+      a.src = url;
+      /* Loading a new source resets the rate to the default, so set both. */
+      a.defaultPlaybackRate = rateRef.current; a.playbackRate = rateRef.current;
+      await new Promise((res, rej) => {
+        const done = () => { a.removeEventListener('loadedmetadata', ok); a.removeEventListener('error', bad); };
+        const ok  = () => { done(); res(); };
+        const bad = () => { done(); rej(new Error('This part of the recording couldn’t be loaded')); };
+        a.addEventListener('loadedmetadata', ok); a.addEventListener('error', bad);
+      });
+      if (token !== cur.current.token) return;
+      if (atMs > 0) a.currentTime = atMs / 1000;
+      setLoading(false); setPos(offsets[i] + atMs);
+      if (play) await a.play();
+      if (parts[i + 1]) Files.url(parts[i + 1].key).catch(() => {});   /* warm the next part */
+    } catch (e) {
+      if (token !== cur.current.token) return;
+      setLoading(false); cur.current.switching = false; setPlaying(false);
+      setErr(e?.name === 'NotAllowedError' ? 'Press play to start' : (e?.message || 'Playback failed'));
+    }
+  };
+
+  const seekTo = (ms, play) => {
+    ms = Math.max(0, Math.min(total, ms));
+    const i = partAt(ms), at = Math.max(0, ms - offsets[i]), a = audio.current;
+    if (cur.current.i === i && a?.src) {
+      a.currentTime = at / 1000; setPos(ms);
+      if (play) { cur.current.switching = true; a.play().catch(() => {}); }
+    } else loadPart(i, at, play ?? playing);
+  };
+  const toggle = () => {
+    const a = audio.current;
+    if (!a) return;
+    if (!a.src || cur.current.i < 0) { loadPart(0, 0, true); return; }
+    if (pos >= total - 50) { seekTo(0, true); return; }
+    if (a.paused) { cur.current.switching = true; setPlaying(true); a.play().catch(() => { cur.current.switching = false; setPlaying(false); }); }
+    else { cur.current.switching = false; a.pause(); }
+  };
+  const skip = s => seekTo(pos + s * 1000, playing);
+  api.current = { toggle, skip, seekTo };
+
+  useEffect(() => {
+    loadPart(0, 0, false);
+    return () => { cur.current.token++; try { audio.current?.pause(); } catch {} };
+  }, [item.id]);
+  useEffect(() => { if (seekReq) seekTo(seekReq.t * 1000, true); }, [seekReq?.nonce]);
+  useEffect(() => {
+    const a = audio.current;
+    if (a) { a.defaultPlaybackRate = rate; a.playbackRate = rate; }
+    try { localStorage.setItem(MEDIA_RATE_KEY, String(rate)); } catch {}
+  }, [rate]);
+
+  /* Lock-screen / headset controls. */
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: item.title || 'Recording', artist: 'Folio' });
+      navigator.mediaSession.setActionHandler('play',  () => api.current.toggle());
+      navigator.mediaSession.setActionHandler('pause', () => api.current.toggle());
+      navigator.mediaSession.setActionHandler('seekbackward', () => api.current.skip(-15));
+      navigator.mediaSession.setActionHandler('seekforward',  () => api.current.skip(15));
+    } catch {}
+    return () => { try { ['play','pause','seekbackward','seekforward'].forEach(k => navigator.mediaSession.setActionHandler(k, null)); } catch {} };
+  }, [item.id]);
+
+  const btn = { width:40, height:40, borderRadius:99, border:'1px solid var(--glass-edge)', background:'var(--fill)', color:'var(--text-primary)',
+                cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:700, fontFamily:'Manrope,sans-serif', flexShrink:0 };
+  return (
+    <div style={{padding:'14px 16px',display:'flex',flexDirection:'column',gap:8,flexShrink:0}}>
+      <audio ref={audio} preload="auto" playsInline style={{display:'none'}}
+        onTimeUpdate={() => {
+          const a = audio.current, i = cur.current.i;
+          if (!a || i < 0) return;
+          const ms = offsets[i] + Math.min(a.currentTime * 1000, parts[i].ms || Infinity);
+          setPos(ms); onTime(ms / 1000);
+        }}
+        onPlaying={() => { cur.current.switching = false; setPlaying(true); }}
+        onPause={() => {
+          /* A part finishing fires pause then ended; don't flash "paused" between parts. */
+          if (audio.current?.ended && cur.current.i + 1 < parts.length) return;
+          if (!cur.current.switching) setPlaying(false);
+        }}
+        onEnded={() => {
+          const i = cur.current.i;
+          if (i + 1 < parts.length) loadPart(i + 1, 0, true);
+          else { cur.current.switching = false; setPlaying(false); setPos(total); }
+        }}/>
+      <input type="range" className="glass-slider" aria-label="Seek" min="0" max={Math.max(1, Math.round(total / 1000))} step="1"
+        value={Math.min(Math.round(pos / 1000), Math.max(1, Math.round(total / 1000)))}
+        style={{'--pct':`${total ? Math.min(100, pos / total * 100) : 0}%`}}
+        onChange={e => seekTo(+e.target.value * 1000)}/>
+      <div style={{display:'flex',justifyContent:'space-between',fontSize:11.5,color:'var(--text-secondary)',fontVariantNumeric:'tabular-nums',marginTop:-6}}>
+        <span>{fmtClock(pos / 1000)}</span><span>{fmtClock(total / 1000)}</span>
+      </div>
+      <div style={{display:'flex',alignItems:'center',gap:10}}>
+        <button style={btn} title="Back 15 seconds" aria-label="Back 15 seconds" onClick={()=>skip(-15)}>↺15</button>
+        <button style={{...btn,width:48,height:48,background:'var(--accent)',border:'none',color:'#fff',fontSize:16}}
+          aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{loading && !playing ? '…' : playing ? '❚❚' : '▶'}</button>
+        <button style={btn} title="Forward 15 seconds" aria-label="Forward 15 seconds" onClick={()=>skip(15)}>15↻</button>
+        <span style={{flex:1}}/>
+        <select className="input" aria-label="Playback speed" style={{width:'auto',padding:'6px 8px',fontSize:12}} value={rate} onChange={e=>setRate(+e.target.value)}>
+          {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map(r => <option key={r} value={r}>{r}×</option>)}
+        </select>
+      </div>
+      {err && <div style={{fontSize:12,color:'var(--danger)'}}>{err}</div>}
+    </div>
+  );
+}
+
+/* ── transcript beside the player: highlights the current line, click to seek ── */
+const TranscriptRow = React.memo(function TranscriptRow({ l, i, active, onSeek }) {
+  if (l.t == null) return <div style={{padding:'3px 8px',fontSize:12.5,lineHeight:1.55,color:'var(--text-tertiary)'}}>{l.text}</div>;
+  return (
+    <button data-i={i} onClick={() => onSeek(l.t)}
+      style={{display:'flex',gap:8,width:'100%',textAlign:'left',padding:'4px 8px',borderRadius:'var(--r-xs)',border:'none',cursor:'pointer',
+        fontFamily:'Manrope,sans-serif',fontSize:12.5,lineHeight:1.55,
+        background:active ? 'var(--accent-soft)' : 'transparent', color:active ? 'var(--text-primary)' : 'var(--text-tertiary)'}}>
+      <span style={{color:'var(--accent)',fontVariantNumeric:'tabular-nums',flexShrink:0,minWidth:38,fontWeight:600}}>{fmtClock(l.t)}</span>
+      <span>{l.text}</span>
+    </button>
+  );
+});
+
+function TranscriptFollower({ lines, now, onSeek }) {
+  const ref = useRef(null);
+  const [follow, setFollow] = useState(true);
+  let active = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].t == null) continue;
+    if (lines[i].t <= now + 0.3) active = i; else break;
+  }
+  useEffect(() => {
+    if (!follow || active < 0) return;
+    ref.current?.querySelector(`[data-i="${active}"]`)?.scrollIntoView({ block:'nearest', behavior:'smooth' });
+  }, [active, follow]);
+  return (
+    <div style={{flex:1,minHeight:0,display:'flex',flexDirection:'column',borderTop:'1px solid var(--glass-border)'}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 10px 2px'}}>
+        <span style={{fontSize:11,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase',color:'var(--text-muted)'}}>Transcript</span>
+        <button className={`pill${follow?' on':''}`} style={{padding:'2px 10px',fontSize:11}} onClick={()=>setFollow(v=>!v)}>Follow</button>
+      </div>
+      <div ref={ref} className="scrollbar" style={{flex:1,minHeight:0,overflow:'auto',padding:'0 4px 8px'}}>
+        {lines.map((l, i) => <TranscriptRow key={i} l={l} i={i} active={i === active} onSeek={onSeek}/>)}
+      </div>
+    </div>
+  );
+}
+
+/* A note's transcript as parsed lines — from its text/plain attachment, or
+   from the "## Transcript" section when R2 wasn't available at save time. */
+function useNoteTranscript(note, item) {
+  const [lines, setLines] = useState([]);
+  const file = mediaTranscriptFile(note, item);
+  const fallback = file || (note?.media || []).some(m => m.transcriptKey) ? '' : (note?.body || '');
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        let text = '';
+        if (file) text = await attachmentText(file);
+        else { const m = fallback.match(/## Transcript\n\n([\s\S]*)$/); text = m ? m[1] : ''; }
+        if (!dead) setLines(parseTranscript(text));
+      } catch { if (!dead) setLines([]); }
+    })();
+    return () => { dead = true; };
+  }, [note?.id, item?.id, file?.key, fallback]);
+  return lines;
+}
+
+function MediaPanel({ req, state, update, isMobile, onClose }) {
+  const note   = state.notes.find(n => n.id === req.noteId);
+  const item   = note?.media?.find(m => m.id === req.itemId);
+  const isVideo = item?.kind === 'youtube';
+  const lines  = useNoteTranscript(note, item);
+  const [now, setNow]               = useState(0);
+  const [minimized, setMinimized]   = useState(false);
+  const [interacting, setInteracting] = useState(false);
+  const [vp, setVp]                 = useState(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 800 }));
+  const [rect, setRect]             = useState(loadMediaRect);
+  const [localSeek, setLocalSeek]   = useState(null);
+  const drag = useRef(null);
+
+  useEffect(() => { if (!item) onClose(); }, [!!item]);
+  useEffect(() => { setNow(0); }, [item?.id]);
+  useEffect(() => {
+    const onResize = () => setVp({ w: window.innerWidth || 1280, h: window.innerHeight || 800 });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  if (!item) return null;
+
+  const minH = w => MEDIA_HEADER_H + (isVideo ? Math.round(w * 9 / 16) : MEDIA_AUDIO_H);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const fit = r => {
+    const w = clamp(r.w, 300, Math.max(300, vp.w - 16));
+    const h = clamp(r.h, minH(w), Math.max(minH(w), vp.h - 16));
+    return { w, h, x: clamp(r.x, 80 - w, vp.w - 80), y: clamp(r.y, 0, vp.h - MEDIA_HEADER_H) };
+  };
+  const initial = () => {
+    const w = Math.min(460, vp.w - 32), h = minH(w) + (isVideo ? 230 : 210);
+    /* Sits above the Pomodoro widget's corner by default. */
+    return { w, h, x: vp.w - w - 20, y: Math.max(16, vp.h - h - 96) };
+  };
+  const eff = fit(rect || initial());
+
+  const seekReq = req.seek != null ? { t: req.seek, nonce: req.nonce } : null;
+  const seekFromTranscript = t => setLocalSeek({ t, nonce: Date.now() });
+  /* Remember that this video can't be embedded, so its card offers "Open ↗" next time. */
+  const markBlocked = () => {
+    if (item.embeddable === false || !note) return;
+    update('notes', prev => prev.map(n => n.id === note.id
+      ? { ...n, media: (n.media || []).map(m => m.id === item.id ? { ...m, embeddable:false } : m), updated: Date.now() } : n));
+  };
+  const activeSeek = localSeek && (!seekReq || localSeek.nonce > seekReq.nonce) ? localSeek : seekReq;
+
+  const down = kind => e => {
+    if (isMobile) return;
+    if (kind === 'move' && e.target.closest('button,a')) return;
+    if (kind === 'size') e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { kind, sx: e.clientX, sy: e.clientY, r: { ...eff } };
+    setInteracting(true);
+  };
+  const move = e => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    setRect(d.kind === 'move' ? { ...d.r, x: d.r.x + dx, y: d.r.y + dy } : { ...d.r, w: d.r.w + dx, h: d.r.h + dy });
+  };
+  const up = () => {
+    if (!drag.current) return;
+    drag.current = null; setInteracting(false);
+    setRect(r => { const c = fit(r); try { localStorage.setItem(MEDIA_RECT_KEY, JSON.stringify(c)); } catch {} return c; });
+  };
+  const handlers = { onPointerMove: move, onPointerUp: up, onPointerCancel: up };
+
+  const mobileVideoH = Math.round((vp.w - 16) * 9 / 16);
+  const style = isMobile
+    ? { left:8, right:8, bottom:'calc(56px + env(safe-area-inset-bottom, 0px) + 8px)',
+        height: minimized ? MEDIA_HEADER_H : MEDIA_HEADER_H + (isVideo ? mobileVideoH : MEDIA_AUDIO_H) + (lines.length ? 150 : 0) }
+    : { left:eff.x, top:eff.y, width:eff.w, height: minimized ? MEDIA_HEADER_H : eff.h };
+
+  return (
+    <div className="media-panel" role="dialog" aria-label={item.title || 'Media player'} style={style}>
+      <div {...handlers} onPointerDown={down('move')} onDoubleClick={()=>setMinimized(v=>!v)}
+        style={{height:MEDIA_HEADER_H,flexShrink:0,display:'flex',alignItems:'center',gap:8,padding:'0 6px 0 12px',
+          cursor:isMobile?'default':(interacting?'grabbing':'grab'),userSelect:'none',touchAction:'none',borderBottom:minimized?'none':'1px solid var(--glass-border)'}}>
+        <span style={{fontSize:14}}>{isVideo ? '▶️' : '🎙️'}</span>
+        <span style={{flex:1,minWidth:0,fontSize:12.5,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={item.title}>{item.title || (isVideo ? 'YouTube video' : 'Recording')}</span>
+        <button className="icon-btn" title={minimized ? 'Expand' : 'Minimise'} aria-label={minimized ? 'Expand' : 'Minimise'} onClick={()=>setMinimized(v=>!v)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">{minimized ? <polyline points="6 15 12 9 18 15"/> : <line x1="5" y1="12" x2="19" y2="12"/>}</svg>
+        </button>
+        <button className="icon-btn" title="Close" aria-label="Close player" onClick={onClose}>{Ic.x}</button>
+      </div>
+      <div style={{flex:1,minHeight:0,display:'flex',flexDirection:'column'}}>
+        {isVideo
+          ? <YouTubePlayer videoId={item.videoId} seekReq={activeSeek} onTime={setNow} interacting={interacting} onBlocked={markBlocked}/>
+          : <AudioRecordingPlayer item={item} seekReq={activeSeek} onTime={setNow}/>}
+        {lines.length > 0 && <TranscriptFollower lines={lines} now={now} onSeek={seekFromTranscript}/>}
+      </div>
+      {!isMobile && !minimized && (
+        <div {...handlers} onPointerDown={down('size')} title="Drag to resize" aria-hidden="true"
+          style={{position:'absolute',right:0,bottom:0,width:22,height:22,cursor:'nwse-resize',touchAction:'none',display:'flex',alignItems:'flex-end',justifyContent:'flex-end',padding:4}}>
+          <svg viewBox="0 0 10 10" width="10" height="10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" style={{color:'var(--text-muted)'}}><line x1="9" y1="2" x2="2" y2="9"/><line x1="9" y1="6" x2="6" y2="9"/></svg>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── YouTube lookup: link → title/channel (+ captions if YouTube allows) ── */
+const YT_REASONS = {
+  blocked:     'YouTube won’t hand captions to Folio’s server. Use the free “Send to Folio” bookmark below, or paste the transcript: on YouTube, “…more” → “Show transcript”, copy everything.',
+  no_captions: 'This video has no captions, so there’s no transcript to pick up. You can still watch it here, or paste your own notes below.',
+  unavailable: 'This video is unavailable (private or removed).',
+  failed:      'Couldn’t read the captions. You can paste the transcript below instead (…more → Show transcript on YouTube).',
+  offline:     'Couldn’t reach Folio’s server, so no details were fetched. You can still add the video and paste a transcript.',
+};
+/* GET /api/youtube?v= — guarded by the sync token like every other call. */
+async function youtubeLookup(id) {
+  const token = Sync.getToken();
+  if (!token) throw new Error('NO_TOKEN');
+  const r = await fetch(`/api/youtube?v=${encodeURIComponent(id)}`, { headers: { Authorization:`Bearer ${token}` } });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error('UNAUTHORIZED');
+  if (!r.ok) throw new Error(data.message || data.error || `HTTP_${r.status}`);
+  return data;
+}
+const lookupErrorLabel = err => {
+  const m = err?.message;
+  if (m === 'NO_TOKEN') return 'Set up sync first — looking up a video goes through your Folio server (Admin → Sync)';
+  if (m === 'UNAUTHORIZED') return 'Not authorised — check your sync token';
+  if (m === 'Failed to fetch' || m === 'Load failed') return 'Offline — looking up a video needs a connection';
+  return m || 'Something went wrong';
+};
+
+function YouTubeSource({ cta, ctaNoTranscript, onCreate, autoFocus }) {
+  const [url, setUrl]       = useState('');
+  const [busy, setBusy]     = useState(false);
+  const [err, setErr]       = useState(null);
+  const [meta, setMeta]     = useState(null);
+  const [pasted, setPasted] = useState('');
+  const apiLines    = meta?.transcript?.length ? meta.transcript : null;
+  const pastedLines = useMemo(() => pasted.trim() ? parsePastedTranscript(pasted) : [], [pasted]);
+  const lines = apiLines || (pastedLines.length ? pastedLines : null);
+  const stamped = pastedLines.some(l => l.t != null);
+
+  const lookup = async () => {
+    const id = parseYouTubeId(url);
+    if (!id) { setErr('Paste a YouTube link — youtube.com/watch?v=…, youtu.be/…'); return; }
+    setBusy(true); setErr(null); setMeta(null);
+    try { setMeta(await youtubeLookup(id)); }
+    catch (e) {
+      setMeta({ videoId:id, title:'', author:'', embeddable:true, transcript:null, reason:'offline' });
+      setErr(lookupErrorLabel(e));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div>
+      <div style={{display:'flex',gap:8}}>
+        <input className="input" autoFocus={autoFocus} placeholder="https://www.youtube.com/watch?v=…" value={url}
+          onChange={e=>{ setUrl(e.target.value); setMeta(null); setErr(null); }}
+          onKeyDown={e=>{ if (e.key === 'Enter') { e.preventDefault(); lookup(); } }}/>
+        <button className="btn-primary" disabled={busy || !url.trim()} onClick={lookup} style={{flexShrink:0}}>{busy ? 'Looking…' : 'Look up'}</button>
+      </div>
+      {err && <div style={{fontSize:12.5,color:'var(--danger)',marginTop:8}}>{err}</div>}
+
+      {meta && (
+        <div style={{marginTop:12}}>
+          <div className="row-soft" style={{marginBottom:10}}>
+            <img alt="" src={`https://i.ytimg.com/vi/${meta.videoId}/mqdefault.jpg`} style={{width:96,height:54,objectFit:'cover',borderRadius:'var(--r-xs)',background:'#000',flexShrink:0}}/>
+            <div style={{minWidth:0}}>
+              <div style={{fontSize:13,fontWeight:600,lineHeight:1.35}}>{meta.title || 'YouTube video'}</div>
+              <div style={{fontSize:11.5,color:'var(--text-muted)'}}>{meta.author || meta.videoId}</div>
+            </div>
+          </div>
+          {meta.embeddable === false && (
+            <div style={{fontSize:12.5,color:'var(--warning)',marginBottom:8}}>
+              The owner doesn’t allow this video to play inside other apps, so Folio can only link to it on YouTube. A transcript still works.
+            </div>
+          )}
+          {apiLines
+            ? <div style={{fontSize:12.5,color:'var(--success)',marginBottom:8}}>
+                ✓ Captions found{meta.language ? ` (${meta.language})` : ''} · {apiLines.length} lines
+              </div>
+            : (<>
+                <div style={{fontSize:12.5,color:'var(--text-secondary)',lineHeight:1.55,marginBottom:8}}>{YT_REASONS[meta.reason] || YT_REASONS.failed}</div>
+                {meta.reason !== 'unavailable' && (<>
+                  <textarea className="input" rows={6} value={pasted} onChange={e=>setPasted(e.target.value)}
+                    placeholder="Paste the transcript here (timestamps are kept so you can click a line to jump to it)…"/>
+                  <div style={{display:'flex',alignItems:'center',gap:10,marginTop:6,flexWrap:'wrap'}}>
+                    <a href={`https://www.youtube.com/watch?v=${meta.videoId}`} target="_blank" rel="noopener noreferrer" style={{fontSize:12,color:'var(--accent)'}}>Open on YouTube ↗</a>
+                    {pastedLines.length > 0 && <span style={{fontSize:12,color:'var(--text-muted)'}}>{pastedLines.length} lines{stamped ? ' · timestamps found' : ' · no timestamps'}</span>}
+                  </div>
+                  <BookmarkletLink/>
+                </>)}
+              </>)}
+          {meta.reason !== 'unavailable' && (
+            <button className="btn-primary" style={{marginTop:12}}
+              onClick={()=>onCreate({ videoId:meta.videoId, title:meta.title, author:meta.author, embeddable:meta.embeddable !== false, lines })}>
+              {lines ? cta : ctaNoTranscript}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── "Send to Folio" bookmarklet ──
+   YouTube now refuses captions to servers (and rejects direct transcript
+   requests without its player's token), but its own page still gets them.
+   This runs on youtube.com when you click the bookmark: it asks the page's
+   player to load captions (as the CC button does), catches the caption request
+   the player makes (token included) and re-reads it as timed captions — or
+   reads the "Show transcript" panel as a backup — then restores captions as
+   they were and opens Folio with the result in the URL hash: compressed, and
+   never sent through a server. Self-contained on
+   purpose: it is serialised with toString() and can't see anything in here. */
+function folioYtBookmarklet(FOLIO) {
+  (async () => {
+    const restore = [];
+    try {
+      const v = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|live)\/([\w-]{11})/) || [])[1];
+      if (!/(^|\.)youtube\.com$/.test(location.hostname) || !v) { alert('Open a YouTube video first, then click “Send to Folio”.'); return; }
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const isCap = u => typeof u === 'string' && u.indexOf('/api/timedtext') >= 0 && u.indexOf('v=' + v) >= 0;
+      /* 1. Watch for the caption request YouTube's own player makes — it
+            carries the token YouTube now requires, which a server can't get. */
+      let caught = performance.getEntriesByType('resource').map(e => e.name).filter(isCap).pop() || null;
+      const of = window.fetch, oo = XMLHttpRequest.prototype.open;
+      window.fetch = function (input) { const u = typeof input === 'string' ? input : input && input.url; if (isCap(u)) caught = u; return of.apply(this, arguments); };
+      XMLHttpRequest.prototype.open = function (m, u) { if (isCap(String(u))) caught = String(u); return oo.apply(this, arguments); };
+      restore.push(() => { window.fetch = of; XMLHttpRequest.prototype.open = oo; });
+      /* 2. If it hasn't happened yet, ask the player to load captions (what
+            pressing CC does), then put captions back the way they were. */
+      const player = document.getElementById('movie_player');
+      if (!caught && player && player.setOption) {
+        const tracks = (player.getOption && player.getOption('captions', 'tracklist', { includeAsr: true })) || [];
+        const wasOn = tracks.length > 0;
+        try { player.loadModule && player.loadModule('captions'); } catch (err) {}
+        const list = (player.getOption && player.getOption('captions', 'tracklist', { includeAsr: true })) || [];
+        const pick = list.find(t => /^en/.test(t.languageCode) && !t.kind) || list.find(t => /^en/.test(t.languageCode)) || list[0];
+        if (pick) { try { player.setOption('captions', 'track', pick); } catch (err) {} }
+        for (let i = 0; i < 24 && !caught; i++) await sleep(250);
+        if (!wasOn) restore.push(() => { try { player.unloadModule('captions'); } catch (err) {} });
+      }
+      /* 3. Still nothing: press the CC button itself. */
+      const cc = document.querySelector('.ytp-subtitles-button');
+      if (!caught && cc && cc.getAttribute('aria-pressed') === 'false') {
+        cc.click(); restore.push(() => { if (cc.getAttribute('aria-pressed') === 'true') cc.click(); });
+        for (let i = 0; i < 24 && !caught; i++) await sleep(250);
+      }
+      let lines = [];
+      if (caught) {
+        try {
+          const u = new URL(caught, location.origin);
+          u.searchParams.set('fmt', 'json3');
+          const j = await (await of.call(window, u.toString(), { credentials: 'include' })).json();
+          for (const ev of j.events || []) {
+            if (!ev.segs) continue;
+            const text = ev.segs.map(s => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
+            if (!text || (lines.length && lines[lines.length - 1].text === text)) continue;
+            lines.push({ t: Math.round((ev.tStartMs || 0) / 100) / 10, text });
+          }
+        } catch (err) { lines = []; }
+      }
+      /* 4. Backup: the "Show transcript" panel. Rows read "0:01 / 1 second /
+            words" — the middle line is a screen-reader label. */
+      if (!lines.length) {
+        const segs = () => document.querySelectorAll('transcript-segment-view-model, ytd-transcript-segment-renderer');
+        if (!segs().length) {
+          const btn = [...document.querySelectorAll('button')].find(b => /^show transcript$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()));
+          if (btn) { btn.click(); for (let i = 0; i < 24 && !segs().length; i++) await sleep(250); await sleep(300); }
+        }
+        for (const el of segs()) {
+          const parts = el.innerText.split('\n').map(s => s.trim()).filter(Boolean);
+          const n = (parts.shift() || '').split(':').map(Number);
+          const words = parts.filter(p => !/^(\d+ (hours?|minutes?|seconds?),? ?)+$/i.test(p)).join(' ');
+          if (words) lines.push({ t: n.length > 1 && n.every(x => !isNaN(x)) ? n.reduce((a, p) => a * 60 + p, 0) : null, text: words });
+        }
+      }
+      restore.forEach(f => f()); restore.length = 0;
+      if (!lines.length) { alert('YouTube didn’t provide a transcript for this video (it may have no captions). Try again once the video has started playing.'); return; }
+      const title = document.title.replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, '');
+      const author = ((document.querySelector('ytd-video-owner-renderer #channel-name a, #owner #channel-name a') || {}).textContent || '').trim();
+      const bytes = new TextEncoder().encode(JSON.stringify({ v, title, author, lines }));
+      const packed = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < packed.length; i += 0x8000) bin += String.fromCharCode.apply(null, packed.subarray(i, i + 0x8000));
+      const dest = FOLIO + '/#yt-transcript=' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const w = window.open(dest, '_blank');
+      if (!w) location.href = dest;   /* popup blocked: go there in this tab */
+    } catch (e) {
+      restore.forEach(f => { try { f(); } catch (err) {} });
+      alert('Send to Folio failed: ' + (e && e.message));
+    }
+  })();
+}
+
+/* Auto-captions arrive as ~1.5-second fragments with no punctuation — fine
+   for a player, unreadable as a transcript. Join them into lines of up to
+   ~10 seconds / 160 characters, breaking early at a sentence end. Lines
+   that are already sentence-sized pass through unchanged. */
+function mergeTranscriptLines(lines) {
+  const out = [];
+  for (const l of lines) {
+    const cur = out[out.length - 1];
+    const fits = cur && cur.t != null && l.t != null && l.t - cur.t < 10 && cur.text.length + l.text.length < 160 && !/[.!?…]["”’)]?$/.test(cur.text);
+    if (fits) cur.text += ' ' + l.text;
+    else out.push({ ...l });
+  }
+  return out;
+}
+
+/* Folio side: decode what the bookmarklet put in the URL hash. Treated
+   strictly as data — validated, trimmed, rendered as text. */
+async function decodeYtImport(b64) {
+  const bin = atob(String(b64).replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  const txt = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  const j = JSON.parse(txt);
+  if (!YT_ID_RE.test(j?.v || '') || !Array.isArray(j.lines)) throw new Error('Not a Folio transcript link');
+  return {
+    videoId: j.v, title: String(j.title || '').slice(0, 300), author: String(j.author || '').slice(0, 200),
+    lines: mergeTranscriptLines(j.lines.filter(l => l && typeof l.text === 'string' && l.text.trim())
+      .map(l => ({ t: Number.isFinite(Number(l.t)) && l.t !== null ? Number(l.t) : null, text: l.text.slice(0, 2000) }))
+      .slice(0, 20000)),
+  };
+}
+
+function BookmarkletLink() {
+  const ref = useRef(null);
+  /* Set imperatively: React warns about javascript: URLs in JSX. */
+  useEffect(() => {
+    ref.current?.setAttribute('href', 'javascript:' + encodeURIComponent(`(${folioYtBookmarklet.toString()})(${JSON.stringify(location.origin)})`));
+  }, []);
+  return (
+    <div className="row-soft" style={{marginTop:10,flexWrap:'wrap'}}>
+      <a ref={ref} className="pill on" draggable="true" onClick={e => e.preventDefault()} title="Drag me to your bookmarks bar"
+        style={{textDecoration:'none',cursor:'grab'}}>⇢ Send to Folio</a>
+      <span style={{flex:'1 1 220px',fontSize:12,color:'var(--text-secondary)',lineHeight:1.5}}>
+        Free, automatic: drag this to your bookmarks bar once. Then on any YouTube video, click it — Folio opens with the transcript filled in. (Desktop browsers.)
+      </span>
+    </div>
+  );
+}
+
+/* ── a note's media: recordings and videos, with Play ── */
+function NoteMedia({ note, update, previewMode }) {
+  const media = note.media || [];
+  const [adding, setAdding]       = useState(false);
+  const [transcriptFor, setTranscriptFor] = useState(null);
+  const [pasted, setPasted]       = useState('');
+  const [busy, setBusy]           = useState(null);
+  if (!media.length && previewMode) return null;
+
+  /* Functional update against the LATEST note — transcripts upload
+     asynchronously and the user may have kept typing meanwhile. */
+  const patchNote = fn => update('notes', prev => prev.map(n => n.id === note.id ? { ...n, ...fn(n), updated: Date.now() } : n));
+  const attachTranscript = async (title, lines) => {
+    try { return await uploadTranscriptFile(title, lines); }
+    catch {   /* no R2: keep it in the body instead */
+      patchNote(n => ({ body: `${n.body || ''}
+
+## Transcript
+
+${formatTranscript(lines)}`.trim() }));
+      return null;
+    }
+  };
+  const addVideo = async r => {
+    const item = { id: uid(), kind:'youtube', videoId:r.videoId, title:r.title || 'YouTube video', author:r.author || '', embeddable:r.embeddable !== false, createdAt: Date.now() };
+    setBusy('Adding…');
+    const f = r.lines?.length ? await attachTranscript(item.title, r.lines) : null;
+    patchNote(n => ({ media: [...(n.media || []), f ? { ...item, transcriptKey: f.key } : item], ...(f ? { files: [...(n.files || []), f] } : {}) }));
+    setBusy(null); setAdding(false);
+    openMedia({ noteId: note.id, itemId: item.id });
+  };
+  const saveTranscript = async item => {
+    const lines = parsePastedTranscript(pasted);
+    if (!lines.length) return;
+    setBusy('Saving transcript…');
+    const f = await attachTranscript(item.title, lines);
+    if (f) patchNote(n => ({ files: [...(n.files || []), f], media: (n.media || []).map(m => m.id === item.id ? { ...m, transcriptKey: f.key } : m) }));
+    setBusy(null); setTranscriptFor(null); setPasted('');
+  };
+  const remove = item => {
+    if (!confirm(item.kind === 'audio' ? 'Delete this recording? The audio is removed for good (the transcript stays).' : 'Remove this video from the note?')) return;
+    if (item.kind === 'audio') (item.parts || []).forEach(p => Files.remove(p.key));
+    patchNote(n => ({ media: (n.media || []).filter(m => m.id !== item.id) }));
+  };
+
+  return (
+    <div style={{marginBottom:14}}>
+      {media.map(item => (
+        <div key={item.id} style={{marginBottom:8}}>
+          <div className="row-soft">
+            <span style={{fontSize:18}}>{item.kind === 'audio' ? '🎙️' : '▶️'}</span>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:13,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{item.title}</div>
+              <div style={{fontSize:11.5,color:'var(--text-muted)'}}>
+                {item.kind === 'audio'
+                  ? `Recording · ${fmtClock((item.durationMs || 0) / 1000)}`
+                  : `YouTube${item.author ? ` · ${item.author}` : ''}${item.embeddable === false ? ' · opens on YouTube' : ''}`}
+              </div>
+            </div>
+            {item.kind === 'youtube' && item.embeddable === false
+              ? <a className="btn-primary" style={{textDecoration:'none',padding:'6px 14px'}} href={`https://www.youtube.com/watch?v=${item.videoId}`} target="_blank" rel="noopener noreferrer">Open ↗</a>
+              : <button className="btn-primary" style={{padding:'6px 14px'}} onClick={()=>openMedia({ noteId:note.id, itemId:item.id })}>Play</button>}
+            {item.kind === 'youtube' && !mediaTranscriptFile(note, item) && (
+              <button className="btn-ghost" style={{padding:'5px 12px',fontSize:12}} onClick={()=>setTranscriptFor(transcriptFor === item.id ? null : item.id)}>Add transcript</button>
+            )}
+            <button className="icon-btn danger" title="Remove" aria-label="Remove" onClick={()=>remove(item)}>{Ic.trash}</button>
+          </div>
+          {transcriptFor === item.id && (
+            <div style={{marginTop:6}}>
+              <textarea className="input" rows={5} value={pasted} onChange={e=>setPasted(e.target.value)}
+                placeholder="On YouTube: …more → Show transcript → copy all, then paste here."/>
+              <div style={{display:'flex',gap:8,marginTop:6}}>
+                <button className="btn-primary" disabled={!pasted.trim() || !!busy} onClick={()=>saveTranscript(item)}>{busy || 'Save transcript'}</button>
+                <button className="btn-ghost" onClick={()=>{ setTranscriptFor(null); setPasted(''); }}>Cancel</button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+      {!previewMode && (
+        adding
+          ? <div className="card" style={{padding:'12px 14px'}}>
+              <YouTubeSource cta="Add video & transcript" ctaNoTranscript="Add video without transcript" onCreate={addVideo} autoFocus/>
+              <button className="btn-ghost" style={{marginTop:10,padding:'4px 12px',fontSize:12}} onClick={()=>setAdding(false)}>Cancel</button>
+            </div>
+          : <button className="btn-ghost" style={{padding:'5px 12px',fontSize:12}} onClick={()=>setAdding(true)}>▶ Add YouTube video</button>
+      )}
+    </div>
+  );
+}
+
+/* ── transcript attachment (text/plain in R2) — click a timestamp to seek ── */
+function TranscriptAttachment({ file, note }) {
+  const [text, setText] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [err, setErr]   = useState(null);
+  const lines = useMemo(() => text ? parseTranscript(text) : [], [text]);
+  const all = note?.media || [];
+  const owner = all.find(m => m.transcriptKey === file.key) || (all.some(m => m.transcriptKey) ? null : all[0]);
+  const media = owner && (owner.kind === 'audio' || owner.embeddable !== false) ? owner : null;
+  const toggle = async () => {
+    if (!open && text === null) {
+      try { setText(await attachmentText(file)); } catch (e) { setErr(pdfErrorLabel(e)); }
+    }
+    setOpen(v => !v);
+  };
+  return (
+    <div className="row-soft" style={{flexDirection:'column',alignItems:'stretch',margin:'12px 0'}}>
+      <div style={{display:'flex',alignItems:'center',gap:10}}>
+        <span>📝</span>
+        <span style={{flex:1,fontSize:13,fontWeight:600,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>Transcript · {file.name}</span>
+        <span style={{fontSize:11,color:'var(--text-muted)'}}>{fmtBytes(file.size || 0)}</span>
+        <button className="btn-ghost" style={{padding:'4px 12px',fontSize:12}} onClick={toggle}>{open ? 'Hide' : 'Show'}</button>
+      </div>
+      {err && <div style={{fontSize:12,color:'var(--danger)',marginTop:6}}>{err}</div>}
+      {open && text !== null && (
+        <div className="scrollbar" style={{marginTop:10,maxHeight:420,overflow:'auto'}}>
+          {media && lines.some(l => l.t != null) && <div style={{fontSize:11.5,color:'var(--text-muted)',marginBottom:6}}>Click a timestamp to jump the player to it.</div>}
+          {lines.map((l, i) => (
+            <div key={i} style={{display:'flex',gap:8,fontSize:13.5,lineHeight:1.7,color:'var(--text-tertiary)'}}>
+              {l.t != null && (media
+                ? <button onClick={()=>openMedia({ noteId:note.id, itemId:media.id, seek:l.t })} title="Play from here"
+                    style={{background:'none',border:'none',padding:0,cursor:'pointer',color:'var(--accent)',fontVariantNumeric:'tabular-nums',fontWeight:600,fontFamily:'inherit',fontSize:'inherit',minWidth:42,textAlign:'left',flexShrink:0}}>{fmtClock(l.t)}</button>
+                : <span style={{color:'var(--text-muted)',fontVariantNumeric:'tabular-nums',minWidth:42,flexShrink:0}}>{fmtClock(l.t)}</span>)}
+              <span style={{whiteSpace:'pre-wrap'}}>{l.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── AdminView ──
+   One consolidated settings page instead of separate modals, so notification
+   diagnostics/history have a real home instead of being crammed into a
+   corner popup. Tab choice is device-local (like theme/background above). */
+const ADMIN_TAB_KEY = 'folio_admin_tab';
+const ADMIN_TABS = [
+  { id: 'notifications', label: 'Notifications' },
+  { id: 'prayer',        label: 'Prayer times'  },
+  { id: 'appearance',    label: 'Appearance'    },
+  { id: 'sync',          label: 'Sync'          },
+  { id: 'data',          label: 'Data'          },
+];
+function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, glass, changeGlass, background, changeBackground, syncStatus, onSync, onConnected, isMobile }) {
+  const [tab, setTab] = useState(() => {
+    try {
+      const t = localStorage.getItem(ADMIN_TAB_KEY);
+      return ADMIN_TABS.some(x => x.id === t) ? t : 'notifications';
+    } catch { return 'notifications'; }
+  });
+  const selectTab = id => { setTab(id); try { localStorage.setItem(ADMIN_TAB_KEY, id); } catch {} };
+
+  return (
+    <div style={{flex:1,minHeight:0,overflow:'auto'}} className="scrollbar">
+      <div style={{maxWidth:760,margin:'0 auto',padding: isMobile ? '20px 16px 40px' : '32px 40px 60px'}}>
+        <CafeHero isMobile={isMobile}
+          eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></>}
+          title="Admin"
+          subtitle="Notifications, sync, and how Folio looks."
+          actions={<AmbienceButton/>}/>
+        <div className="cafe-sheet" style={{padding:isMobile?'14px 16px 18px':'18px 26px 26px'}}>
+
+        <div style={{display:'flex',gap:4,borderBottom:'1px solid var(--border)',marginBottom:24,overflowX:'auto'}}>
+          {ADMIN_TABS.map(t=>(
+            <button key={t.id} onClick={()=>selectTab(t.id)}
+              style={{background:'none',border:'none',borderBottom:`2px solid ${tab===t.id?'var(--accent)':'transparent'}`,color:tab===t.id?'var(--text-primary)':'var(--text-secondary)',fontSize:13,fontWeight:600,padding:'8px 14px',cursor:'pointer',fontFamily:'Manrope,sans-serif',whiteSpace:'nowrap',flexShrink:0,transition:'color 120ms,border-color 120ms'}}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {tab==='notifications' && <NotificationsSettings state={state}/>}
+        {tab==='prayer'        && <PrayerSettings state={state} update={update}/>}
+        {tab==='appearance'    && <AppearanceSettings theme={theme} onChangeTheme={changeTheme} glass={glass} onChangeGlass={changeGlass} background={background} onChangeBackground={changeBackground}/>}
+        {tab==='sync'          && <SyncSettings onConnected={onConnected} onSync={onSync} syncStatus={syncStatus}/>}
+        {tab==='data'          && <DataSettings state={state} hydrate={hydrate} replaceState={replaceState}/>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Pomodoro ─────────────────────────────────────────────────────────────── */
+
+function beep(freq = 880, dur = 0.4) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(); const g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.type = 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.25, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    o.start(ctx.currentTime); o.stop(ctx.currentTime + dur);
+  } catch(e) {}
+}
+
+/* ── background-capable pomodoro notification ──
+   Scheduled the moment a phase starts (not fired live), so it reaches the
+   user via the service worker's own timer or — if a push subscription
+   exists — via real Web Push, both of which keep working when the tab is
+   backgrounded or the app is fully closed. */
+/* Long break: after every `longEvery`th focus session the timer takes the longer
+   break. Both fields are optional on pom — task timers don't set them, so they
+   behave exactly as before. pom.long marks a break phase (running, or waiting
+   to start) as the long one. */
+const pomBreakAfter = (pom, sessionsDone) => {
+  const isLong = !!pom.longBreakSecs && !!pom.longEvery && sessionsDone > 0 && sessionsDone % pom.longEvery === 0;
+  return { isLong, secs: isLong ? pom.longBreakSecs : pom.breakSecs };
+};
+const pomPhaseSecs = pom => pom.phase === 'work' ? pom.workSecs : (pom.long ? pom.longBreakSecs : pom.breakSecs);
+
+function buildPomNotif(pom, task) {
+  const name = task?.title || pom.label;
+  const upcoming = pom.phase === 'work' ? pomBreakAfter(pom, pom.sessionsDone + 1) : null;
+  const title = pom.mode === 'cap'
+    ? "Time's up"
+    : pom.phase === 'work' ? 'Focus session complete' : (pom.long ? "Long break's over" : "Break's over");
+  const body = pom.mode === 'cap'
+    ? `Your ${Math.round(pom.workSecs / 60)}m cap on "${name || 'task'}" has ended`
+    : pom.phase === 'work'
+      ? `Time for a ${Math.round(upcoming.secs / 60)}m ${upcoming.isLong ? 'long break' : 'break'} — ${name || 'your task'}`
+      : `Back to focus on ${name || 'your task'}`;
+  return { id: 'pomodoro', title, body, fireAt: pom.endsAt, type: 'pomodoro' };
+}
+
+/* Student Hub sessions (pom.study) bank focus time per day in state.studyLog:
+   { 'YYYY-MM-DD': { secs, sessions, byCourse: { [courseId]: secs } } } */
+/* Merge two copies of studyLog with max() per counter — time is only ever added,
+   so an offline or stale device can't wipe time logged elsewhere. Mirrors
+   mergeStudyLog() in functions/api/state.js (keep them in step). A day's total
+   always covers every course's time. */
+const maxCounter = (a, b) => Math.max(Number(a) || 0, Number(b) || 0);
+function mergeStudyLog(a, b) {
+  if (!a && !b) return undefined;
+  const out = {};
+  for (const day of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+    const x = a?.[day] || {}, y = b?.[day] || {};
+    const byCourse = {};
+    for (const id of new Set([...Object.keys(x.byCourse || {}), ...Object.keys(y.byCourse || {})]))
+      byCourse[id] = maxCounter(x.byCourse?.[id], y.byCourse?.[id]);
+    const courseSum = Object.values(byCourse).reduce((s, v) => s + v, 0);
+    out[day] = { secs: Math.max(maxCounter(x.secs, y.secs), courseSum), sessions: maxCounter(x.sessions, y.sessions), byCourse };
+  }
+  return out;
+}
+
+function logStudy(pom, update, secs, countSession) {
+  if (!pom?.study || secs <= 30) return;
+  const day = todayKey();
+  update('studyLog', prev => {
+    const d = (prev || {})[day] || { secs:0, sessions:0, byCourse:{} };
+    const byCourse = pom.courseId
+      ? { ...(d.byCourse || {}), [pom.courseId]: ((d.byCourse || {})[pom.courseId] || 0) + secs }
+      : (d.byCourse || {});
+    return { ...(prev || {}), [day]: { secs: d.secs + secs, sessions: d.sessions + (countSession ? 1 : 0), byCourse } };
+  });
+}
+
+async function syncPomodoroPush(notification) {
+  try {
+    const token = localStorage.getItem('folio_token');
+    if (!token || !('serviceWorker' in navigator)) return false;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return false;
+    const res = await fetch('/api/push', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ subscription: sub.toJSON(), notification }),
+    });
+    return res.ok;
+  } catch { return false; }
+}
+
+function schedulePomodoroNotification(notification) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.controller.postMessage({ type: 'SCHEDULE_POMODORO', notification });
+  }
+  syncPomodoroPush(notification);
+}
+
+/* play/pause/resume/start-next share one transition so the task-row button
+   and the floating widget never fall out of sync */
+function pomPlayClick(pom, setPom, task) {
+  if (pom.awaitingStart || pom.paused) {
+    const endsAt = Date.now() + pom.remaining * 1000;
+    const next = { ...pom, endsAt, paused: false, awaitingStart: false };
+    setPom(next);
+    schedulePomodoroNotification(buildPomNotif(next, task));
+  } else {
+    const remaining = Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
+    setPom({ ...pom, remaining, endsAt: null, paused: true });
+    schedulePomodoroNotification(null);
+  }
+}
+
+function pomStop(pom, setPom, tasks, update, task) {
+  if (!pom.awaitingStart && pom.phase === 'work') {
+    const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
+    const partial = pom.workSecs - remaining;
+    if (task && partial > 30) update('tasks', tasks.map(t => t.id === task.id
+      ? { ...t, timeSpent: (t.timeSpent || 0) + partial } : t));
+    logStudy(pom, update, partial, false);
+  }
+  schedulePomodoroNotification(null);
+  setPom(null);
+}
+
+function pomSkip(pom, setPom, tasks, update, task) {
+  if (pom.phase === 'work') {
+    const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
+    const partial = pom.workSecs - remaining;
+    if (task && partial > 30) update('tasks', tasks.map(t => t.id === task.id
+      ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + partial } : t));
+    logStudy(pom, update, partial, true);
+  }
+  beep(880, 0.3);
+  const finishingWork = pom.phase === 'work';
+  const sessionsDone  = finishingWork ? pom.sessionsDone + 1 : pom.sessionsDone;
+  const brk       = finishingWork ? pomBreakAfter(pom, sessionsDone) : null;
+  const nextPhase = finishingWork ? 'break' : 'work';
+  const nextSecs  = finishingWork ? brk.secs : pom.workSecs;
+  const endsAt = Date.now() + nextSecs * 1000;
+  const next = { ...pom, phase: nextPhase, remaining: nextSecs, endsAt, paused: false, awaitingStart: false,
+    sessionsDone, long: finishingWork ? brk.isLong : false };
+  setPom(next);
+  schedulePomodoroNotification(buildPomNotif(next, task));
+}
+
+/* `hidden` keeps the widget mounted — it owns the tick and phase-end effects —
+   while another view (the Student Hub) shows the timer itself. */
+function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
+  const task = tasks.find(t => t.id === pom?.taskId);
+  const [notifPerm, setNotifPerm] = useState(('Notification' in window) ? Notification.permission : 'denied');
+
+  /* recompute remaining from the wall-clock endsAt — resilient to throttled
+     background tabs; also resyncs the instant the tab regains focus */
+  useEffect(() => {
+    if (!pom || pom.paused || pom.awaitingStart || !pom.endsAt) return;
+    const recompute = () => setPom(prev => {
+      if (!prev || prev.paused || prev.awaitingStart || !prev.endsAt) return prev;
+      const rem = Math.max(0, Math.round((prev.endsAt - Date.now()) / 1000));
+      return rem === prev.remaining ? prev : { ...prev, remaining: rem };
+    });
+    const id = setInterval(recompute, 1000);
+    document.addEventListener('visibilitychange', recompute);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', recompute); };
+  }, [pom?.paused, pom?.awaitingStart, pom?.endsAt]);
+
+  /* phase ends — don't auto-continue, just bank progress and wait for the user.
+     The actual notification was already scheduled (in advance) when this phase
+     started, so it fires on time even if this tab never wakes up again. */
+  useEffect(() => {
+    if (!pom || pom.paused || pom.awaitingStart || pom.remaining !== 0) return;
+    if (pom.mode === 'cap') {
+      beep(440, 0.8);
+      setTimeout(() => beep(440, 0.8), 500);
+      if (task) update('tasks', tasks.map(t => t.id === task.id
+        ? { ...t, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
+      setPom(null);
+      return;
+    }
+    const finishedWork = pom.phase === 'work';
+    beep(finishedWork ? 880 : 660, finishedWork ? 0.4 : 0.3);
+    if (finishedWork && task) {
+      update('tasks', tasks.map(t => t.id === task.id
+        ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
+    }
+    if (finishedWork) logStudy(pom, update, pom.workSecs, true);
+    const brk       = finishedWork ? pomBreakAfter(pom, pom.sessionsDone + 1) : null;
+    const nextPhase = finishedWork ? 'break' : 'work';
+    const nextSecs  = finishedWork ? brk.secs : pom.workSecs;
+    setPom(prev => prev ? {
+      ...prev, phase: nextPhase, remaining: nextSecs, endsAt: null,
+      paused: true, awaitingStart: true,
+      sessionsDone: finishedWork ? prev.sessionsDone + 1 : prev.sessionsDone,
+      long: finishedWork ? brk.isLong : false,
+    } : prev);
+  }, [pom?.remaining, pom?.paused, pom?.awaitingStart]);
+
+  if (!pom || hidden) return null;
+
+  const enableNotifs = async () => {
+    if (!('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm === 'granted' && !pom.paused && !pom.awaitingStart && pom.endsAt) {
+      schedulePomodoroNotification(buildPomNotif(pom, task));
+    }
+  };
+
+  const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  const isCap = pom.mode === 'cap';
+  const isWork = pom.phase === 'work';
+  const total = pomPhaseSecs(pom);
+  const progress = total > 0 ? (total - pom.remaining) / total : 0;
+  const accent = isCap ? 'var(--warning)' : (pom.awaitingStart ? 'var(--warning)' : (isWork ? 'var(--accent)' : 'var(--success)'));
+  /* what Skip would move to — a long break if that focus session completes the cycle */
+  const skipLabel = isWork ? (pomBreakAfter(pom, pom.sessionsDone + 1).isLong ? 'Skip to long break' : 'Skip to break') : 'Skip to focus';
+
+  const partialSecs = isWork && !pom.awaitingStart ? (pom.workSecs - pom.remaining) : 0;
+  const totalSpentSecs = (task?.timeSpent || 0) + partialSecs;
+  const totalSpentMins = totalSpentSecs / 60;
+  const hasTimeBlock = !!task?.timeBlock && !isCap;
+  const capRatio = hasTimeBlock ? Math.min(1, totalSpentMins / task.timeBlock) : 0;
+  const overCap = hasTimeBlock && totalSpentMins >= task.timeBlock;
+
+  const r = 26, circ = 2 * Math.PI * r;
+  const dots = Math.min(pom.sessionsDone, 8);
+  /* names the phase that's running — or, once one has ended, the one waiting to start */
+  const badgeLabel = isCap ? 'Time Cap'
+    : pom.awaitingStart ? (isWork ? 'Focus ready' : (pom.long ? 'Long break ready' : 'Break ready'))
+    : (isWork ? 'Focus' : (pom.long ? 'Long break' : 'Break'));
+
+  return (
+    <div style={{position:'fixed',bottom:isMobile?72:24,right:16,
+      background:'var(--modal-bg)',border:`1px solid ${accent}30`,borderRadius:16,
+      padding:'14px 16px',width:220,
+      boxShadow:`var(--shadow-3),0 0 0 1px ${accent}30`,
+      zIndex:9000,fontFamily:'Manrope,sans-serif',userSelect:'none'}}>
+
+      {/* header row */}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+        <span style={{fontSize:9,fontWeight:700,letterSpacing:'.12em',textTransform:'uppercase',
+          color:accent,background:`${accent}18`,padding:'2px 8px',borderRadius:99}}>
+          {badgeLabel}
+        </span>
+        <div style={{display:'flex',alignItems:'center',gap:3}}>
+          {Array.from({length:dots},(_,i)=>(
+            <span key={i} style={{width:5,height:5,borderRadius:99,background:'var(--accent)'}}/>
+          ))}
+          <button onClick={()=>pomStop(pom,setPom,tasks,update,task)} style={{background:'none',border:'none',color:'var(--text-muted)',
+            cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:6}}
+            onMouseEnter={e=>e.currentTarget.style.color='var(--danger)'}
+            onMouseLeave={e=>e.currentTarget.style.color='var(--text-muted)'} title="End session">
+            <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* task name */}
+      <div style={{fontSize:12,color:'var(--text-primary)',fontWeight:600,marginBottom:12,
+        overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={task?.title}>
+        {task?.title ?? pom.label ?? '—'}
+      </div>
+
+      {/* progress ring */}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'center',marginBottom:12}}>
+        <svg width="64" height="64" viewBox="0 0 64 64">
+          <circle cx="32" cy="32" r={r} fill="none" stroke="var(--border)" strokeWidth="5"/>
+          <circle cx="32" cy="32" r={r} fill="none" stroke={accent} strokeWidth="5"
+            strokeDasharray={circ} strokeDashoffset={circ*(1-progress)}
+            strokeLinecap="round" transform="rotate(-90 32 32)"
+            style={{transition:'stroke-dashoffset .9s linear'}}/>
+          <text x="32" y="37" textAnchor="middle" fill="var(--text-primary)" fontSize="13"
+            fontFamily="Manrope,sans-serif" fontWeight="700">{fmt(pom.remaining)}</text>
+        </svg>
+      </div>
+
+      {/* controls */}
+      {pom.awaitingStart ? (
+        <button onClick={()=>pomPlayClick(pom,setPom,task)}
+          style={{width:'100%',background:`${accent}15`,border:`1px solid ${accent}35`,
+            borderRadius:8,color:accent,fontSize:12,padding:'8px 0',marginBottom:hasTimeBlock?12:0,
+            display:'flex',alignItems:'center',justifyContent:'center',gap:7,
+            cursor:'pointer',fontFamily:'Manrope,sans-serif',fontWeight:700}}>
+          {CAFE_PLAY}Start {isWork ? 'focus' : (pom.long ? 'long break' : 'break')}
+        </button>
+      ) : (
+        <div style={{display:'flex',gap:8,justifyContent:'center',marginBottom:hasTimeBlock?12:0}}>
+          <button onClick={()=>pomPlayClick(pom,setPom,task)}
+            style={{flex:1,background:`${accent}15`,border:`1px solid ${accent}35`,
+              borderRadius:8,color:accent,fontSize:12,padding:'7px 0',
+              display:'flex',alignItems:'center',justifyContent:'center',gap:7,
+              cursor:'pointer',fontFamily:'Manrope,sans-serif',fontWeight:600}}>
+            {pom.paused?CAFE_PLAY:CAFE_PAUSE}{pom.paused?'Resume':'Pause'}
+          </button>
+          {!isCap&&(
+            <button onClick={()=>pomSkip(pom,setPom,tasks,update,task)}
+              style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:8,
+                color:'var(--text-secondary)',fontSize:12,padding:'7px 10px',cursor:'pointer',
+                display:'flex',alignItems:'center',justifyContent:'center',
+                fontFamily:'Manrope,sans-serif'}} title={skipLabel}
+              aria-label={skipLabel}>
+              {CAFE_SKIP}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* time cap bar */}
+      {hasTimeBlock&&(
+        <div style={{marginBottom:notifPerm==='default'?10:0}}>
+          <div style={{display:'flex',justifyContent:'space-between',fontSize:10,
+            marginBottom:3,color:overCap?'var(--danger)':'var(--text-secondary)'}}>
+            <span>Time cap</span>
+            <span>{Math.round(totalSpentMins)}m / {task.timeBlock}m{overCap&&' ⚠'}</span>
+          </div>
+          <div style={{height:3,borderRadius:99,background:'var(--border)',overflow:'hidden'}}>
+            <div style={{height:'100%',borderRadius:99,
+              width:`${Math.round(capRatio*100)}%`,
+              background:overCap?'var(--danger)':capRatio>0.8?'var(--warning)':'var(--success)',
+              transition:'width 1s linear'}}/>
+          </div>
+        </div>
+      )}
+
+      {/* background-notification permission hint */}
+      {notifPerm==='default'&&(
+        <button onClick={enableNotifs}
+          style={{width:'100%',background:'none',border:'1px dashed var(--border-strong)',borderRadius:7,
+            color:'var(--text-secondary)',fontSize:10.5,padding:'6px 0',cursor:'pointer',fontFamily:'Manrope,sans-serif'}}>
+          🔔 Enable alerts for background notifications
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ── Study café ambience — synced via state.studyCafe so the setup follows you between devices ──
+   Built-in scenes are pure CSS so they work offline and never depend on a third-party image URL. */
+const STUDY_SCENES = [
+  { id:'espresso', name:'Espresso bar', css:'radial-gradient(ellipse at 20% 12%,rgba(255,196,120,.38),transparent 45%),radial-gradient(ellipse at 85% 85%,rgba(180,90,40,.35),transparent 50%),repeating-linear-gradient(90deg,rgba(255,255,255,.025) 0 2px,transparent 2px 22px),linear-gradient(160deg,#3a2418,#1e130d 60%,#140c08)' },
+  { id:'library',  name:'Old library',  css:'radial-gradient(ellipse at 50% -5%,rgba(255,200,120,.34),transparent 55%),radial-gradient(ellipse at center,transparent 35%,rgba(0,0,0,.6)),repeating-linear-gradient(180deg,rgba(18,9,4,.65) 0 12px,transparent 12px 86px,rgba(18,9,4,.92) 86px 96px),repeating-linear-gradient(90deg,#6b2d24 0 14px,#2f4a3a 14px 26px,#8a6a3b 26px 34px,#3b2a4a 34px 48px,#5a1f1a 48px 58px,#2a3d52 58px 72px,#7a5230 72px 80px)' },
+  { id:'latte',    name:'Morning latte',css:'radial-gradient(circle at 75% 22%,rgba(255,240,215,.55),transparent 40%),radial-gradient(circle at 15% 88%,rgba(120,72,40,.5),transparent 45%),linear-gradient(140deg,#c49a6c,#956541 55%,#6a462c)' },
+  { id:'rain',     name:'Rainy window', css:'radial-gradient(circle at 20% 30%,rgba(255,214,150,.24) 0 6%,transparent 7%),radial-gradient(circle at 70% 18%,rgba(255,190,120,.2) 0 4%,transparent 5%),radial-gradient(circle at 55% 72%,rgba(170,200,255,.16) 0 5%,transparent 6%),radial-gradient(circle at 86% 58%,rgba(255,220,170,.15) 0 8%,transparent 9%),repeating-linear-gradient(100deg,rgba(255,255,255,.04) 0 1px,transparent 1px 9px),linear-gradient(175deg,#2c3a4a,#1c2531 55%,#141a22)' },
+  { id:'matcha',   name:'Matcha corner',css:'radial-gradient(ellipse at 80% 8%,rgba(240,235,200,.38),transparent 45%),radial-gradient(ellipse at 10% 100%,rgba(30,40,25,.5),transparent 55%),linear-gradient(150deg,#7d9268,#55684a 50%,#36432f)' },
+  { id:'night',    name:'Late-night desk', css:'radial-gradient(circle at 18% 10%,rgba(255,184,92,.48),transparent 38%),radial-gradient(ellipse at 50% 120%,rgba(90,60,30,.5),transparent 60%),linear-gradient(170deg,#1b2033,#121524 60%,#0b0d16)' },
+];
+const STUDY_CAFE_DEFAULT = { scene:{ type:'preset', id:'espresso' }, dim:0, blur:0, style:'paper', showUpNext:true, timerPreset:'classic' };
+/* `long` is the long-break length (minutes), taken after every STUDY_LONG_EVERY focus sessions. */
+const STUDY_LONG_EVERY = 4;
+const STUDY_TIMER_PRESETS = [
+  { id:'classic', name:'Classic',   work:25, brk:5,  long:15 },
+  { id:'deep',    name:'Deep work', work:50, brk:10, long:30 },
+  { id:'quick',   name:'Quick',     work:15, brk:3,  long:10 },
+];
+/* Soft, round-cornered icons for the timer UI. The ▶ ⏸ ⏭ ⚠ text glyphs aren't in
+   the app's fonts, so iOS/iPadOS substitute colour emoji (and elsewhere they draw
+   as heavy black shapes) — both fight the café look. These are drawn shapes, so
+   they look identical on every platform. Sized in em so they follow the label. */
+const CAFE_PLAY = (
+  <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink:0 }}>
+    <path d="M8 5.5v13l11-6.5z"/>
+  </svg>
+);
+const CAFE_PAUSE = (
+  <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" aria-hidden="true" style={{ flexShrink:0 }}>
+    <rect x="6" y="4.5" width="4" height="15" rx="1.6"/><rect x="14" y="4.5" width="4" height="15" rx="1.6"/>
+  </svg>
+);
+const CAFE_SKIP = (
+  <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink:0 }}>
+    <path d="M5.5 6v12l9-6z"/><rect x="16.5" y="5" width="3" height="14" rx="1.4" stroke="none"/>
+  </svg>
+);
+const CAFE_ALERT = (
+  <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink:0 }}>
+    <path d="M12 4 3 19.5h18z"/><path d="M12 10v4.4"/><path d="M12 17.2v.1"/>
+  </svg>
+);
+const fmtStudy = secs => {
+  const m = Math.round(secs / 60);
+  if (m < 60) return `${m}m`;
+  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+};
+const STUDY_PHOTO_IDEAS = ['cozy cafe','library','rainy window','coffee shop','reading nook','bookshop'];
+const STUDY_CARD_STYLES = [
+  { id:'paper',    name:'Paper',    swatch:'linear-gradient(180deg,#fdf9f1,#f0e2c8)' },
+  { id:'frosted',  name:'Frosted',  swatch:'linear-gradient(160deg,rgba(255,245,230,.4),rgba(90,60,35,.35)),linear-gradient(140deg,#c49a6c,#6a462c)' },
+  { id:'espresso', name:'Espresso', swatch:'linear-gradient(160deg,#3a2a1f,#1f160f)' },
+];
+const studyCafePrefs = state => ({ ...STUDY_CAFE_DEFAULT, ...(state?.studyCafe || {}) });
+const studySceneCss = scene => {
+  if (scene?.type === 'preset') return STUDY_SCENES.find(s => s.id === scene.id)?.css || null;
+  if (scene?.type === 'image' && scene.url) return cssUrl(scene.url);
+  return null;
+};
+
+async function searchUnsplash(query) {
+  if (!Sync.configured()) return { results:[], msg:'Set up sync first — the Unsplash proxy uses the same token.' };
+  try {
+    const r = await fetch(`/api/unsplash?q=${encodeURIComponent(query)}`, { headers:{ Authorization:`Bearer ${Sync.getToken()}` } });
+    const data = await r.json();
+    if (data.error === 'not_configured') return { results:[], msg:'Add an Unsplash key to enable search — pasting a link still works.' };
+    if (data.error) return { results:[], msg:'Search failed — try again.' };
+    return { results:data.results || [], msg:data.results?.length ? null : 'No results.' };
+  } catch { return { results:[], msg:'Search failed — try again.' }; }
+}
+/* Unsplash API guidelines require pinging download_location when a photo is used. */
+function trackUnsplashDownload(r) {
+  if (!r.downloadLocation || !Sync.configured()) return;
+  fetch('/api/unsplash', {
+    method:'POST',
+    headers:{ Authorization:`Bearer ${Sync.getToken()}`, 'Content-Type':'application/json' },
+    body:JSON.stringify({ downloadLocation:r.downloadLocation }),
+  }).catch(()=>{});
+}
+
+/* ── Café UI kit ──
+   Shared by every page while the Study Café theme is on, and by the Student Hub
+   in any theme. CafeFrame paints the current section's scene behind the page and
+   owns the Ambience panel; pages read it through CafeCtx (null when no frame). */
+const CafeCtx = React.createContext(null);
+
+/* Each section can have its own scene. Sections that haven't picked one follow
+   the Student Hub's, which lives in the base scene/dim/blur fields of studyCafe. */
+const sectionAmbience = (cafe, section) =>
+  (section !== 'student' && cafe.scenes?.[section]) || { scene:cafe.scene, dim:cafe.dim, blur:cafe.blur };
+
+/* Where today falls in a course's date range. Compared as YYYY-MM-DD keys
+   (local today), not Date objects — new Date('YYYY-MM-DD') is UTC midnight,
+   which is a day off on the start/end date itself in many timezones. */
+const coursePhase = c => {
+  const today = todayKey();
+  if (c.startDate && today < c.startDate) return 'upcoming';
+  if (c.endDate && today > c.endDate) return 'overdue';
+  return 'underway';
+};
+/* Only courses actually underway can be picked as a study focus: active,
+   started, and not past their end date. */
+const studyableCourses = courses => courses.filter(c => (c.status || 'active') === 'active' && coursePhase(c) === 'underway');
+
+/* Logged study time plus the focus phase running right now (it's only banked
+   when the phase ends or is skipped/ended), so the number moves while you
+   study. When the phase ends, logStudy and the pom change land in the same
+   render, so it never double-counts. */
+function courseStudySecsOf(state, pom, id) {
+  const running = pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
+    ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+  return Object.values(state.studyLog || {}).reduce((s, d) => s + (d.byCourse?.[id] || 0), 0) + running;
+}
+
+const AMB_LABEL = { fontSize:11, fontWeight:700, letterSpacing:'.06em', color:'var(--text-muted)', textTransform:'uppercase', marginBottom:8 };
+
+function CafeFrame({ state, update, section, isMobile, children }) {
+  const cafe = studyCafePrefs(state);
+  const amb  = sectionAmbience(cafe, section);
+  const hasOwnScene = section !== 'student' && !!cafe.scenes?.[section];
+  const [open, setOpen]           = useState(false);
+  const [url, setUrl]             = useState('');
+  const [query, setQuery]         = useState('');
+  const [results, setResults]     = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [msg, setMsg]             = useState(null);
+  /* Slider positions while dragging — committed on release so a drag doesn't
+     rewrite the whole cached state blob on every pixel. */
+  const [draft, setDraft]         = useState(null);
+
+  const dim  = draft?.dim  ?? amb.dim;
+  const blur = draft?.blur ?? amb.blur;
+  const sceneCss = studySceneCss(amb.scene);
+  const onScene  = !!sceneCss;
+  const label    = SECTION_LABELS[section] || 'This page';
+
+  const setCafe = patch => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), ...patch }));
+  const setAmb  = patch => update('studyCafe', prev => {
+    const cur = { ...STUDY_CAFE_DEFAULT, ...(prev || {}) };
+    if (section === 'student') return { ...cur, ...patch };
+    return { ...cur, scenes:{ ...(cur.scenes || {}), [section]:{ ...sectionAmbience(cur, section), ...patch } } };
+  });
+  const useEverywhere = () => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), scene:amb.scene, dim:amb.dim, blur:amb.blur, scenes:{} }));
+  const followHub = () => update('studyCafe', prev => {
+    const cur = { ...STUDY_CAFE_DEFAULT, ...(prev || {}) };
+    const scenes = { ...(cur.scenes || {}) };
+    delete scenes[section];
+    return { ...cur, scenes };
+  });
+  const commitDraft = () => { if (draft) { setAmb(draft); setDraft(null); } };
+  const close = () => { commitDraft(); setOpen(false); };
+
+  const runSearch = async q => {
+    const term = (q ?? query).trim();
+    if (!term) return;
+    setQuery(term); setSearching(true); setMsg(null);
+    const r = await searchUnsplash(term);
+    setResults(r.results); setMsg(r.msg); setSearching(false);
+  };
+  const pickPhoto = scene => setAmb({ scene, dim:Math.max(amb.dim, 30) });
+  const applyUrl = () => {
+    const u = url.trim();
+    if (!/^https:\/\//i.test(u)) { setMsg('Use an https:// image link.'); return; }
+    setMsg(null);
+    pickPhoto({ type:'image', url:u, source:'url', attribution:null });
+  };
+  const pickResult = r => {
+    pickPhoto({ type:'image', url:r.fullUrl, source:'unsplash', attribution:r.photographer });
+    trackUnsplashDownload(r);
+  };
+
+  const ctx = useMemo(() => ({ onScene, openAmbience:() => setOpen(true) }), [onScene]);
+
+  return (
+    <CafeCtx.Provider value={ctx}>
+      <div className="study-cafe" data-cafe-style={cafe.style}
+        style={{ position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden' }}>
+        {onScene && (
+          <div aria-hidden="true" className="cafe-scene"
+            style={{ inset:blur ? -blur * 2 : 0, backgroundImage:sceneCss, filter:blur ? `blur(${blur}px)` : 'none' }}/>
+        )}
+        {onScene && dim > 0 && (
+          <div aria-hidden="true" className="cafe-scene" style={{ inset:0, background:`rgba(18,12,8,${dim / 100})` }}/>
+        )}
+        <div style={{ position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column' }}>
+          {children}
+        </div>
+        {amb.scene?.source === 'unsplash' && amb.scene.attribution?.name && (
+          <div style={{ position:'absolute', right:12, bottom:isMobile ? 84 : 10, fontSize:11, color:'rgba(255,255,255,.8)', textShadow:'0 1px 3px rgba(0,0,0,.6)', fontFamily:'Manrope,sans-serif', zIndex:1 }}>
+            Photo by{' '}
+            {safeHttpUrl(amb.scene.attribution.profileUrl)
+              ? <a href={`${safeHttpUrl(amb.scene.attribution.profileUrl)}?utm_source=folio&utm_medium=referral`} target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>{amb.scene.attribution.name}</a>
+              : <span style={{ fontWeight:600 }}>{amb.scene.attribution.name}</span>}
+            {' '}on{' '}
+            <a href="https://unsplash.com/?utm_source=folio&utm_medium=referral" target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>Unsplash</a>
+          </div>
+        )}
+
+        {open && (
+          <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) close(); }}>
+            <div className="modal fadeUp" style={{ width:540, maxWidth:'95vw', maxHeight:'90vh', overflowY:'auto' }}>
+              <div style={{ padding:'18px 22px', borderBottom:'1px solid var(--border)', display:'flex', justifyContent:'space-between', alignItems:'center', position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
+                <div>
+                  <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600, color:'var(--text-primary)' }}>Ambience · {label}</div>
+                  <div style={{ fontSize:12, color:'var(--text-secondary)', marginTop:2 }}>
+                    {section === 'student' ? 'Set the scene — other sections follow it until you give them their own'
+                      : hasOwnScene ? `${label} has its own scene` : `${label} follows the Student Hub's scene — pick one to give it its own`}
+                  </div>
+                </div>
+                <button onClick={close} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:20, lineHeight:1 }}>×</button>
+              </div>
+
+              <div style={{ padding:'18px 22px', display:'flex', flexDirection:'column', gap:20 }}>
+                <div>
+                  <div style={AMB_LABEL}>Scene</div>
+                  <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(110px,1fr))', gap:8 }}>
+                    {STUDY_SCENES.map(s => (
+                      <div key={s.id} onClick={() => setAmb({ scene:{ type:'preset', id:s.id } })}
+                        className={`cafe-tile${amb.scene?.type === 'preset' && amb.scene.id === s.id ? ' sel' : ''}`}
+                        style={{ backgroundImage:s.css }}>
+                        <span className="cafe-tile-label">{s.name}</span>
+                      </div>
+                    ))}
+                    {amb.scene?.type === 'image' && (
+                      <div className="cafe-tile sel" style={{ backgroundImage:sceneCss }}>
+                        <span className="cafe-tile-label">Your photo</span>
+                      </div>
+                    )}
+                    <div onClick={() => setAmb({ scene:null })} className={`cafe-tile${!amb.scene ? ' sel' : ''}`}
+                      style={{ background:'var(--fill)', display:'flex', alignItems:'center', justifyContent:'center', textAlign:'center', padding:6, fontSize:11.5, fontWeight:600, color:'var(--text-secondary)' }}>
+                      No scene
+                    </div>
+                  </div>
+                  <div style={{ display:'flex', gap:6, flexWrap:'wrap', marginTop:10 }}>
+                    <button type="button" className="cafe-chip" onClick={useEverywhere}>Use this scene in every section</button>
+                    {hasOwnScene && <button type="button" className="cafe-chip" onClick={followHub}>Follow the Student Hub instead</button>}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={AMB_LABEL}>Your own photo</div>
+                  <form onSubmit={e => { e.preventDefault(); runSearch(); }} style={{ display:'flex', gap:8, marginBottom:8 }}>
+                    <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search Unsplash…" className="input" style={{ flex:1 }}/>
+                    <button type="submit" className="btn-ghost" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+                  </form>
+                  <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:10 }}>
+                    {STUDY_PHOTO_IDEAS.map(q => (
+                      <button key={q} type="button" className="cafe-chip" onClick={() => runSearch(q)}>{q}</button>
+                    ))}
+                  </div>
+                  {results.length > 0 && (
+                    <div className="scrollbar" style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(96px,1fr))', gap:8, maxHeight:230, overflowY:'auto', marginBottom:10 }}>
+                      {results.map(r => (
+                        <div key={r.id} title={r.photographer?.name} onClick={() => pickResult(r)}
+                          className={`cafe-tile${amb.scene?.url === r.fullUrl ? ' sel' : ''}`}
+                          style={{ backgroundImage:cssUrl(r.thumbUrl)||'none' }}/>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display:'flex', gap:8 }}>
+                    <input value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') applyUrl(); }}
+                      placeholder="…or paste an image link (https://)" className="input" style={{ flex:1 }}/>
+                    <button type="button" className="btn-primary" onClick={applyUrl}>Apply</button>
+                  </div>
+                  {msg && <div style={{ fontSize:12, color:'var(--text-secondary)', marginTop:8 }}>{msg}</div>}
+                </div>
+
+                {onScene && (
+                  <div>
+                    <div style={AMB_LABEL}>Mood</div>
+                    <label style={{ display:'block', marginBottom:12 }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--text-tertiary)', marginBottom:4 }}><span>Dim the lights</span><span>{dim}%</span></div>
+                      <input type="range" min="0" max="85" value={dim} className="cafe-range"
+                        onChange={e => setDraft(d => ({ ...(d || {}), dim:+e.target.value }))}
+                        onPointerUp={commitDraft} onKeyUp={commitDraft} onTouchEnd={commitDraft}/>
+                    </label>
+                    <label style={{ display:'block' }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, color:'var(--text-tertiary)', marginBottom:4 }}><span>Soft focus</span><span>{blur}px</span></div>
+                      <input type="range" min="0" max="16" value={blur} className="cafe-range"
+                        onChange={e => setDraft(d => ({ ...(d || {}), blur:+e.target.value }))}
+                        onPointerUp={commitDraft} onKeyUp={commitDraft} onTouchEnd={commitDraft}/>
+                    </label>
+                  </div>
+                )}
+
+                <div>
+                  <div style={AMB_LABEL}>Cards · every section</div>
+                  <div className="cafe-seg">
+                    {STUDY_CARD_STYLES.map(s => (
+                      <button key={s.id} type="button" className={cafe.style === s.id ? 'sel' : ''} onClick={() => setCafe({ style:s.id })}>
+                        <span style={{ width:'100%', height:34, borderRadius:8, background:s.swatch, border:'1px solid var(--border)' }}/>
+                        {s.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label style={{ display:'flex', alignItems:'center', gap:10, fontSize:13, color:'var(--text-primary)', cursor:'pointer' }}>
+                  <input type="checkbox" checked={cafe.showUpNext} onChange={e => setCafe({ showUpNext:e.target.checked })}
+                    style={{ accentColor:'var(--accent)', width:16, height:16 }}/>
+                  Show the “Up next” board on the Student Hub
+                </label>
+
+                <div style={{ display:'flex', justifyContent:'space-between', gap:8, paddingTop:4 }}>
+                  <button type="button" className="btn-ghost" onClick={() => { setDraft(null); update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, timerPreset:(prev || {}).timerPreset || STUDY_CAFE_DEFAULT.timerPreset })); }}>Reset all sections</button>
+                  <button type="button" className="btn-primary" onClick={close}>Done</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </CafeCtx.Provider>
+  );
+}
+
+/* The Ambience button for a page header. Renders nothing outside a CafeFrame
+   (other themes, apart from the Student Hub, don't have scenes). */
+function AmbienceButton() {
+  const ctx = useContext(CafeCtx);
+  if (!ctx) return null;
+  return (
+    <button type="button" onClick={ctx.openAmbience} className={ctx.onScene ? 'cafe-glass-btn' : 'btn-ghost cafe-soft-btn'}>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+      Ambience
+    </button>
+  );
+}
+
+/* Secondary header button that reads well on a scene and off it. */
+const cafeSecondaryCls = ctx => ctx?.onScene ? 'cafe-glass-btn' : 'btn-ghost cafe-soft-btn';
+
+/* Page header in the hub's style: small eyebrow line, big serif title,
+   subtitle, actions on the right. On a scene the text switches to light. */
+function CafeHero({ eyebrow, title, subtitle, actions, isMobile, style }) {
+  const ctx = useContext(CafeCtx);
+  return (
+    <div className={ctx?.onScene ? 'cafe-on-scene' : undefined}
+      style={{ display:'flex', alignItems:isMobile ? 'flex-start' : 'flex-end', flexDirection:isMobile ? 'column' : 'row', gap:isMobile ? 14 : 12, justifyContent:'space-between', marginBottom:isMobile ? 18 : 26, ...style }}>
+      <div style={{ minWidth:0 }}>
+        {eyebrow && (
+          <div style={{ display:'flex', alignItems:'center', flexWrap:'wrap', gap:6, fontSize:12.5, fontWeight:600, opacity:.85, marginBottom:4 }}>{eyebrow}</div>
+        )}
+        <div style={{ fontFamily:'Fraunces,serif', fontSize:isMobile ? 26 : 34, fontWeight:600, lineHeight:1.1, wordBreak:'break-word' }}>{title}</div>
+        {subtitle && <div style={{ fontSize:13, opacity:.78, marginTop:5 }}>{subtitle}</div>}
+      </div>
+      {actions && <div style={{ display:'flex', gap:8, flexShrink:0, flexWrap:'wrap' }}>{actions}</div>}
+    </div>
+  );
+}
+
+/* Small uppercase section label ("On the desk"), light when it sits on a scene. */
+function ShelfLabel({ children, action, style }) {
+  const ctx = useContext(CafeCtx);
+  return (
+    <div className={ctx?.onScene ? 'cafe-on-scene' : undefined}
+      style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:8, marginBottom:12, ...style }}>
+      <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.09em', textTransform:'uppercase', opacity:.85 }}>{children}</span>
+      {action}
+    </div>
+  );
+}
+
+const CAFE_CUP = (
+  <svg className="cafe-cup" viewBox="0 0 32 32" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path className="steam s1" d="M11 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path className="steam s2" d="M15.5 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path className="steam s3" d="M20 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path d="M6 13h18v6a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7z"/>
+    <path d="M24 15h1.5a3 3 0 0 1 0 6H23"/>
+  </svg>
+);
+
+/* "☕ Good afternoon, <name> ✎ · Thursday 26 November" — the name is editable in
+   place and synced via state.profile (shared with every greeting in the app). */
+function GreetingEyebrow({ state, update, isMobile }) {
+  const [editing, setEditing] = useState(false);
+  const hour     = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const userName = profileName(state);
+  const save = v => {
+    const name = v.trim().slice(0, 40);
+    if (name !== userName) update('profile', p => ({ ...(p || {}), name }));
+    setEditing(false);
+  };
+  return (
+    <>
+      {CAFE_CUP}
+      <span>{greeting}{editing ? ',' : userName ? `, ${userName}` : ''}</span>
+      {editing ? (
+        <input autoFocus defaultValue={userName} maxLength={40} placeholder="Your name" aria-label="Your name"
+          className="cafe-name-input"
+          onBlur={e => save(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') { e.currentTarget.value = userName; e.currentTarget.blur(); }
+          }}/>
+      ) : (
+        <button type="button" className="cafe-name-btn" onClick={() => setEditing(true)}
+          aria-label={userName ? 'Change your name' : 'Add your name'} title={userName ? 'Change your name' : 'Add your name'}>
+          {userName
+            ? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            : '+ Add your name'}
+        </button>
+      )}
+      <span style={isMobile ? { flexBasis:'100%', paddingLeft:26 } : undefined}>
+        {isMobile ? '' : '· '}{new Date().toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long' })}
+      </span>
+    </>
+  );
+}
+
+/* "just now" / "5m ago" / "3h ago" / "2d ago" / "12 Nov" */
+const fmtAgo = ts => {
+  const d = Date.now() - (Number(ts) || 0);
+  if (d < 60e3) return 'just now';
+  if (d < 3600e3) return `${Math.floor(d / 60e3)}m ago`;
+  if (d < 86400e3) return `${Math.floor(d / 3600e3)}h ago`;
+  if (d < 7 * 86400e3) return `${Math.floor(d / 86400e3)}d ago`;
+  return new Date(ts).toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+};
+
+/* Book-spine colours for library cards — a muted café palette, picked per item
+   from its id so each note keeps its colour, like books on a shelf. */
+const LIB_SPINES = ['#a8642f', '#6b8f71', '#8a5a83', '#4f7ca8', '#b5704f', '#7a7f3e', '#9a4f4f'];
+const spineFor = id => {
+  let h = 0;
+  for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return LIB_SPINES[Math.abs(h) % LIB_SPINES.length];
+};
+
+/* A note as a library card: spine, serif title, two-line preview, edited time. */
+function LibNoteCard({ note, onOpen, stamp }) {
+  return (
+    <div className="card cafe-course cafe-libnote" onClick={onOpen}>
+      <span className="cafe-spine" style={{ background:spineFor(note.id) }}/>
+      <div style={{ display:'flex', alignItems:'flex-start', gap:10, marginBottom:6 }}>
+        <div style={{ flex:1, minWidth:0, fontFamily:'Fraunces,serif', fontWeight:600, fontSize:15, lineHeight:1.25, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{note.title || 'Untitled'}</div>
+        {stamp && <span className="cafe-stamp" style={{ color:'var(--accent)', flexShrink:0 }}>{stamp}</span>}
+      </div>
+      <div style={{ fontSize:12, color:'var(--text-secondary)', lineHeight:1.5, display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical', overflow:'hidden', wordBreak:'break-word', minHeight:36 }}>{notePreview(note.body) || 'Empty note'}</div>
+      <div style={{ marginTop:10, fontSize:11, color:'var(--text-muted)', display:'flex', gap:8, flexWrap:'wrap' }}>
+        <span>Edited {fmtAgo(note.updated)}</span>
+        {(note.tags || []).slice(0, 2).map(t => <span key={t}>{t}</span>)}
+      </div>
+    </div>
+  );
+}
+
+/* Library-card date stamp for anything with a due/end date. */
+const dueStamp = (key, doneLabel) => {
+  if (doneLabel) return { text:doneLabel, color:'var(--success)' };
+  if (!key) return null;
+  const today = todayKey();
+  if (key === today) return { text:'Due today', color:'var(--warning)' };
+  const days = Math.round((new Date(key + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
+  if (days < 0) return { text:`${-days}d overdue`, color:'var(--danger)' };
+  return { text:`${days}d left`, color:days < 3 ? 'var(--warning)' : 'var(--text-secondary)' };
+};
+
+/* The study timer card (Student Hub, Today, and compact on a course page).
+   Drives the app-wide pom, so alerts and Web Push keep working. */
+function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) {
+  const [timerCourse, setTimerCourse] = useState('');
+  const [notifPerm, setNotifPerm]     = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
+  const courses     = state.courses || [];
+  const cafe        = studyCafePrefs(state);
+  const setCafe     = patch => update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), ...patch }));
+  const timerPreset = STUDY_TIMER_PRESETS.find(p => p.id === cafe.timerPreset) || STUDY_TIMER_PRESETS[0];
+  const pomTask     = pom?.taskId ? (state.tasks || []).find(t => t.id === pom.taskId) : null;
+  const todayStudy  = (state.studyLog || {})[todayKey()] || { secs:0, sessions:0 };
+  const studyable   = studyableCourses(courses);
+  /* A previously picked course can drop out of the list (dates edited, paused,
+     midnight rollover) — fall back to General study rather than keep a stale id. */
+  const timerCourseId = studyable.some(c => c.id === timerCourse) ? timerCourse : '';
+
+  const startStudy = courseId => {
+    if (pom) pomStop(pom, setPom, state.tasks, update, pomTask);
+    const course   = courses.find(c => c.id === courseId);
+    const workSecs = timerPreset.work * 60;
+    const next = {
+      study:true, courseId:course?.id || null, label:course ? course.title : 'Study session',
+      mode:'pomodoro', phase:'work', remaining:workSecs, endsAt:Date.now() + workSecs * 1000,
+      sessionsDone:0, workSecs, breakSecs:timerPreset.brk * 60,
+      longBreakSecs:timerPreset.long * 60, longEvery:STUDY_LONG_EVERY, long:false,
+      paused:false, awaitingStart:false,
+    };
+    setPom(next);
+    schedulePomodoroNotification(buildPomNotif(next, null));
+  };
+  const enableTimerAlerts = async () => {
+    if (!('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm === 'granted' && pom && !pom.paused && !pom.awaitingStart && pom.endsAt) {
+      schedulePomodoroNotification(buildPomNotif(pom, pomTask));
+    }
+  };
+
+  const alertHint = notifPerm === 'default' && (
+    <button type="button" onClick={enableTimerAlerts} className="cafe-chip" style={{ alignSelf:'center' }}>
+      🔔 Alert me when it ends
+    </button>
+  );
+  const sessions = todayStudy.sessions;
+  const courseSecs = fixedCourseId ? courseStudySecsOf(state, pom, fixedCourseId) : 0;
+  const studyLine = (
+    <span style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
+      {fixedCourseId
+        ? (courseSecs > 0 ? `Studied ${fmtStudy(courseSecs)} so far` : 'Not studied yet')
+        : (todayStudy.secs > 0 ? `Focused today · ${fmtStudy(todayStudy.secs)}${sessions ? ` · ${sessions} session${sessions !== 1 ? 's' : ''}` : ''}` : 'No focus time yet today')}
+    </span>
+  );
+
+  if (!pom) {
+    const title = (
+      <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/></svg>
+        <span style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>{compact ? 'Study this course' : 'Study timer'}</span>
+      </div>
+    );
+    const presets = (
+      <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        {STUDY_TIMER_PRESETS.map(p => (
+          <button key={p.id} type="button" className={`cafe-chip${p.id === timerPreset.id ? ' sel' : ''}`}
+            onClick={() => setCafe({ timerPreset:p.id })} title={`${p.work} min focus, ${p.brk} min break, ${p.long} min long break after every ${STUDY_LONG_EVERY} sessions`}>
+            {p.name} · {p.work}/{p.brk}
+          </button>
+        ))}
+      </div>
+    );
+    const startBtn = (
+      <button type="button" className="btn-primary cafe-btn-ico" onClick={() => startStudy(fixedCourseId ?? timerCourseId)}>
+        {CAFE_PLAY}Start {timerPreset.work}m focus
+      </button>
+    );
+    if (compact) return (
+      <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:14, flexWrap:'wrap', marginBottom:24 }}>
+        <div style={{ display:'flex', flexDirection:'column', gap:3, marginRight:'auto' }}>{title}{studyLine}</div>
+        {presets}
+        {startBtn}
+      </div>
+    );
+    return (
+      <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', gap:12 }}>
+        <div style={{ display:'flex', flexDirection:'column', gap:3 }}>{title}{studyLine}</div>
+        <select value={timerCourseId} onChange={e => setTimerCourse(e.target.value)} className="input" aria-label="What are you studying?">
+          <option value="">General study</option>
+          {studyable.map(c => (
+            <option key={c.id} value={c.id}>{c.emoji || '📚'} {c.title}</option>
+          ))}
+        </select>
+        {studyable.length === 0 && courses.some(c => c.status !== 'completed') && (
+          <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-4 }}>
+            No courses underway right now — only active courses within their dates can be picked.
+          </span>
+        )}
+        {presets}
+        <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6 }}>
+          Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions
+        </span>
+        {startBtn}
+        {alertHint}
+      </div>
+    );
+  }
+
+  const isCap    = pom.mode === 'cap';
+  const isWork   = pom.phase === 'work';
+  const total    = pomPhaseSecs(pom);
+  const progress = total > 0 ? (total - pom.remaining) / total : 0;
+  const tint     = isCap || pom.awaitingStart ? 'var(--warning)' : isWork ? 'var(--accent)' : 'var(--success)';
+  const status   = isCap ? 'Time cap'
+    : pom.awaitingStart ? (isWork ? 'Break over — ready to focus' : (pom.long ? 'Focus done — time for a long break' : 'Focus done — take a break'))
+    : pom.paused ? 'Paused'
+    : isWork ? 'Focusing' : (pom.long ? 'On a long break ☕☕' : 'On a break ☕');
+  const skipLabel = isWork ? (pomBreakAfter(pom, pom.sessionsDone + 1).isLong ? 'Skip to long break' : 'Skip to break') : 'Skip to focus';
+  /* where this focus session / break sits in the cycle that ends in a long break */
+  const cycleN    = pom.longEvery;
+  const cycleLine = !isCap && cycleN
+    ? (isWork ? `Session ${pom.sessionsDone % cycleN + 1} of ${cycleN}`
+      : pom.long ? 'Cycle complete — rest up'
+      : `Session ${(pom.sessionsDone - 1) % cycleN + 1} of ${cycleN} done`)
+    : null;
+  const name = pomTask?.title || pom.label || 'Focus';
+  const size = compact ? 76 : 132, r = compact ? 32 : 57, sw = compact ? 6 : 8;
+  const circ = 2 * Math.PI * r;
+  const ring = (
+    <svg className="cafe-timer-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flexShrink:0 }}
+      role="img" aria-label={`${fmtClock(pom.remaining)} remaining`}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--fill-active)" strokeWidth={sw}/>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={tint} strokeWidth={sw}
+        strokeDasharray={circ} strokeDashoffset={circ * (1 - progress)} strokeLinecap="round"
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}/>
+      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" fill="var(--text-primary)"
+        fontSize={compact ? 16 : 28} fontWeight="600" fontFamily="Fraunces,serif">{fmtClock(pom.remaining)}</text>
+    </svg>
+  );
+  /* Full card: main action on its own row, Skip + End side by side beneath it, so a
+     long label ("Start long break") never strands End on a line by itself.
+     Compact (course page): one wrapping row. */
+  const primaryBtn = (
+    <button type="button" className="btn-primary cafe-btn-ico" style={compact ? undefined : { gridColumn:'1 / -1' }}
+      onClick={() => pomPlayClick(pom, setPom, pomTask)}>
+      {pom.awaitingStart || pom.paused ? CAFE_PLAY : CAFE_PAUSE}
+      {pom.awaitingStart ? `Start ${isWork ? 'focus' : (pom.long ? 'long break' : 'break')}` : pom.paused ? 'Resume' : 'Pause'}
+    </button>
+  );
+  const skipBtn = !isCap && (
+    <button type="button" className="cafe-icon-btn" onClick={() => pomSkip(pom, setPom, state.tasks, update, pomTask)}
+      title={skipLabel}>Skip</button>
+  );
+  const endBtn = (
+    <button type="button" className="cafe-icon-btn" style={!compact && isCap ? { gridColumn:'1 / -1' } : undefined}
+      onClick={() => pomStop(pom, setPom, state.tasks, update, pomTask)} title="End session">End</button>
+  );
+  const controls = compact
+    ? <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>{primaryBtn}{skipBtn}{endBtn}</div>
+    : <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, width:'100%' }}>{primaryBtn}{skipBtn}{endBtn}</div>;
+  const cups = !isCap && pom.sessionsDone > 0 && (
+    <div style={{ display:'flex', gap:3, justifyContent:compact ? 'flex-start' : 'center', fontSize:12 }}
+      title={`${pom.sessionsDone} focus session${pom.sessionsDone !== 1 ? 's' : ''} this sitting`}>
+      {Array.from({ length:Math.min(pom.sessionsDone, 8) }, (_, i) => <span key={i}>☕</span>)}
+    </div>
+  );
+  const header = (
+    <div style={{ minWidth:0, maxWidth:'100%' }}>
+      <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.1em', textTransform:'uppercase', color:tint }}>{status}</div>
+      <div style={{ fontSize:13.5, fontWeight:600, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', marginTop:2 }} title={name}>{name}</div>
+      {cycleLine && <div style={{ fontSize:11, color:'var(--text-secondary)', marginTop:2 }}>{cycleLine}</div>}
+    </div>
+  );
+  if (compact) return (
+    <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
+      {ring}
+      <div style={{ flex:1, minWidth:180, display:'flex', flexDirection:'column', gap:8 }}>{header}{controls}{cups}</div>
+      {alertHint}
+    </div>
+  );
+  return (
+    <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
+      {header}
+      {ring}
+      {controls}
+      {cups}
+      {studyLine}
+      {alertHint}
+    </div>
+  );
+}
+
+/* ── StudentView ── */
+function StudentView({ state, update, isMobile, pom, setPom }) {
+  const courses = state.courses || [];
+  const [selectedId, setSelectedId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState({});
+  const [expandedMods, setExpandedMods] = useState(new Set());
+  const [addingModule, setAddingModule] = useState(false);
+  const [moduleInput, setModuleInput] = useState('');
+  const [addingLesson, setAddingLesson] = useState(null);
+  const [lessonInput, setLessonInput] = useState('');
+  const [showAddAssign, setShowAddAssign] = useState(false);
+  const [assignForm, setAssignForm] = useState({});
+
+  const cafe    = studyCafePrefs(state);
+  const cafeUI  = useContext(CafeCtx);
+  const onScene = !!cafeUI?.onScene;
+
+  const courseStudySecs = id => courseStudySecsOf(state, pom, id);
+
+  const selected = courses.find(c => c.id === selectedId) || null;
+
+  const COURSE_COLORS = [
+    { id:'purple', hex:'#a78bfa' },
+    { id:'blue',   hex:'#60a5fa' },
+    { id:'green',  hex:'#34d399' },
+    { id:'orange', hex:'#fb923c' },
+    { id:'pink',   hex:'#f472b6' },
+    { id:'teal',   hex:'#2dd4bf' },
+  ];
+  const colorHex = id => COURSE_COLORS.find(c => c.id === id)?.hex || '#a78bfa';
+
+  const courseProgress = c => {
+    const lessons = (c.modules || []).flatMap(m => m.lessons || []);
+    if (!lessons.length) {
+      const mods = c.modules || [];
+      return mods.length ? Math.round(mods.filter(m => m.completed).length / mods.length * 100) : 0;
+    }
+    return Math.round(lessons.filter(l => l.done).length / lessons.length * 100);
+  };
+
+  const daysLeft = endDate => {
+    if (!endDate) return null;
+    return Math.ceil((new Date(endDate) - new Date()) / 86400000);
+  };
+
+  const totalLessons = c => (c.modules || []).flatMap(m => m.lessons || []).length;
+  const doneLessons  = c => (c.modules || []).flatMap(m => m.lessons || []).filter(l => l.done).length;
+
+  const updateCourse = (id, patch) =>
+    update('courses', prev => (prev || []).map(c => c.id === id ? { ...c, ...patch, updated: Date.now() } : c));
+
+  const openAdd = () => {
+    setForm({ emoji:'📚', title:'', description:'', instructor:'', platform:'', url:'', startDate:'', endDate:'', status:'active', color:'purple' });
+    setEditingId(null); setShowForm(true);
+  };
+  const openEdit = c => { setForm({ ...c }); setEditingId(c.id); setShowForm(true); };
+  const closeForm = () => { setShowForm(false); setEditingId(null); };
+
+  const saveForm = () => {
+    if (!form.title?.trim()) return;
+    if (editingId) {
+      updateCourse(editingId, { ...form, title: form.title.trim() });
+    } else {
+      const c = { ...form, id: uid(), title: form.title.trim(), modules: [], assignments: [], notes: '', created: Date.now(), updated: Date.now() };
+      update('courses', prev => [c, ...(prev || [])]);
+    }
+    closeForm();
+  };
+
+  const deleteCourse = id => {
+    if (!confirm('Delete this course and all its data?')) return;
+    update('courses', prev => (prev || []).filter(c => c.id !== id));
+    update('coursesDeleted', prev => [...(prev || []), { id, deletedAt: Date.now() }]);
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const toggleLesson = (cid, mid, lid) =>
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : {
+      ...c, updated: Date.now(),
+      modules: (c.modules || []).map(m => m.id !== mid ? m : {
+        ...m, lessons: (m.lessons || []).map(l => l.id === lid ? { ...l, done: !l.done } : l),
+      }),
+    }));
+
+  const addModule = cid => {
+    if (!moduleInput.trim()) return;
+    const m = { id: uid(), title: moduleInput.trim(), completed: false, lessons: [] };
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, modules: [...(c.modules || []), m], updated: Date.now() }));
+    setModuleInput(''); setAddingModule(false);
+  };
+
+  const addLesson = (cid, mid) => {
+    if (!lessonInput.trim()) return;
+    const l = { id: uid(), title: lessonInput.trim(), done: false };
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : {
+      ...c, updated: Date.now(),
+      modules: (c.modules || []).map(m => m.id !== mid ? m : { ...m, lessons: [...(m.lessons || []), l] }),
+    }));
+    setLessonInput(''); setAddingLesson(null);
+  };
+
+  const toggleAssign = (cid, aid) =>
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : {
+      ...c, updated: Date.now(),
+      assignments: (c.assignments || []).map(a => a.id === aid ? { ...a, done: !a.done } : a),
+    }));
+
+  const addAssignment = cid => {
+    if (!assignForm.title?.trim()) return;
+    const a = { id: uid(), title: assignForm.title.trim(), due: assignForm.due || '', weight: assignForm.weight || '', grade: '', done: false };
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, assignments: [...(c.assignments || []), a], updated: Date.now() }));
+    setAssignForm({}); setShowAddAssign(false);
+  };
+
+  const setGrade = (cid, aid, grade) =>
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : {
+      ...c, updated: Date.now(),
+      assignments: (c.assignments || []).map(a => a.id === aid ? { ...a, grade } : a),
+    }));
+
+  const STATUS_INFO = {
+    active:    { label:'Active',    color:'var(--success)',  bg:'rgba(52,211,153,.12)'   },
+    paused:    { label:'Paused',    color:'var(--warning)',  bg:'rgba(251,191,36,.12)'   },
+    completed: { label:'Completed', color:'var(--accent)',   bg:'rgba(167,139,250,.15)'  },
+  };
+
+  const effectiveStatusInfo = c => {
+    const phase = coursePhase(c);
+    if (phase === 'upcoming')
+      return { label:'Not started', color:'var(--text-secondary)', bg:'rgba(148,163,184,.12)' };
+    if (phase === 'overdue' && c.status !== 'completed')
+      return { label:'Reschedule', color:'var(--danger)', bg:'rgba(239,68,68,.12)' };
+    return STATUS_INFO[c.status] || STATUS_INFO.active;
+  };
+
+  const inp = { background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-primary)', fontSize:13, padding:'7px 11px', outline:'none', fontFamily:'Manrope,sans-serif', width:'100%', boxSizing:'border-box' };
+  const pad = isMobile ? '20px 16px' : '32px 36px';
+
+  const courseModalJsx = !showForm ? null : (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) closeForm(); }}>
+      <div className="modal fadeUp" style={{ width:460, maxWidth:'95vw', maxHeight:'90vh', overflowY:'auto' }}>
+        <div style={{ padding:'18px 22px', borderBottom:'1px solid var(--border)', display:'flex', justifyContent:'space-between', alignItems:'center', position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
+          <div style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600 }}>{editingId ? 'Edit Course' : 'New Course'}</div>
+          <button onClick={closeForm} style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:20, lineHeight:1 }}>×</button>
+        </div>
+        <div style={{ padding:'18px 22px', display:'flex', flexDirection:'column', gap:12 }}>
+          <div style={{ display:'flex', gap:8 }}>
+            <input value={form.emoji||'📚'} onChange={e => setForm(f => ({ ...f, emoji:e.target.value }))}
+              style={{ width:48, textAlign:'center', fontSize:20, background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-primary)', padding:'5px 4px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
+            <input value={form.title||''} onChange={e => setForm(f => ({ ...f, title:e.target.value }))}
+              placeholder="Course title *" onKeyDown={e => e.key==='Enter' && saveForm()}
+              style={{ ...inp, flex:1, width:'auto' }}/>
+          </div>
+          <input value={form.description||''} onChange={e => setForm(f => ({ ...f, description:e.target.value }))} placeholder="Description (optional)" style={inp}/>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
+            <input value={form.instructor||''} onChange={e => setForm(f => ({ ...f, instructor:e.target.value }))} placeholder="Instructor" style={inp}/>
+            <input value={form.platform||''} onChange={e => setForm(f => ({ ...f, platform:e.target.value }))} placeholder="Platform (e.g. Udemy)" style={inp}/>
+          </div>
+          <input value={form.url||''} onChange={e => setForm(f => ({ ...f, url:e.target.value }))} placeholder="Course URL (optional)" style={inp}/>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
+            <div>
+              <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Start date</div>
+              <input type="date" value={form.startDate||''} onChange={e => setForm(f => ({ ...f, startDate:e.target.value }))} style={inp}/>
+            </div>
+            <div>
+              <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Expected end date</div>
+              <input type="date" value={form.endDate||''} onChange={e => setForm(f => ({ ...f, endDate:e.target.value }))} style={inp}/>
+            </div>
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
+            <div>
+              <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Status</div>
+              <select value={form.status||'active'} onChange={e => setForm(f => ({ ...f, status:e.target.value }))} style={{ ...inp, padding:'7px 11px' }}>
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+                <option value="completed">Completed</option>
+              </select>
+            </div>
+            <div>
+              <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Colour</div>
+              <div style={{ display:'flex', gap:7, paddingTop:6, flexWrap:'wrap' }}>
+                {COURSE_COLORS.map(col => (
+                  <div key={col.id} onClick={() => setForm(f => ({ ...f, color:col.id }))}
+                    style={{ width:22, height:22, borderRadius:99, background:col.hex, cursor:'pointer', border:form.color===col.id?'2.5px solid var(--text-primary)':'2.5px solid transparent', boxSizing:'border-box' }}/>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div style={{ display:'flex', gap:8, justifyContent:'flex-end', paddingTop:4 }}>
+            <button onClick={closeForm}
+              style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-secondary)', cursor:'pointer', fontSize:12.5, padding:'7px 16px', fontFamily:'Manrope,sans-serif' }}>Cancel</button>
+            <button onClick={saveForm} disabled={!form.title?.trim()}
+              style={{ background:form.title?.trim()?'var(--accent)':'var(--fill)', border:'none', borderRadius:7, color:form.title?.trim()?'#fff':'var(--text-muted)', cursor:form.title?.trim()?'pointer':'not-allowed', fontSize:12.5, fontWeight:600, padding:'7px 20px', fontFamily:'Manrope,sans-serif' }}>
+              {editingId ? 'Save changes' : 'Add course'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* Plain function, not a component — a nested component would remount (and
+     drop input focus on iOS) on every keystroke, see CourseModal history.
+     The scene, Ambience panel and photo credit come from the app-level CafeFrame. */
+  const shell = content => (
+    <>
+      <div className="scrollbar cafe-scroll" style={{ position:'relative', flex:1, overflowY:'auto', overflowX:'hidden', padding:pad }}>
+        {content}
+      </div>
+      {courseModalJsx}
+    </>
+  );
+
+  const timerJsx = (compact, fixedCourseId) => (
+    <StudyTimerCard state={state} update={update} pom={pom} setPom={setPom} compact={compact} fixedCourseId={fixedCourseId}/>
+  );
+
+  /* ── Detail view ── */
+  if (selected) {
+    const pct    = courseProgress(selected);
+    const days   = daysLeft(selected.endDate);
+    const accent = colorHex(selected.color);
+    const si     = effectiveStatusInfo(selected);
+    const doneC  = doneLessons(selected);
+    const totalC = totalLessons(selected);
+    const upcoming   = (selected.assignments || []).filter(a => !a.done).sort((a, b) => (a.due||'').localeCompare(b.due||''));
+    const doneAssigns = (selected.assignments || []).filter(a => a.done);
+
+    return shell(
+      <div className="cafe-sheet" style={{ padding:isMobile ? '18px 16px' : '26px 30px' }}>
+        {/* Back row */}
+        <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:isMobile?16:24 }}>
+          <button onClick={() => setSelectedId(null)}
+            style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-secondary)', cursor:'pointer', padding:'5px 12px', fontSize:12, display:'flex', alignItems:'center', gap:5, fontFamily:'Manrope,sans-serif' }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width:12, height:12 }}><polyline points="15 18 9 12 15 6"/></svg>
+            Courses
+          </button>
+          <div style={{ flex:1 }}/>
+          <button onClick={() => openEdit(selected)}
+            style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-secondary)', cursor:'pointer', padding:'5px 12px', fontSize:12, fontFamily:'Manrope,sans-serif' }}>Edit</button>
+          <button onClick={() => deleteCourse(selected.id)}
+            style={{ background:'none', border:'1px solid var(--danger)', borderRadius:7, color:'var(--danger)', cursor:'pointer', padding:'5px 12px', fontSize:12, fontFamily:'Manrope,sans-serif' }}>Delete</button>
+        </div>
+
+        {/* Header */}
+        <div style={{ display:'flex', alignItems:'flex-start', gap:16, marginBottom:24 }}>
+          <span style={{ fontSize:36, lineHeight:1, flexShrink:0 }}>{selected.emoji||'📚'}</span>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:isMobile?20:26, fontWeight:600, wordBreak:'break-word', lineHeight:1.15 }}>{selected.title}</div>
+            {(selected.instructor||selected.platform) && (
+              <div style={{ color:'var(--text-secondary)', fontSize:13, marginTop:4 }}>{[selected.instructor,selected.platform].filter(Boolean).join(' · ')}</div>
+            )}
+            {selected.description && (
+              <div style={{ color:'var(--text-tertiary)', fontSize:13, marginTop:6, lineHeight:1.55, maxWidth:600 }}>{selected.description}</div>
+            )}
+          </div>
+        </div>
+
+        {/* Stats cards */}
+        <div style={{ display:'grid', gridTemplateColumns:isMobile?'1fr 1fr':'repeat(5,1fr)', gap:12, marginBottom:20 }}>
+          {[
+            { label:'Status',       val:<span style={{ color:si.color, background:si.bg, borderRadius:5, padding:'2px 8px', fontSize:12, fontWeight:600 }}>{si.label}</span> },
+            { label:'Started',      val:selected.startDate ? new Date(selected.startDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : '—' },
+            { label:'Target date',  val:selected.endDate   ? new Date(selected.endDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : '—' },
+            { label:days===null?'Progress':days<0?'Overdue':days===0?'Deadline':'Days left',
+              val:days===null ? `${pct}%`
+                : days<0  ? <span style={{ color:'var(--danger)',   fontWeight:600 }}>{Math.abs(days)}d overdue</span>
+                : days===0? <span style={{ color:'var(--warning)',  fontWeight:600 }}>Today!</span>
+                :           <span style={{ color:days<7?'var(--warning)':'var(--text-primary)', fontWeight:600 }}>{days}d</span> },
+            { label:'Studied',      val:courseStudySecs(selected.id) > 0 ? fmtStudy(courseStudySecs(selected.id)) : '—' },
+          ].map(({ label, val }) => (
+            <div key={label} className="card" style={{ padding:'12px 16px' }}>
+              <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.07em', color:'var(--text-secondary)', textTransform:'uppercase', marginBottom:5 }}>{label}</div>
+              <div style={{ fontSize:14, color:'var(--text-primary)' }}>{val}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Progress bar */}
+        <div className="card" style={{ padding:'14px 18px', marginBottom:24 }}>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
+            <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.06em', color:'var(--text-secondary)', textTransform:'uppercase' }}>Overall progress</div>
+            <div style={{ fontSize:13, fontWeight:600, color:accent }}>{pct}% · {doneC}/{totalC} lessons</div>
+          </div>
+          <div style={{ height:8, background:'var(--fill)', borderRadius:99, overflow:'hidden' }}>
+            <div style={{ height:'100%', width:`${pct}%`, background:`linear-gradient(90deg,${accent}99,${accent})`, borderRadius:99, transition:'width .4s var(--ease)' }}/>
+          </div>
+        </div>
+
+        {timerJsx(true, selected.id)}
+
+        <div style={{ display:'grid', gridTemplateColumns:isMobile?'1fr':'1fr 1fr', gap:20, alignItems:'start' }}>
+          {/* Modules */}
+          <div>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
+              <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--accent)', textTransform:'uppercase' }}>Modules & Lessons</div>
+              <button onClick={() => setAddingModule(v => !v)}
+                style={{ background:'none', border:'none', color:'var(--accent)', cursor:'pointer', fontSize:12, fontFamily:'Manrope,sans-serif', padding:0 }}>+ Module</button>
+            </div>
+
+            {addingModule && (
+              <div style={{ display:'flex', gap:6, marginBottom:10 }}>
+                <input autoFocus value={moduleInput} onChange={e => setModuleInput(e.target.value)}
+                  onKeyDown={e => { if(e.key==='Enter') addModule(selected.id); if(e.key==='Escape'){setAddingModule(false);setModuleInput('');} }}
+                  placeholder="Module name…"
+                  style={{ flex:1, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:6, color:'var(--text-primary)', fontSize:12, padding:'5px 9px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
+                <button onClick={() => addModule(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
+                <button onClick={() => { setAddingModule(false); setModuleInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>✕</button>
+              </div>
+            )}
+
+            {(selected.modules||[]).length===0 && !addingModule && (
+              <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No modules yet. Add one to track lessons.</div>
+            )}
+
+            {(selected.modules||[]).map(mod => {
+              const isExpanded   = expandedMods.has(mod.id);
+              const modLessons   = mod.lessons || [];
+              const modDone      = modLessons.filter(l => l.done).length;
+              const isAddingHere = addingLesson === mod.id;
+              return (
+                <div key={mod.id} className="card" style={{ marginBottom:8, overflow:'hidden' }}>
+                  <div onClick={() => setExpandedMods(prev => { const s=new Set(prev); s.has(mod.id)?s.delete(mod.id):s.add(mod.id); return s; })}
+                    style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', cursor:'pointer' }}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:11, height:11, color:'var(--text-secondary)', flexShrink:0, transform:isExpanded?'rotate(90deg)':'none', transition:'transform .15s' }}><polyline points="9 18 15 12 9 6"/></svg>
+                    <span style={{ flex:1, fontSize:13, fontWeight:600, color:'var(--text-primary)', wordBreak:'break-word' }}>{mod.title}</span>
+                    <span style={{ fontSize:11, color:'var(--text-secondary)', flexShrink:0 }}>{modDone}/{modLessons.length}</span>
+                    {modLessons.length>0 && (
+                      <div style={{ width:36, height:4, background:'var(--fill)', borderRadius:99, overflow:'hidden', flexShrink:0 }}>
+                        <div style={{ height:'100%', width:`${Math.round(modDone/modLessons.length*100)}%`, background:accent, borderRadius:99 }}/>
+                      </div>
+                    )}
+                  </div>
+                  {isExpanded && (
+                    <div style={{ borderTop:'1px solid var(--border)', paddingBottom:6 }}>
+                      {modLessons.map(lesson => (
+                        <div key={lesson.id} onClick={() => toggleLesson(selected.id, mod.id, lesson.id)}
+                          style={{ display:'flex', alignItems:'center', gap:8, padding:'5px 14px', cursor:'pointer' }}>
+                          <span className={`tick${lesson.done?' on':''}`} style={{ width:14, height:14, borderRadius:3, flexShrink:0 }}>
+                            {lesson.done && <svg style={{ width:7, height:7 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+                          </span>
+                          <span style={{ flex:1, fontSize:12.5, color:lesson.done?'var(--text-muted)':'var(--text-primary)', textDecoration:lesson.done?'line-through':'none', wordBreak:'break-word' }}>{lesson.title}</span>
+                        </div>
+                      ))}
+                      {isAddingHere ? (
+                        <div style={{ display:'flex', gap:6, padding:'4px 10px 0' }}>
+                          <input autoFocus value={lessonInput} onChange={e => setLessonInput(e.target.value)}
+                            onKeyDown={e => { if(e.key==='Enter') addLesson(selected.id,mod.id); if(e.key==='Escape'){setAddingLesson(null);setLessonInput('');} }}
+                            placeholder="Lesson name…"
+                            style={{ flex:1, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:5, color:'var(--text-primary)', fontSize:12, padding:'4px 8px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
+                          <button onClick={() => addLesson(selected.id,mod.id)} style={{ background:'var(--accent)', border:'none', borderRadius:5, color:'#fff', fontSize:11, padding:'4px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
+                          <button onClick={() => { setAddingLesson(null); setLessonInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:5, color:'var(--text-secondary)', fontSize:11, padding:'4px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>✕</button>
+                        </div>
+                      ) : (
+                        <button onClick={e => { e.stopPropagation(); setAddingLesson(mod.id); setLessonInput(''); }}
+                          style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:11.5, padding:'4px 14px', fontFamily:'Manrope,sans-serif' }}>+ Add lesson</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Assignments */}
+          <div>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
+              <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--warning)', textTransform:'uppercase' }}>Assignments</div>
+              <button onClick={() => { setShowAddAssign(v => !v); setAssignForm({}); }}
+                style={{ background:'none', border:'none', color:'var(--warning)', cursor:'pointer', fontSize:12, fontFamily:'Manrope,sans-serif', padding:0 }}>+ Add</button>
+            </div>
+
+            {showAddAssign && (
+              <div className="card" style={{ padding:'12px 14px', marginBottom:10 }}>
+                <input autoFocus value={assignForm.title||''} onChange={e => setAssignForm(f => ({ ...f, title:e.target.value }))}
+                  placeholder="Assignment title *"
+                  style={{ ...inp, marginBottom:8, fontSize:12 }}/>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:10 }}>
+                  <div>
+                    <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Due date</div>
+                    <input type="date" value={assignForm.due||''} onChange={e => setAssignForm(f => ({ ...f, due:e.target.value }))} style={{ ...inp, fontSize:12 }}/>
+                  </div>
+                  <div>
+                    <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Weight (%)</div>
+                    <input type="number" value={assignForm.weight||''} onChange={e => setAssignForm(f => ({ ...f, weight:e.target.value }))} placeholder="e.g. 20" style={{ ...inp, fontSize:12 }}/>
+                  </div>
+                </div>
+                <div style={{ display:'flex', gap:6 }}>
+                  <button onClick={() => addAssignment(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 12px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Save</button>
+                  <button onClick={() => { setShowAddAssign(false); setAssignForm({}); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 12px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {upcoming.length===0 && !showAddAssign && (
+              <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No upcoming assignments.</div>
+            )}
+
+            {upcoming.map(a => {
+              const isOver = a.due && a.due < todayKey();
+              return (
+                <div key={a.id} className="card" style={{ padding:'10px 14px', marginBottom:8, display:'flex', alignItems:'flex-start', gap:10 }}>
+                  <span className="tick" onClick={() => toggleAssign(selected.id,a.id)} style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer', marginTop:2 }}/>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:13, color:'var(--text-primary)', fontWeight:500, wordBreak:'break-word' }}>{a.title}</div>
+                    <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap' }}>
+                      {a.due && <span style={{ fontSize:11, color:isOver?'var(--danger)':'var(--text-secondary)', display:'inline-flex', alignItems:'center', gap:4 }}>{isOver && CAFE_ALERT}{new Date(a.due+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span>}
+                      {a.weight && <span style={{ fontSize:11, color:'var(--text-muted)' }}>{a.weight}% weight</span>}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {doneAssigns.length>0 && (
+              <div style={{ marginTop:16 }}>
+                <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.07em', color:'var(--text-secondary)', textTransform:'uppercase', marginBottom:8 }}>Completed</div>
+                {doneAssigns.map(a => (
+                  <div key={a.id} className="card" style={{ padding:'8px 14px', marginBottom:6, display:'flex', alignItems:'center', gap:10 }}>
+                    <span className="tick on" onClick={() => toggleAssign(selected.id,a.id)} style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer' }}>
+                      <svg style={{ width:8, height:8 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>
+                    </span>
+                    <span style={{ flex:1, fontSize:12.5, color:'var(--text-muted)', textDecoration:'line-through', wordBreak:'break-word' }}>{a.title}</span>
+                    <input value={a.grade||''} onChange={e => setGrade(selected.id,a.id,e.target.value)}
+                      placeholder="Grade"
+                      style={{ width:58, background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:5, color:'var(--success)', fontSize:11, padding:'3px 7px', outline:'none', fontFamily:'Manrope,sans-serif', fontWeight:600, textAlign:'center' }}/>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Course notes */}
+        <div style={{ marginTop:24 }}>
+          <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--text-secondary)', textTransform:'uppercase', marginBottom:10 }}>Course Notes</div>
+          <div className="card" style={{ padding:2 }}>
+            <textarea value={selected.notes||''} onChange={e => updateCourse(selected.id,{notes:e.target.value})}
+              placeholder="Notes, resources, links…"
+              style={{ width:'100%', boxSizing:'border-box', minHeight:90, background:'transparent', border:'none', color:'var(--text-primary)', fontSize:13, padding:'12px 15px', outline:'none', fontFamily:'Manrope,sans-serif', lineHeight:1.6, resize:'vertical' }}/>
+          </div>
+        </div>
+
+        {safeTypedUrl(selected.url) && (
+          <div style={{ marginTop:14 }}>
+            <a href={safeTypedUrl(selected.url)} target="_blank" rel="noopener noreferrer"
+              style={{ color:'var(--accent)', fontSize:13, textDecoration:'none', display:'inline-flex', alignItems:'center', gap:5 }}
+              onMouseEnter={e => e.currentTarget.style.textDecoration='underline'}
+              onMouseLeave={e => e.currentTarget.style.textDecoration='none'}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" style={{ width:13, height:13 }}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              Open course link
+            </a>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ── Home: course grid ── */
+  const active = courses
+    .filter(c => c.status !== 'completed')
+    .sort((a, b) => {
+      const da = daysLeft(a.endDate), db = daysLeft(b.endDate);
+      if (da === null && db === null) return 0;
+      if (da === null) return 1;
+      if (db === null) return -1;
+      return da - db;
+    });
+  const completed = courses.filter(c => c.status === 'completed');
+
+  const today       = todayKey();
+  const weekAhead   = (() => { const d = new Date(); d.setDate(d.getDate() + 7); return fmtKey(d); })();
+  const openAssigns = active.flatMap(c => (c.assignments || []).filter(a => !a.done && a.due).map(a => ({ a, c })));
+  const upNext      = [...openAssigns].sort((x, y) => x.a.due.localeCompare(y.a.due)).slice(0, 4);
+  const dueSoon     = openAssigns.filter(x => x.a.due <= weekAhead).length;
+  const lessonsDone = courses.reduce((s, c) => s + doneLessons(c), 0);
+  const showBoard   = cafe.showUpNext && courses.length > 0;
+  const gridCols    = isMobile ? '1fr' : 'repeat(auto-fill,minmax(290px,1fr))';
+
+  const courseCard = c => {
+    const done = c.status === 'completed';
+    const pct  = courseProgress(c);
+    const days = daysLeft(c.endDate);
+    const acc  = colorHex(c.color);
+    const si   = effectiveStatusInfo(c);
+    const tl   = totalLessons(c);
+    const studied = courseStudySecs(c.id);
+    const stamp = done ? { text:'Finished', color:'var(--success)' }
+      : days === null ? null
+      : days < 0   ? { text:`${Math.abs(days)}d overdue`, color:'var(--danger)' }
+      : days === 0 ? { text:'Due today', color:'var(--warning)' }
+      :              { text:`${days}d left`, color:days < 7 ? 'var(--warning)' : 'var(--text-secondary)' };
+    return (
+      <div key={c.id} className={`card cafe-course${done ? ' done' : ''}`} onClick={() => setSelectedId(c.id)}>
+        <span className="cafe-spine" style={{ background:acc }}/>
+        <div style={{ display:'flex', alignItems:'flex-start', gap:12, marginBottom:14 }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontWeight:600, fontSize:16, lineHeight:1.25, color:'var(--text-primary)', wordBreak:'break-word' }}>{c.title}</div>
+            {(c.instructor || c.platform) && (
+              <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:3 }}>{[c.instructor, c.platform].filter(Boolean).join(' · ')}</div>
+            )}
+          </div>
+          {!done && (
+            <span style={{ fontSize:10.5, color:si.color, background:si.bg, borderRadius:5, padding:'2px 8px', fontWeight:600, flexShrink:0 }}>{si.label}</span>
+          )}
+        </div>
+        <div style={{ height:6, background:'var(--fill)', borderRadius:99, overflow:'hidden', marginBottom:10 }}>
+          <div style={{ height:'100%', width:`${pct}%`, background:`linear-gradient(90deg,${acc}aa,${acc})`, borderRadius:99, transition:'width .4s var(--ease)' }}/>
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8 }}>
+          <span style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
+            <b style={{ color:'var(--text-primary)', fontWeight:700 }}>{pct}%</b>
+            {tl > 0 && ` · ${doneLessons(c)}/${tl} lessons`}
+          </span>
+          {stamp && <span className="cafe-stamp" style={{ color:stamp.color }}>{stamp.text}</span>}
+        </div>
+        <div style={{ marginTop:8, fontSize:11.5, color:'var(--text-secondary)' }} title="Time spent in Study timer sessions">
+          {studied > 0
+            ? <><b style={{ color:'var(--text-primary)', fontWeight:700 }}>{fmtStudy(studied)}</b> studied</>
+            : 'Not studied yet'}
+        </div>
+      </div>
+    );
+  };
+
+  const boardJsx = !showBoard ? null : (
+    <div className="cafe-board">
+      <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:8, marginBottom:6 }}>
+        <div style={{ fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600 }}>Up next</div>
+        <div style={{ fontSize:10, letterSpacing:'.14em', textTransform:'uppercase', opacity:.6 }}>Today's menu</div>
+      </div>
+      {upNext.length === 0 ? (
+        <div style={{ fontSize:13, opacity:.75, padding:'8px 0 4px' }}>Nothing due — enjoy your coffee ☕</div>
+      ) : upNext.map(({ a, c }) => {
+        const over    = a.due < today;
+        const isToday = a.due === today;
+        return (
+          <div key={`${c.id}-${a.id}`} className="cafe-board-row" onClick={() => setSelectedId(c.id)}>
+            <span style={{ flexShrink:0 }}>{c.emoji || '📚'}</span>
+            <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{a.title}</span>
+            <span className="cafe-board-leader"/>
+            <span style={{ flexShrink:0, fontSize:12, color:over ? '#f4a28c' : isToday ? '#f3cf7a' : 'rgba(243,239,230,.8)' }}>
+              {over ? 'Overdue' : isToday ? 'Today' : new Date(a.due + 'T00:00:00').toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const stats = [
+    { n:active.length, label:'On the go' },
+    { n:lessonsDone,   label:'Lessons done' },
+    { n:dueSoon,       label:'Due this week' },
+  ];
+
+  return shell(
+    <div style={{ maxWidth:1120, margin:'0 auto' }}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<GreetingEyebrow state={state} update={update} isMobile={isMobile}/>}
+        title="Student Hub"
+        subtitle="Pull up a chair — your courses, lessons and deadlines."
+        actions={<>
+          <AmbienceButton/>
+          <button onClick={openAdd} className="btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:6 }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:13, height:13 }} aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            Add course
+          </button>
+        </>}/>
+
+      {courses.length === 0 ? (
+        <div className="cafe-top no-board">
+          <div className="card" style={{ textAlign:'center', padding:'48px 20px' }}>
+            <div style={{ fontSize:44, marginBottom:10 }}>☕</div>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:19, fontWeight:600, color:'var(--text-primary)', marginBottom:6 }}>Your table's free</div>
+            <div style={{ fontSize:13, color:'var(--text-secondary)', marginBottom:20 }}>Add a course to start tracking lessons, assignments and deadlines.</div>
+            <button onClick={openAdd} className="btn-primary">Add first course</button>
+          </div>
+          {timerJsx(false)}
+        </div>
+      ) : (
+        <div className={`cafe-top${showBoard ? '' : ' no-board'}`}>
+          <div className="cafe-stats">
+            {stats.map(s => (
+              <div key={s.label} className="card cafe-stat">
+                <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:'var(--text-primary)', lineHeight:1.1 }}>{s.n}</span>
+                <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{s.label}</span>
+              </div>
+            ))}
+          </div>
+          {boardJsx}
+          {timerJsx(false)}
+        </div>
+      )}
+
+      {active.length > 0 && (
+        <>
+          <ShelfLabel>On the desk</ShelfLabel>
+          <div style={{ display:'grid', gridTemplateColumns:gridCols, gap:14, marginBottom:30 }}>
+            {active.map(courseCard)}
+          </div>
+        </>
+      )}
+
+      {completed.length > 0 && (
+        <>
+          <ShelfLabel>Finished — back on the shelf</ShelfLabel>
+          <div style={{ display:'grid', gridTemplateColumns:gridCols, gap:12 }}>
+            {completed.map(courseCard)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── App ── */
+function App() {
+  const [state, setStateRaw]   = useState(null);
+  const [syncStatus, setSyncStatus] = useState('idle'); /* idle|saving|synced|offline|unauth|local */
+  const [theme, setTheme]           = useState(() => ThemePref.get());
+  const [glass, setGlass]           = useState(() => GlassPref.get());
+  const [background, setBackground] = useState(() => BackgroundPref.get());
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  /* Full view for the notes editor. Owned here because it also hides the
+     sidebar and cover banner, which are rendered at this level. */
+  const [fullView, setFullViewRaw] = useState(() => FullViewPref.get());
+  const setFullView = useCallback(v => {
+    setFullViewRaw(prev => { const next = typeof v === 'function' ? v(prev) : v; FullViewPref.set(next); return next; });
+  }, []);
+
+  /* Escape leaves full view. It hides every other navigation affordance, so
+     without this a stuck state would need a page reload to escape. Ignored
+     while typing, so it can't fire mid-edit. */
+  useEffect(() => {
+    if (!fullView) return;
+    const onKey = e => {
+      if (e.key !== 'Escape') return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      setFullView(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [fullView, setFullView]);
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const saveTimer    = useRef(null);
+  const pendingFlush = useRef(null); /* latest unsaved state, cleared on successful D1 write */
+  const stateRef     = useRef(null); /* always-current state for syncNow closure */
+  const syncingRef   = useRef(false);
+  const lastSyncRef  = useRef(0);
+  stateRef.current = state;
+  const [installBanner, setInstallBanner] = useState(!!window._installPrompt);
+  const [pom, setPom] = useState(null);
+  /* Floating media player: any view can ask for it with openMedia(). Device-
+     local and never synced; lives here so it survives view changes. */
+  const [mediaReq, setMediaReq] = useState(null);
+  /* "Send to Folio" bookmarklet lands here with #yt-transcript=… */
+  const [ytImportError, setYtImportError] = useState(null);
+  useEffect(() => {
+    if (!state) return;
+    /* On load (the bookmarklet opens a new tab) and on a hash change (it fell
+       back to navigating a tab Folio was already open in). */
+    const take = () => {
+      if (!location.hash.startsWith('#yt-transcript=')) return;
+      const raw = location.hash.slice('#yt-transcript='.length);
+      history.replaceState(null, '', location.pathname + location.search);
+      /* The video and its transcript become a note, opened with the player ready. */
+      decodeYtImport(raw).then(async p => {
+        const item = { id: uid(), kind:'youtube', videoId:p.videoId, title:p.title || 'YouTube video', author:p.author || '', embeddable:true, createdAt: Date.now() };
+        const note = await createTranscriptNote({ update, title:item.title, lines:p.lines || [], emoji:'📺', media:[item] });
+        update('ui', ui => ({ ...ui, view:'notes', noteId:note.id }));
+        openMedia({ noteId:note.id, itemId:item.id });
+      }).catch(e => setYtImportError(e.message || 'Couldn’t read that transcript link'));
+    };
+    take();
+    window.addEventListener('hashchange', take);
+    return () => window.removeEventListener('hashchange', take);
+  }, [!!state]);
+  useEffect(() => {
+    const h = e => { if (e.detail?.noteId && e.detail?.itemId) setMediaReq({ ...e.detail, nonce: Date.now() }); };
+    window.addEventListener('folio-media', h);
+    return () => window.removeEventListener('folio-media', h);
+  }, []);
+
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', handler);
+    return () => window.removeEventListener('resize', handler);
+  }, []);
+
+  /* ── theme: device-local, applied via data-theme attribute + CSS vars ── */
+  useEffect(() => { applyTheme(theme); }, [theme]);
+  const changeTheme = id => { ThemePref.set(id); setTheme(id); };
+  useEffect(() => { applyGlass(glass); }, [glass]);
+  const changeGlass = n => { GlassPref.set(n); setGlass(n); };
+
+  /* ── background image/gif: device-local, applied via CSS vars ── */
+  /* In Study Café each section's scene replaces the background image. */
+  useEffect(() => { applyBackground(theme === 'cafe' ? null : background); }, [background, theme]);
+  const changeBackground = pref => { BackgroundPref.set(pref); setBackground(pref); };
+
+  /* ── section cover banners: synced via state.banners, one per main nav section ── */
+  const changeBanner = (sectionId, val) => {
+    update('banners', prev => {
+      const next = { ...(prev || {}) };
+      if (val == null) delete next[sectionId]; else next[sectionId] = val;
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const onReady = () => setInstallBanner(true);
+    const onDone  = () => setInstallBanner(false);
+    window.addEventListener('installpromptready', onReady);
+    window.addEventListener('appinstalled_done', onDone);
+    return () => {
+      window.removeEventListener('installpromptready', onReady);
+      window.removeEventListener('appinstalled_done', onDone);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('pwa-install-banner', installBanner);
+    return () => document.body.classList.remove('pwa-install-banner');
+  }, [installBanner]);
+
+  /* Full view hides the fixed mobile nav, and #app reserves 56px of bottom
+     padding for it — this class reclaims that space (see the CSS). */
+  useEffect(() => {
+    document.body.classList.toggle('notes-full-view', isNotesFullView(fullView, state, isMobile));
+    return () => document.body.classList.remove('notes-full-view');
+  }, [fullView, state?.ui?.view, state?.ui?.noteId, state?.notes, isMobile]);
+
+  /* Respect ?view= from manifest shortcuts */
+  const VALID_VIEWS = ['today','notes','journal','tasks','calendar','tags','folders','admin'];
+  const urlView = new URLSearchParams(location.search).get('view');
+  const startView = VALID_VIEWS.includes(urlView) ? urlView : null;
+
+  /* Merge new SEED keys in when DB shape evolves. ui and salah are merged a
+     level deeper so newly-added sub-keys (e.g. salah.offsets) reach state
+     saved before they existed. */
+  const hydrate = d => {
+    const seed = SEED();
+    const merged = {
+      ...seed, ...d,
+      ui:    { ...seed.ui,    ...(d?.ui    || {}) },
+      salah: { ...seed.salah, ...(d?.salah || {}),
+               offsets: { ...seed.salah.offsets, ...(d?.salah?.offsets || {}) } },
+    };
+    if (startView) merged.ui = { ...merged.ui, view: startView };
+    /* one-time migration: banners used to live in a device-local key before they synced */
+    if (!merged.banners || Object.keys(merged.banners).length === 0) {
+      const legacy = LegacyBannerPrefs.get();
+      if (legacy && Object.keys(legacy).length) merged.banners = legacy;
+    }
+    return merged;
+  };
+
+  /* ── merge a local snapshot against a freshly-pulled remote one ──
+     Per-item last-write-wins for notes/tasks/meetings/journal (via mergeById, which
+     also folds in tombstones so deletions survive a stale save from another device),
+     simple "keep local-only extras" for folders (no delete-tracking needed there),
+     and a plain union for tags (flat strings, no delete concept at all). */
+  const mergeState = (local, remote) => {
+    const merged = hydrate(remote);
+    TOMBSTONE_COLLECTIONS.forEach(key => {
+      const tKey = key + 'Deleted';
+      const { items, tombstones } = mergeById(local?.[key], remote?.[key], local?.[tKey], remote?.[tKey]);
+      merged[key] = items;
+      merged[tKey] = tombstones;
+    });
+    const remoteFolderIds = new Set((remote?.folders||[]).map(x => x.id));
+    const folderExtras = (local?.folders||[]).filter(x => !remoteFolderIds.has(x.id));
+    if (folderExtras.length) merged.folders = [...merged.folders, ...folderExtras];
+    const tagTombs = mergeTagTombstones(local?.tagsDeleted, remote?.tagsDeleted);
+    if (tagTombs.length || local?.tagsDeleted || remote?.tagsDeleted) merged.tagsDeleted = tagTombs;
+    merged.tags = liveTagList([...new Set([...(remote?.tags||[]), ...(local?.tags||[])])], tagTombs, merged);
+    const studyLog = mergeStudyLog(local?.studyLog, remote?.studyLog);
+    if (studyLog) merged.studyLog = studyLog;
+    return merged;
+  };
+
+  /* ── initial load ── */
+  useEffect(() => { (async () => {
+    const cache = Cache.read();
+    if (!Sync.configured()) {
+      setStateRaw(hydrate(cache));
+      setSyncStatus('local');
+      return;
+    }
+    try {
+      const remote = await Sync.load();
+      const remoteEmpty  = !remote?.notes || remote.notes.length === 0;
+      const cacheHasData = cache?.notes?.length > 0;
+      if (remoteEmpty && cacheHasData) {
+        const hydrated = hydrate(cache);
+        await Sync.save(hydrated);
+        setStateRaw(hydrated);
+      } else if (remoteEmpty) {
+        const seeded = hydrate(SEED());
+        await Sync.save(seeded);
+        setStateRaw(seeded);
+      } else {
+        // Per-item last-write-wins merge (with tombstones for deletes) between the local
+        // cache and the freshly-pulled remote copy
+        const merged = mergeState(cache, remote);
+        Sync.save(merged).catch(() => {});
+        setStateRaw(merged);
+      }
+      setSyncStatus('synced');
+    } catch(e) {
+      if (e.message === 'UNAUTHORIZED') {
+        Sync.setToken(null);
+        const hydrated = hydrate(cache);
+        setStateRaw({ ...hydrated, ui: { ...hydrated.ui, view: 'admin' } });
+        setSyncStatus('unauth');
+      } else {
+        setStateRaw(hydrate(cache));
+        setSyncStatus('offline');
+      }
+    }
+  })(); }, []);
+
+  /* ── reload state from server after token is saved in Admin → Sync ── */
+  const handleSyncConnected = useCallback(async (remote) => {
+    const cache = Cache.read();
+    const remoteEmpty = !remote?.notes || remote.notes.length === 0;
+    const cacheHasData = cache?.notes?.length > 0;
+    if (remoteEmpty && cacheHasData) {
+      const hydrated = hydrate(cache);
+      await Sync.save(hydrated);
+      setStateRaw(hydrated);
+    } else if (!remoteEmpty) {
+      const merged = mergeState(cache, remote);
+      await Sync.save(merged);
+      setStateRaw(merged);
+    }
+    setSyncStatus('synced');
+  }, []);
+
+  /* ── reschedule notifications whenever meetings or salah settings change ── */
+  useEffect(() => {
+    if (state?.meetings) scheduleNotifications(state);
+  }, [state?.meetings, state?.salah]);
+
+  /* Back-fills the SW-readable token cache for devices that connected before
+     mirrorTokenToSW existed (it's normally kept current by Sync.setToken). */
+  useEffect(() => { mirrorTokenToSW(Sync.getToken()); }, []);
+
+  /* ── keep ui.timezone current ──
+     The cron Worker has no local timezone of its own, so it builds every
+     reminder time in this zone. Detected rather than asked for, and refreshed
+     when it changes (travel, or the first load after this field was added) so
+     reminders follow you instead of staying pinned to where you set it up. */
+  useEffect(() => {
+    if (!state?.ui) return;
+    let tz = null;
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
+    if (tz && state.ui.timezone !== tz) update('ui', { ...state.ui, timezone: tz });
+  }, [state?.ui?.timezone]);
+
+  /* ── adhan: play audio when SW messages PLAY_ADHAN (app in foreground) ── */
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const handler = e => {
+      if (e.data?.type !== 'PLAY_ADHAN') return;
+      try {
+        const ac = new AudioContext();
+        [[440, 0], [554, 0.45], [659, 0.9], [554, 1.35], [440, 1.8]].forEach(([freq, t]) => {
+          const osc = ac.createOscillator(); const g = ac.createGain();
+          osc.connect(g); g.connect(ac.destination);
+          osc.frequency.value = freq; osc.type = 'sine';
+          g.gain.setValueAtTime(0, ac.currentTime + t);
+          g.gain.linearRampToValueAtTime(0.28, ac.currentTime + t + 0.08);
+          g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + t + 0.9);
+          osc.start(ac.currentTime + t); osc.stop(ac.currentTime + t + 0.9);
+        });
+      } catch {}
+    };
+    navigator.serviceWorker.addEventListener('message', handler);
+    return () => navigator.serviceWorker.removeEventListener('message', handler);
+  }, []);
+
+  /* ── reschedule notifications when app comes back to foreground ── */
+  useEffect(() => {
+    if (!state?.meetings) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') scheduleNotifications(state); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [state?.meetings, state?.salah]);
+
+  /* ── flush pending D1 write before the page is hidden/unloaded ── */
+  useEffect(() => {
+    const flush = () => {
+      if (!pendingFlush.current) return;
+      clearTimeout(saveTimer.current); saveTimer.current = null;
+      Sync.save(pendingFlush.current, { keepalive: true }).catch(() => {});
+      pendingFlush.current = null;
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, []);
+
+  /* ── manual / auto sync-now: pull remote, merge local extras, push if needed ── */
+  const syncNow = useCallback(async () => {
+    if (!Sync.configured()) {
+      setStateRaw(prev => prev && ({ ...prev, ui: { ...prev.ui, view: 'admin' } }));
+      return;
+    }
+    if (syncingRef.current) return;
+    syncingRef.current = true;
+    clearTimeout(saveTimer.current); saveTimer.current = null;
+    const pending = pendingFlush.current;
+    setSyncStatus('syncing');
+    try {
+      /* One authoritative round-trip: the server merges what we send into the
+         stored blob and hands back the result. The old load → merge-locally →
+         save sequence had a race in the gap — another device writing between
+         our GET and PUT was silently overwritten.
+         Any pending debounced write is subsumed by this one: it's an older
+         snapshot of the very state we're about to push. */
+      const res = await Sync.save(stateRef.current, { wantMerged: true });
+      if (pendingFlush.current === pending) pendingFlush.current = null;
+      const merged = hydrate(res?.data || stateRef.current);
+      Cache.write(merged);
+      setStateRaw(merged);
+      lastSyncRef.current = Date.now();
+      setSyncStatus('synced');
+    } catch(e) {
+      setSyncStatus(e.message === 'UNAUTHORIZED' ? 'unauth' : 'offline');
+    } finally {
+      syncingRef.current = false;
+    }
+  }, []);
+
+  /* ── cheap "has anything changed?" pull, for waking the app ──
+     A conditional GET costs one 304 when nothing moved, where a full syncNow
+     would upload the entire state. Only escalates to a real sync when there
+     are unsaved local edits or the server actually has something newer. */
+  const pullIfChanged = useCallback(async () => {
+    if (!Sync.configured() || syncingRef.current) return;
+    if (pendingFlush.current) { syncNow(); return; }
+    syncingRef.current = true;
+    try {
+      const remote = await Sync.load({ conditional: true });
+      lastSyncRef.current = Date.now();
+      if (remote) {
+        const merged = mergeState(stateRef.current, remote);
+        Cache.write(merged);
+        setStateRaw(merged);
+      }
+      setSyncStatus('synced');
+    } catch (e) {
+      setSyncStatus(e.message === 'UNAUTHORIZED' ? 'unauth' : 'offline');
+    } finally {
+      syncingRef.current = false;
+    }
+  }, [syncNow]);
+
+  /* ── auto-pull when app comes to foreground (critical for iPad PWA) ── */
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!Sync.configured()) return;
+      if (Date.now() - lastSyncRef.current < 30000) return; /* throttle: 30s minimum */
+      pullIfChanged();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [pullIfChanged]);
+
+  /* ── update: write localStorage immediately, debounce D1 by 1.5s ──
+     {lazy:true} is for high-frequency writes (several a second): localStorage still gets every change at once, but the PUT — the
+     WHOLE state blob, several MB with images — goes out at most every 20s,
+     instead of after every card. A normal update in the meantime pulls the
+     save forward again. The timer always saves the latest pending snapshot. */
+  const runSave = useCallback(async () => {
+    saveTimer.current = null;
+    const snap = pendingFlush.current;
+    if (!snap) return;
+    try {
+      await Sync.save(snap);
+      if (pendingFlush.current === snap) {
+        pendingFlush.current = null;
+        setSyncStatus('synced');
+      }
+    } catch(e) {
+      setSyncStatus(e.message === 'UNAUTHORIZED' ? 'unauth' : 'offline');
+    }
+  }, []);
+
+  const update = useCallback((key, val, opts) => {
+    setStateRaw(prev => {
+      const next = typeof val === 'function'
+        ? { ...prev, [key]: val(prev[key]) }
+        : { ...prev, [key]: val };
+      Cache.write(next);
+      if (Sync.configured()) {
+        pendingFlush.current = next;
+        setSyncStatus('saving');
+        if (opts?.lazy) {
+          if (!saveTimer.current) saveTimer.current = setTimeout(runSave, LAZY_SAVE_MS);
+        } else {
+          clearTimeout(saveTimer.current);
+          saveTimer.current = setTimeout(runSave, 1500);
+        }
+      }
+      return next;
+    });
+  }, [runSave]);
+
+  /* Push any lazily-held changes now — e.g. when a review session ends. */
+  const flushSave = useCallback(() => {
+    if (!pendingFlush.current || !Sync.configured()) return;
+    clearTimeout(saveTimer.current);
+    runSave();
+  }, [runSave]);
+
+  /* Whole-state replace for Admin → Data → Import, which restores a full
+     backup rather than editing one key — same write/debounce path as
+     `update` above, just skipping the per-key merge. */
+  const replaceState = useCallback((next) => {
+    Cache.write(next);
+    setStateRaw(next);
+    if (Sync.configured()) {
+      pendingFlush.current = next;
+      setSyncStatus('saving');
+      clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(runSave, 1500);
+    }
+  }, [runSave]);
+
+  if (!state) return (
+    <div style={{display:'flex',height:'100vh',alignItems:'center',justifyContent:'center',flexDirection:'column',gap:10,color:'var(--text-muted)'}}>
+      <img src="/folio-icon.svg" alt="" style={{width:30,height:30,borderRadius:7}}/>
+      <span style={{fontSize:13,fontFamily:'Manrope,sans-serif'}}>Loading Folio…</span>
+    </div>
+  );
+
+  const views = { today:TodayView, notes:NotesView, journal:JournalView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView };
+  const View  = views[state.ui.view] || TodayView;
+  const section = views[state.ui.view] ? state.ui.view : 'today';
+  /* The café frame (scene + Ambience) wraps every page in the Study Café theme,
+     and the Student Hub in every theme, as it always had its own look. */
+  const cafeActive = theme === 'cafe' || section === 'student';
+  const viewEl = (
+    <View state={state} update={update} isMobile={isMobile} pom={pom} setPom={setPom}
+      fullView={fullView} setFullView={setFullView}
+      hydrate={hydrate} replaceState={replaceState}
+      theme={theme} changeTheme={changeTheme} glass={glass} changeGlass={changeGlass} background={background} changeBackground={changeBackground}
+      syncStatus={syncStatus} onSync={syncNow} onConnected={handleSyncConnected} flushSave={flushSave}/>
+  );
+
+  const notesFullView = isNotesFullView(fullView, state, isMobile);
+  /* On mobile, opening a note already goes full-bleed (see the isMobile branch
+     in NotesView) — the section cover banner above it just adds scroll
+     distance before reaching the note itself, for no benefit since the note's
+     own title/emoji is already the visual header at that point. Sidebar and
+     MobileNav stay put here (unlike notesFullView) — they're not what's
+     eating vertical space, and MobileNav in particular is the fallback way
+     out of the editor. */
+  const mobileNoteOpen = isMobile && state.ui.view === 'notes' && !!state.ui.noteId
+    && (state.notes || []).some(n => n.id === state.ui.noteId);
+
+  return (
+    <div style={{isolation:'isolate',display:'flex',width:'100%',height:'100%',minWidth:0,overflow:'hidden'}}>
+      <div id="app-bg-image"/>
+      <div id="app-bg-scrim"/>
+      {!notesFullView && (
+        <Sidebar state={state} update={update} syncStatus={syncStatus}
+          onSync={syncNow} collapsed={!sidebarOpen} onToggle={()=>setSidebarOpen(v=>!v)}/>
+      )}
+      <div className="main">
+        {/* Cover banners belong to the other themes — in Study Café each section's scene replaces them. */}
+        {!notesFullView && !mobileNoteOpen && state.ui.view!=='admin' && theme!=='cafe'
+          && !(state.ui.view==='student' && studyCafePrefs(state).scene) && (
+          <SectionBanner sectionId={state.ui.view} banner={state.banners?.[state.ui.view]} onChange={v=>changeBanner(state.ui.view,v)} isMobile={isMobile}/>
+        )}
+        <div style={{flex:1,minHeight:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
+          {cafeActive ? (
+            <CafeFrame state={state} update={update} section={section} isMobile={isMobile}>{viewEl}</CafeFrame>
+          ) : viewEl}
+        </div>
+      </div>
+      {!notesFullView && (
+        <MobileNav state={state} update={update} syncStatus={syncStatus}/>
+      )}
+      {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
+      {installBanner && <InstallBanner/>}
+      {ytImportError && (
+        <div className="card" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',zIndex:60,padding:'10px 14px',display:'flex',gap:10,alignItems:'center',fontSize:13,color:'var(--danger)'}}>
+          {ytImportError}<button className="icon-btn" aria-label="Dismiss" onClick={()=>setYtImportError(null)}>{Ic.x}</button>
+        </div>
+      )}
+      {mediaReq && <MediaPanel req={mediaReq} state={state} update={update} isMobile={isMobile} onClose={()=>setMediaReq(null)}/>}
+      <PomodoroWidget pom={pom} setPom={setPom} tasks={state.tasks} update={update} isMobile={isMobile}
+        hidden={state.ui.view==='student'}/>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('app')).render(<App/>);
