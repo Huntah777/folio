@@ -123,7 +123,15 @@ html,body{height:100%;background:var(--bg-app);color:var(--text-primary);font-fa
 /* layout */
 #app-bg-image{position:fixed;inset:0;z-index:-2;background:var(--app-bg-image,none) center/cover no-repeat;background-color:var(--bg-app)}
 #app-bg-scrim{position:fixed;inset:0;z-index:-1;background:var(--app-bg-scrim,transparent)}
-#app{display:flex;height:100vh;overflow:hidden}
+/* Safe areas (Dynamic Island, home indicator, landscape notch) and the tab bar,
+   defined once. The tab bar sits low like iOS's own: its buttons overlap the top
+   of the home-indicator gap instead of floating a full 34px above it. */
+:root{--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--safe-right:env(safe-area-inset-right,0px);
+  --nav-h:0px;--nav-pad:0px;--nav-total:0px}
+/* dvh, not vh: in Safari 100vh is the height with the toolbar hidden, so the
+   bottom of every page sat behind the toolbar. The app draws under the status
+   bar (viewport-fit=cover), so it pads itself clear of the Dynamic Island. */
+#app{display:flex;height:100vh;height:100dvh;overflow:hidden;padding-top:var(--safe-top);padding-left:var(--safe-left);padding-right:var(--safe-right)}
 .sidebar{width:232px;min-width:232px;background:var(--bg-sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
 .main{flex:1;overflow:hidden;display:flex;flex-direction:column}
 
@@ -364,8 +372,8 @@ input:focus,textarea:focus{outline:none}
 .cafe-board-row{display:flex;align-items:baseline;gap:8px;padding:6px 0;cursor:pointer;font-size:13px}
 .cafe-board-row:hover .cafe-board-title{text-decoration:underline;text-underline-offset:3px}
 .cafe-board-leader{flex:1;min-width:16px;border-bottom:1.5px dotted rgba(243,239,230,.32);transform:translateY(-4px)}
-.cafe-stat{padding:12px 16px;display:flex;flex-direction:column;gap:2px}
-.cafe-libgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.cafe-stat{padding:12px 16px;display:flex;flex-direction:column;gap:2px;overflow-wrap:break-word}
+.cafe-libgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr))}
 .cafe-libnote{padding:14px 16px 12px 22px}
 /* Notes: list as a paper drawer, editor as a sheet floating on the scene */
 .study-cafe .cafe-panel{background:color-mix(in srgb,var(--bg-surface-2) 90%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2);color:var(--text-primary)}
@@ -380,8 +388,8 @@ input:focus,textarea:focus{outline:none}
 .note-card.cafe-notecard{padding-left:21px;box-shadow:inset 5px 0 0 var(--spine,transparent),var(--shadow-1),inset 0 1px 0 var(--hairline)}
 .note-card.cafe-notecard:hover{box-shadow:inset 5px 0 0 var(--spine,transparent),var(--shadow-2),inset 0 1px 0 var(--hairline)}
 .note-card.cafe-notecard.sel{box-shadow:inset 5px 0 0 var(--spine,transparent),0 0 0 1px var(--accent-ring)}
-.cafe-stats-row{display:grid;gap:10px;grid-template-columns:repeat(4,1fr);margin-bottom:18px}
-@container (max-width:600px){.cafe-stats-row{grid-template-columns:repeat(2,1fr)}}
+.cafe-stats-row{display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px}
+@container (max-width:600px){.cafe-stats-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* Spine as an inset edge so it follows the rounded corners — task cards can't
    clip (overflow:hidden) because their tag picker and on-hold popover overflow. */
 .card.cafe-taskcard{position:relative;overflow:visible;padding:0;box-shadow:inset 6px 0 0 var(--spine,transparent),var(--shadow-1),inset 0 1px 0 var(--hairline);transition:box-shadow var(--dur) var(--ease),border-color var(--dur) var(--ease)}
@@ -400,17 +408,20 @@ input:focus,textarea:focus{outline:none}
 /* Top row: stats · Up next · timer. Container queries rather than isMobile so
    a tablet in landscape (sidebar + ~800px of content) reflows too. */
 .cafe-scroll{container-type:inline-size}
+/* Grid items default to min-width:auto, so one long no-wrap line (a task title on
+   the chalkboard) would widen its column past a phone's edge. */
+.cafe-top>*,.cafe-stats>*,.cafe-stats-row>*,.cafe-libgrid>*{min-width:0}
 .cafe-top{display:grid;gap:14px;margin-bottom:30px;grid-template-columns:minmax(150px,190px) minmax(0,1fr) minmax(250px,290px)}
-.cafe-stats{display:grid;gap:10px;grid-template-columns:1fr;align-content:start}
+.cafe-stats{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);align-content:start}
 .cafe-top.no-board{grid-template-columns:minmax(0,1fr) minmax(250px,300px)}
-.cafe-top.no-board .cafe-stats{grid-template-columns:repeat(3,1fr)}
+.cafe-top.no-board .cafe-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 @container (max-width:900px){
   .cafe-top{grid-template-columns:minmax(0,1fr) minmax(240px,280px)}
-  .cafe-top .cafe-stats{grid-column:1/-1;grid-template-columns:repeat(3,1fr)}
+  .cafe-top .cafe-stats{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}
   .cafe-top.no-board .cafe-stats{grid-column:auto}
 }
 @container (max-width:600px){
-  .cafe-top,.cafe-top.no-board{grid-template-columns:1fr}
+  .cafe-top,.cafe-top.no-board{grid-template-columns:minmax(0,1fr)}
   .cafe-top .cafe-stats{grid-column:auto}
 }
 .cafe-tile{position:relative;aspect-ratio:16/10;border-radius:10px;cursor:pointer;overflow:hidden;border:2px solid transparent;background-size:cover;background-position:center;transition:border-color 120ms var(--ease),transform 140ms var(--ease)}
@@ -443,12 +454,13 @@ input:focus,textarea:focus{outline:none}
 .mobile-nav{display:none;position:fixed;bottom:0;left:0;right:0;background:var(--vibrancy);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border-top:1px solid var(--glass-border);z-index:100;align-items:stretch}
 @media(max-width:768px){
   .sidebar{display:none!important}
-  .mobile-nav{display:flex!important;height:calc(56px + env(safe-area-inset-bottom,0px));padding-bottom:env(safe-area-inset-bottom,0px)}
-  #app{padding-bottom:calc(56px + env(safe-area-inset-bottom,0px));overflow-x:hidden}
+  :root{--nav-h:52px;--nav-pad:max(6px,calc(var(--safe-bottom) - 14px));--nav-total:calc(var(--nav-h) + var(--nav-pad))}
+  .mobile-nav{display:flex!important;height:var(--nav-total);padding:0 var(--safe-right) var(--nav-pad) var(--safe-left)}
+  #app{padding-bottom:var(--nav-total);overflow-x:hidden}
   .main{min-width:0;overflow:hidden}
 }
 html,body{overflow-x:hidden}
-body.pwa-install-banner #app{padding-top:52px}
+body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 /* Full view hides the fixed mobile nav, so reclaim the space #app reserves for
    it above — otherwise the editor stops 56px short of the bottom of the screen. */
 @media(max-width:768px){
