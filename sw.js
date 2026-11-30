@@ -1,4 +1,4 @@
-const CACHE = 'folio-v68';
+const CACHE = 'folio-v69';
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
    localStorage, so the sync token (needed to re-register a subscription with
@@ -77,6 +77,7 @@ const SHELL = [
   '/vendor/prism-css.min.js',
   '/vendor/prism-jsx.min.js',
   '/vendor/prism-csharp.min.js',
+  '/vendor/ts-fsrs.umd.js',
 ];
 
 self.addEventListener('install', (event) => {

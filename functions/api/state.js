@@ -27,7 +27,7 @@ const TOMBSTONE_TTL_MS   = 90 * 24 * 60 * 60 * 1000; /* 90 days */
    the same set with mergeById). A collection missing here falls through to the
    catch-all in mergeState, which swaps the whole array — so one stale device's
    save would silently drop items other devices added, and resurrect deletions. */
-const TOMBSTONED = ['notes', 'tasks', 'meetings', 'journal', 'courses'];
+const TOMBSTONED = ['notes', 'tasks', 'meetings', 'journal', 'courses', 'flashcards'];
 
 const json = (data, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(data), {

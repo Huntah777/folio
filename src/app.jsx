@@ -904,7 +904,7 @@ function retagEverywhere(state, update, from, to) {
 }
 
 /* Collections that carry soft-delete tombstones — see mergeById above. */
-const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses'];
+const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses','flashcards'];
 
 /* Restoring a full-state backup (Admin → Data → Import) is a deliberate
    "make the app look like this snapshot" action, unlike a routine sync merge
@@ -1075,6 +1075,12 @@ const SEED = () => ({
   banners: {},
   courses: [],
   coursesDeleted: [],
+  /* flashcards: {id, courseId, lessonId, type:'basic'|'cloze', front, back, text,
+     created, updated, srs} — srs is the FSRS card state (dates as ms), null until
+     first reviewed. Its own collection so a review on one device merges per card
+     instead of overwriting a whole course edited on another. */
+  flashcards: [],
+  flashcardsDeleted: [],
   /* `timezone` is the IANA zone the cron Worker builds notification times in —
      a Worker has no implicit local timezone, so without this every reminder
      would land at the UTC-equivalent time. Set automatically from the browser
@@ -4507,6 +4513,29 @@ function CalendarView({ state, update, isMobile }) {
   for(let d=1;d<=daysInMonth;d++) cells.push(new Date(year,month,d));
 
   const meetingsOnDay = d => state.meetings.filter(m => occursOnDay(m, d));
+
+  /* Study plan per day, worked out from the courses: flashcard reviews FSRS has
+     scheduled, lesson revisions, assignments due, course deadlines. Anything
+     overdue is shown on today. */
+  const studyByDay = useMemo(() => {
+    const map = new Map();
+    const at = k => { if (!map.has(k)) map.set(k, { cards:new Map(), lessons:[], assigns:[], ends:[] }); return map.get(k); };
+    const courses = state.courses || [];
+    const { cards, lessons } = revisionPlan(state);
+    for (const c of cards) {
+      const k = cardDueKey(c), course = courses.find(x => x.id === c.courseId);
+      if (!course) continue;
+      const day = at(k); day.cards.set(course.id, { course, n:(day.cards.get(course.id)?.n || 0) + 1 });
+    }
+    for (const l of lessons) at(l.key < today ? today : l.key).lessons.push(l);
+    for (const course of courses) {
+      if (course.status !== 'completed') for (const a of course.assignments || []) if (!a.done && a.due) at(a.due < today ? today : a.due).assigns.push({ a, course });
+      if (course.endDate && course.status !== 'completed' && course.endDate >= today) at(course.endDate).ends.push(course);
+    }
+    return map;
+  }, [state.courses, state.flashcards, today]);
+  const studyOn = k => studyByDay.get(k);
+  const cardTotal = d => d ? [...d.cards.values()].reduce((s, x) => s + x.n, 0) : 0;
   const selDayMeetings = meetingsOnDay(parseKey(selDate)).sort((a,b)=>a.time.localeCompare(b.time));
 
   const nav = dir => { const d=new Date(year,month+dir,1); update('ui',{...state.ui,calDate:fmtKey(d)}); };
@@ -4665,6 +4694,10 @@ function CalendarView({ state, update, isMobile }) {
             <div key={d.toISOString()} className={`cal-cell${fmtKey(d)===today?' today':''}${fmtKey(d)===selDate?' sel':''}`}
               onClick={()=>update('ui',{...state.ui,calDate:fmtKey(d)})}>
               <div style={{fontSize:isMobile?10:12,fontWeight:fmtKey(d)===today?700:400,color:fmtKey(d)===today?'var(--accent)':'var(--text-tertiary)',marginBottom:2}}>{d.getDate()}</div>
+              {(()=>{ const sd=studyOn(fmtKey(d)); if(!sd) return null; const revN=cardTotal(sd)+sd.lessons.length; return (<>
+                {revN>0 && <div className="cal-rev rev" title={`${cardTotal(sd)} cards, ${sd.lessons.length} lessons to revise`}>{isMobile?revN:`Revise ${revN}`}</div>}
+                {(sd.assigns.length>0||sd.ends.length>0) && <div className="cal-rev due" title={[...sd.assigns.map(x=>x.a.title),...sd.ends.map(c=>c.title+' ends')].join(', ')}>{isMobile?'!':sd.assigns.length?`${sd.assigns.length} due`:'Ends'}</div>}
+              </>); })()}
               {meetingsOnDay(d).slice(0,3).map((m,idx)=>(
                 <div key={m.id+idx} style={{display:'flex',alignItems:'center',gap:2,marginBottom:2}}>
                   <div style={{width:'60%',height:isMobile?3:4,borderRadius:3,background: m.recurrence&&m.recurrence!=='none' ? 'var(--success)' : 'var(--accent)'}}/>
@@ -4698,6 +4731,31 @@ function CalendarView({ state, update, isMobile }) {
           <button className="btn-primary" onClick={openModal} style={{fontSize:12,padding:'5px 12px',marginTop:10,width:'100%'}}>+ Add meeting</button>
         </div>
         <div style={{flex:1,overflow:'auto',padding:'12px'}} className="scrollbar">
+          {(()=>{
+            const sd=studyOn(selDate); if(!sd) return null;
+            const rows=[
+              ...[...sd.cards.values()].map(x=>({key:'c'+x.course.id,label:`Revise ${x.course.title}`,meta:`${x.n} card${x.n!==1?'s':''}`,tone:'rev',go:()=>goRevise(update,state,x.course.id)})),
+              ...sd.lessons.map(x=>({key:'l'+x.lesson.id,label:`Revise: ${x.lesson.title}`,meta:x.course.title,tone:'rev',go:()=>goRevise(update,state,x.course.id),tick:selDate===today?()=>markLessonRevised(update,x.course.id,x.lesson.id):null})),
+              ...sd.assigns.map(x=>({key:'a'+x.a.id,label:x.a.title,meta:`${x.course.title} · ${x.a.due<today?'overdue':'due'}`,tone:'due',go:()=>goRevise(update,state,x.course.id)})),
+              ...sd.ends.map(c=>({key:'e'+c.id,label:`${c.title} ends`,meta:'Course target date',tone:'due',go:()=>goRevise(update,state,c.id)})),
+            ];
+            if(!rows.length) return null;
+            return (
+              <div style={{marginBottom:14}}>
+                <div style={{fontSize:10.5,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase',color:'var(--text-secondary)',margin:'0 4px 6px'}}>Study</div>
+                {rows.map(r=>(
+                  <div key={r.key} className="cal-study-row" onClick={r.go} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')r.go();}}>
+                    <span style={{width:8,height:8,borderRadius:99,flexShrink:0,background:r.tone==='rev'?'var(--warning)':'var(--danger)'}}/>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontSize:12.5,fontWeight:600,color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.label}</div>
+                      <div style={{fontSize:11,color:'var(--text-secondary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.meta}</div>
+                    </div>
+                    {r.tick && <button type="button" className="fc-mini" onClick={e=>{e.stopPropagation();r.tick();}}>Done</button>}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
           {/* ── unified day timeline ── */}
           {(()=>{
             const tItems=[];
@@ -5007,6 +5065,8 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
   const recent = [...state.notes].sort((a,b)=>b.updated-a.updated).slice(0,4);
   const pinned = [...state.notes].filter(n=>n.pinned).sort((a,b)=>b.updated-a.updated);
   const focusedSecs = (state.studyLog || {})[today]?.secs || 0;
+  const revNow = revisionDue(state);
+  const revisionToday = revNow.courses.length + revNow.lessons.length > 0;
 
   const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
@@ -5088,7 +5148,7 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
               <div style={{ fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600 }}>Up next</div>
               <div style={{ fontSize:10, letterSpacing:'.14em', textTransform:'uppercase', opacity:.6 }}>Today's menu</div>
             </div>
-            {menu.length === 0 && <div style={{ fontSize:13, opacity:.75, padding:'8px 0 4px' }}>All clear — enjoy your coffee ☕</div>}
+            {menu.length === 0 && !revisionToday && <div style={{ fontSize:13, opacity:.75, padding:'8px 0 4px' }}>All clear — enjoy your coffee ☕</div>}
             {menu.map(item => item.kind === 'meeting' ? (
               <div key={item.key} className="cafe-board-row" onClick={() => go('calendar', { calDate:today })} title="Open calendar">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flexShrink:0, opacity:.8, alignSelf:'center' }} aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -5108,6 +5168,9 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
                 <span style={{ flexShrink:0, fontSize:12, color:item.over ? '#f4a28c' : 'rgba(243,239,230,.8)' }}>{item.over ? 'Overdue' : 'Today'}</span>
               </div>
             ))}
+            <RevisionBoardRows state={state} update={update} max={4}
+              onStudyCourse={id => goRevise(update, state, id)}
+              onOpenCourse={id => goRevise(update, state, id)}/>
             <div style={{ display:'flex', gap:16, marginTop:10, fontSize:12 }}>
               <button type="button" className="cafe-chalk-link" onClick={() => go('tasks')}>All tasks →</button>
               <button type="button" className="cafe-chalk-link" onClick={() => go('calendar', { calDate:today })}>Calendar →</button>
@@ -9571,6 +9634,496 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
   );
 }
 
+/* ── Flashcards: spaced repetition (FSRS) + active recall ──
+   Scheduling is ts-fsrs (vendor/ts-fsrs.umd.js, global FSRS) — the same
+   algorithm modern Anki uses. A card's FSRS state lives in card.srs with
+   dates as ms so it survives JSON; null means "new, never reviewed". */
+const DAY_MS = 86400000;
+let _fsrsEngine = null;
+const fsrsEngine = () => {
+  if (_fsrsEngine) return _fsrsEngine;
+  const F = window.FSRS;
+  if (!F) return null;
+  _fsrsEngine = F.fsrs(F.generatorParameters({ enable_fuzz:true, enable_short_term:true, request_retention:0.9 }));
+  return _fsrsEngine;
+};
+const srsToFsrs = s => s
+  ? { ...s, due:new Date(Number(s.due) || Date.now()), last_review:s.last_review ? new Date(s.last_review) : undefined }
+  : window.FSRS.createEmptyCard(new Date());
+const fsrsToSrs = c => ({
+  due:+c.due, stability:c.stability, difficulty:c.difficulty, elapsed_days:c.elapsed_days,
+  scheduled_days:c.scheduled_days, learning_steps:c.learning_steps, reps:c.reps, lapses:c.lapses,
+  state:c.state, last_review:c.last_review ? +c.last_review : null,
+});
+const endOfDayMs = (key = todayKey()) => parseKey(key).getTime() + DAY_MS - 1;
+const cardDueMs = c => c?.srs ? (Number(c.srs.due) || 0) : (Number(c?.created) || 0);
+/* "Due today" means due any time before midnight — learning steps of a few
+   minutes, and reviews scheduled for later today, all count. */
+const isCardDue = (c, key = todayKey()) => cardDueMs(c) <= endOfDayMs(key);
+const cardDueKey = c => fmtKey(new Date(Math.max(cardDueMs(c), Date.now())));
+const fmtInterval = ms => {
+  const m = Math.max(1, Math.round(ms / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.round(ms / DAY_MS);
+  if (d < 31) return `${d}d`;
+  if (d < 365) return `${Math.round(d / 30)}mo`;
+  return `${(d / 365).toFixed(d < 3650 ? 1 : 0)}y`;
+};
+const RATINGS = [
+  { r:1, key:'again', label:'Again', color:'var(--danger)' },
+  { r:2, key:'hard',  label:'Hard',  color:'var(--warning)' },
+  { r:3, key:'good',  label:'Good',  color:'var(--success)' },
+  { r:4, key:'easy',  label:'Easy',  color:'var(--accent)' },
+];
+
+/* Fill in the blanks: {{answer}} or {{answer::hint}} */
+const CLOZE_RE = /\{\{([\s\S]+?)\}\}/g;
+function clozeParts(text) {
+  const out = []; let last = 0, i = 0, m;
+  CLOZE_RE.lastIndex = 0;
+  while ((m = CLOZE_RE.exec(text || ''))) {
+    if (m.index > last) out.push({ kind:'text', v:text.slice(last, m.index) });
+    const [ans, hint] = m[1].split('::');
+    out.push({ kind:'blank', i:i++, v:ans.trim(), hint:(hint || '').trim() });
+    last = m.index + m[0].length;
+  }
+  if (last < (text || '').length) out.push({ kind:'text', v:text.slice(last) });
+  return out;
+}
+const clozeCount = text => clozeParts(text).filter(p => p.kind === 'blank').length;
+const normAnswer = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function editDistance(a, b) {
+  if (a === b) return 0;
+  const dp = Array.from({ length:b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0]; dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j];
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+}
+/* 'right' | 'close' (a typo or two) | 'wrong' */
+function gradeAnswer(given, expected) {
+  const g = normAnswer(given), e = normAnswer(expected);
+  if (!g) return 'wrong';
+  if (g === e) return 'right';
+  return editDistance(g, e) <= Math.max(1, Math.floor(e.length / 6)) ? 'close' : 'wrong';
+}
+const cardPreview = c => c.type === 'cloze'
+  ? (c.text || '').replace(CLOZE_RE, (_, x) => `[${x.split('::')[0].trim()}]`)
+  : (c.front || '');
+
+/* ── Lesson revision: worked out automatically ──
+   Ticking a lesson done stamps doneAt; revision then falls due on an expanding
+   schedule (1, 3, 7, 14, 30 days after the previous revision). If the course
+   has an end date, a revision that would land after it is pulled in so it
+   happens before the deadline instead. Lessons with flashcards are revised
+   through their cards (FSRS picks the dates), so they're left out here.
+   Lessons ticked before this existed have no doneAt: they get first-revision
+   dates spread over the coming days, a few a day, rather than all at once. */
+const LESSON_REVISE_DAYS = [1, 3, 7, 14, 30];
+const LEGACY_REVISE_PER_DAY = 3;
+const addDaysKey = (key, n) => { const d = parseKey(key); d.setDate(d.getDate() + n); return fmtKey(d); };
+function lessonRevisionKey(lesson, course, legacyIdx = 0) {
+  if (!lesson?.done) return null;
+  const n = Number(lesson.revisions) || 0;
+  if (n >= LESSON_REVISE_DAYS.length) return null;
+  if (!lesson.doneAt && !lesson.lastRevised) return addDaysKey(todayKey(), 1 + Math.floor(legacyIdx / LEGACY_REVISE_PER_DAY));
+  const baseKey = fmtKey(new Date(lesson.lastRevised || lesson.doneAt));
+  let due = addDaysKey(baseKey, LESSON_REVISE_DAYS[n]);
+  const end = course?.endDate;
+  if (end) {
+    const lastDay = addDaysKey(end, -1);
+    if (due > lastDay && baseKey < lastDay) {
+      const span = Math.round((parseKey(lastDay) - parseKey(baseKey)) / DAY_MS);
+      due = addDaysKey(baseKey, Math.max(1, Math.ceil(span / 2)));
+    }
+  }
+  return due;
+}
+/* Everything there is to revise, with the day each falls due. */
+function revisionPlan(state) {
+  const cards = state.flashcards || [];
+  const lessonsWithCards = new Set(cards.filter(c => c.lessonId).map(c => c.lessonId));
+  const lessons = [];
+  let legacyIdx = 0;
+  for (const course of state.courses || []) {
+    for (const mod of course.modules || []) for (const lesson of mod.lessons || []) {
+      if (!lesson.done || lessonsWithCards.has(lesson.id)) continue;
+      const legacy = !lesson.doneAt && !lesson.lastRevised;
+      const key = lessonRevisionKey(lesson, course, legacy ? legacyIdx : 0);
+      if (legacy) legacyIdx++;
+      if (key) lessons.push({ course, mod, lesson, key });
+    }
+  }
+  return { cards, lessons };
+}
+/* What's due on or before `key` (today by default): cards grouped per course,
+   plus lessons due a revision. */
+function revisionDue(state, key = todayKey()) {
+  const { cards, lessons } = revisionPlan(state);
+  const byCourse = new Map();
+  for (const c of cards) if (isCardDue(c, key)) byCourse.set(c.courseId, (byCourse.get(c.courseId) || 0) + 1);
+  const courses = [...byCourse].map(([id, n]) => ({ course:(state.courses || []).find(c => c.id === id), n }))
+    .filter(x => x.course).sort((a, b) => b.n - a.n);
+  return { courses, lessons:lessons.filter(l => l.key <= key).sort((a, b) => a.key.localeCompare(b.key)) };
+}
+function markLessonRevised(update, courseId, lessonId) {
+  update('courses', prev => (prev || []).map(c => c.id !== courseId ? c : {
+    ...c, updated:Date.now(),
+    modules:(c.modules || []).map(m => ({ ...m, lessons:(m.lessons || []).map(l => l.id !== lessonId ? l : {
+      ...l, revisions:(Number(l.revisions) || 0) + 1, lastRevised:Date.now(), doneAt:l.doneAt || Date.now(),
+    }) })),
+  }));
+}
+/* Today / Calendar → Student Hub hand-off: open a course and start revising.
+   Device-local on purpose (state.ui syncs). */
+let pendingStudy = null;
+const goRevise = (update, state, courseId, lessonId = null) => {
+  pendingStudy = { courseId, lessonId };
+  update('ui', { ...state.ui, view:'student' });
+};
+
+/* Rows for a chalkboard ("Up next"): revision first-class next to tasks. */
+function RevisionBoardRows({ state, update, onStudyCourse, onOpenCourse, max = 5 }) {
+  const due = revisionDue(state);
+  const rows = [
+    ...due.courses.map(x => ({ kind:'cards', key:`rc-${x.course.id}`, ...x })),
+    ...due.lessons.map(x => ({ kind:'lesson', key:`rl-${x.lesson.id}`, ...x })),
+  ];
+  if (!rows.length) return null;
+  const shown = rows.slice(0, max);
+  return (
+    <>
+      <div className="cafe-board-sub">Revision</div>
+      {shown.map(row => row.kind === 'cards' ? (
+        <div key={row.key} className="cafe-board-row" onClick={() => onStudyCourse(row.course.id)} title="Start a flashcard session">
+          <span style={{ flexShrink:0 }}>{row.course.emoji || '📚'}</span>
+          <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>Revise {row.course.title}</span>
+          <span className="cafe-board-leader"/>
+          <span style={{ flexShrink:0, fontSize:12, color:'#f3cf7a' }}>{row.n} card{row.n !== 1 ? 's' : ''}</span>
+        </div>
+      ) : (
+        <div key={row.key} className="cafe-board-row" onClick={() => onOpenCourse(row.course.id)} title={`${row.course.title} · ${row.mod.title}`}>
+          <button type="button" className="cafe-chalk-tick" aria-label={`Mark "${row.lesson.title}" revised`}
+            onClick={e => { e.stopPropagation(); markLessonRevised(update, row.course.id, row.lesson.id); }}/>
+          <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+            {row.lesson.title}<span style={{ opacity:.6 }}> · {row.course.title}</span>
+          </span>
+          <span className="cafe-board-leader"/>
+          <span style={{ flexShrink:0, fontSize:12, color:row.key < todayKey() ? '#f4a28c' : 'rgba(243,239,230,.8)' }}>
+            {row.key < todayKey() ? 'Overdue' : 'Revise'}
+          </span>
+        </div>
+      ))}
+      {rows.length > max && <div style={{ fontSize:11.5, opacity:.65, padding:'2px 0' }}>+{rows.length - max} more to revise</div>}
+    </>
+  );
+}
+
+/* ── Card editor / list for one lesson, or a whole course (lesson === null) ── */
+function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) {
+  const lessons = (course.modules || []).flatMap(m => (m.lessons || []).map(l => ({ ...l, modTitle:m.title })));
+  const lesson  = lessonId ? lessons.find(l => l.id === lessonId) : null;
+  const blank   = { type:'basic', front:'', back:'', text:'', lessonId:lessonId || '' };
+  const [draft, setDraft]   = useState(blank);
+  const [editId, setEditId] = useState(null);
+  const [msg, setMsg]       = useState('');
+  const clozeRef = useRef(null);
+  const frontRef = useRef(null);
+  const list = cards.filter(c => c.courseId === course.id && (!lessonId || c.lessonId === lessonId))
+    .sort((a, b) => (a.created || 0) - (b.created || 0));
+  const dueN = list.filter(c => isCardDue(c)).length;
+
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const valid = draft.type === 'cloze' ? clozeCount(draft.text) > 0 : draft.front.trim() && draft.back.trim();
+  const save = () => {
+    if (!valid) { setMsg(draft.type === 'cloze' ? 'Make at least one blank — select a word and press "Make blank".' : 'Fill in both sides.'); return; }
+    const now = Date.now();
+    const fields = draft.type === 'cloze'
+      ? { type:'cloze', text:draft.text.trim(), front:'', back:draft.back.trim() }
+      : { type:'basic', front:draft.front.trim(), back:draft.back.trim(), text:'' };
+    if (editId) {
+      update('flashcards', prev => (prev || []).map(c => c.id === editId ? { ...c, ...fields, lessonId:draft.lessonId || '', updated:now } : c));
+      setEditId(null); setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Saved.');
+    } else {
+      const card = { id:uid() + uid(), courseId:course.id, lessonId:draft.lessonId || '', ...fields, created:now, updated:now, srs:null };
+      update('flashcards', prev => [...(prev || []), card]);
+      setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Card added — it\'s due for its first review now.');
+    }
+    setTimeout(() => (draft.type === 'cloze' ? clozeRef : frontRef).current?.focus(), 0);
+  };
+  const del = id => {
+    if (!confirm('Delete this card?')) return;
+    update('flashcards', prev => (prev || []).filter(c => c.id !== id));
+    update('flashcardsDeleted', prev => [...(prev || []), { id, deletedAt:Date.now() }]);
+    if (editId === id) { setEditId(null); setDraft(blank); }
+  };
+  const edit = c => { setEditId(c.id); setMsg(''); setDraft({ type:c.type || 'basic', front:c.front || '', back:c.back || '', text:c.text || '', lessonId:c.lessonId || '' }); };
+  const makeBlank = () => {
+    const el = clozeRef.current; if (!el) return;
+    const { selectionStart:a, selectionEnd:b, value } = el;
+    if (a === b) { setMsg('Select the word(s) to hide first.'); el.focus(); return; }
+    const next = value.slice(0, a) + '{{' + value.slice(a, b) + '}}' + value.slice(b);
+    setDraft(d => ({ ...d, text:next })); setMsg('');
+    setTimeout(() => { el.focus(); el.setSelectionRange(b + 4, b + 4); }, 0);
+  };
+  const keySave = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } };
+  const inp = { background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:8, color:'var(--text-primary)', fontSize:14, padding:'9px 11px', outline:'none', fontFamily:'Manrope,sans-serif', width:'100%', boxSizing:'border-box', resize:'vertical', lineHeight:1.5 };
+  const seg = on => ({ flex:1, padding:'7px 10px', borderRadius:99, border:'none', cursor:'pointer', fontSize:12.5, fontWeight:600, fontFamily:'Manrope,sans-serif', background:on ? 'var(--accent)' : 'transparent', color:on ? '#fff' : 'var(--text-secondary)' });
+
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp" role="dialog" aria-label="Flashcards" style={{ width:560 }}>
+        <div style={{ padding:'16px 20px', borderBottom:'1px solid var(--border)', display:'flex', alignItems:'center', gap:10, position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{lesson ? lesson.title : course.title}</div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)' }}>{list.length} card{list.length !== 1 ? 's' : ''} · {dueN} due{lesson ? ` · ${course.title}` : ''}</div>
+          </div>
+          {list.length > 0 && (
+            <button type="button" className="btn-primary" style={{ fontSize:12, padding:'7px 14px' }} onClick={() => onStudy(dueN ? 'due' : 'all')}>
+              {dueN ? `Study ${dueN}` : 'Review all'}
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
+        </div>
+
+        <div style={{ padding:'16px 20px', display:'flex', flexDirection:'column', gap:10 }}>
+          <div style={{ display:'flex', background:'var(--fill)', borderRadius:99, padding:3 }}>
+            <button type="button" style={seg(draft.type === 'basic')} onClick={() => setDraft(d => ({ ...d, type:'basic' }))}>Question & answer</button>
+            <button type="button" style={seg(draft.type === 'cloze')} onClick={() => setDraft(d => ({ ...d, type:'cloze' }))}>Fill in the blanks</button>
+          </div>
+          {!lessonId && lessons.length > 0 && (
+            <select aria-label="Lesson" value={draft.lessonId} onChange={e => setDraft(d => ({ ...d, lessonId:e.target.value }))} style={inp}>
+              <option value="">Whole course (no lesson)</option>
+              {lessons.map(l => <option key={l.id} value={l.id}>{l.modTitle} — {l.title}</option>)}
+            </select>
+          )}
+          {draft.type === 'basic' ? (
+            <>
+              <textarea ref={frontRef} aria-label="Question" rows={2} value={draft.front} onKeyDown={keySave}
+                onChange={e => setDraft(d => ({ ...d, front:e.target.value }))} placeholder="Question — what should you recall?" style={inp}/>
+              <textarea aria-label="Answer" rows={2} value={draft.back} onKeyDown={keySave}
+                onChange={e => setDraft(d => ({ ...d, back:e.target.value }))} placeholder="Answer" style={inp}/>
+            </>
+          ) : (
+            <>
+              <textarea ref={clozeRef} aria-label="Sentence with blanks" rows={3} value={draft.text} onKeyDown={keySave}
+                onChange={e => setDraft(d => ({ ...d, text:e.target.value }))}
+                placeholder="Type a sentence, select the key word and press Make blank — e.g. The mitochondria is the {{powerhouse}} of the cell." style={inp}/>
+              <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+                <button type="button" className="cafe-icon-btn" onMouseDown={e => e.preventDefault()} onClick={makeBlank}>Make blank</button>
+                <span style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
+                  {clozeCount(draft.text) ? `${clozeCount(draft.text)} blank${clozeCount(draft.text) !== 1 ? 's' : ''}` : 'or type {{word}} yourself'}
+                </span>
+              </div>
+              {clozeCount(draft.text) > 0 && (
+                <div style={{ fontSize:13.5, lineHeight:1.7, padding:'8px 12px', background:'var(--fill)', borderRadius:8, color:'var(--text-primary)' }}>
+                  {clozeParts(draft.text).map((p, i) => p.kind === 'text' ? <span key={i}>{p.v}</span>
+                    : <span key={i} className="fc-blank-preview">{p.hint || '_____'}</span>)}
+                </div>
+              )}
+              <textarea aria-label="Extra note" rows={1} value={draft.back} onChange={e => setDraft(d => ({ ...d, back:e.target.value }))}
+                placeholder="Extra note shown after checking (optional)" style={inp}/>
+            </>
+          )}
+          <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+            <span style={{ flex:1, fontSize:11.5, color:'var(--text-secondary)' }} aria-live="polite">{msg}</span>
+            {editId && <button type="button" className="cafe-icon-btn" onClick={() => { setEditId(null); setDraft(blank); setMsg(''); }}>Cancel</button>}
+            <button type="button" className="btn-primary" onClick={save} disabled={!valid} style={{ opacity:valid ? 1 : .5 }}>{editId ? 'Save card' : 'Add card'}</button>
+          </div>
+        </div>
+
+        <div style={{ padding:'0 20px 18px' }}>
+          {list.length === 0 ? (
+            <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 0' }}>No cards yet. Write questions that make you recall, not just recognise.</div>
+          ) : list.map(c => {
+            const l = !lessonId && c.lessonId ? lessons.find(x => x.id === c.lessonId) : null;
+            const due = isCardDue(c);
+            return (
+              <div key={c.id} className="fc-row" style={{ outline:editId === c.id ? '1.5px solid var(--accent)' : 'none' }}>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontSize:13, color:'var(--text-primary)', wordBreak:'break-word' }}>{cardPreview(c)}</div>
+                  <div style={{ fontSize:11, color:'var(--text-secondary)', marginTop:2 }}>
+                    {c.type === 'cloze' ? 'Blanks' : 'Q&A'}
+                    {l ? ` · ${l.title}` : ''}
+                    {' · '}{!c.srs ? 'New' : due ? 'Due' : `Next ${new Date(cardDueMs(c)).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}`}
+                  </div>
+                </div>
+                <button type="button" className="fc-mini" onClick={() => edit(c)}>Edit</button>
+                <button type="button" className="fc-mini" style={{ color:'var(--danger)' }} onClick={() => del(c.id)} aria-label="Delete card">Delete</button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── A study session: active recall, then rate; FSRS schedules the next review ── */
+function FlashcardSession({ title, cardIds, cards, update, onClose }) {
+  const [queue, setQueue]   = useState(cardIds);
+  const [revealed, setRevealed] = useState(false);
+  const [typed, setTyped]   = useState('');
+  const [blanks, setBlanks] = useState({});
+  const [tally, setTally]   = useState({ again:0, hard:0, good:0, easy:0 });
+  const [reviewed, setReviewed] = useState(0);
+  const firstInput = useRef(null);
+  const card = cards.find(c => c.id === queue[0]) || null;
+  const engine = fsrsEngine();
+
+  const preview = useMemo(() => {
+    if (!card || !engine) return null;
+    try { return engine.repeat(srsToFsrs(card.srs), new Date()); } catch { return null; }
+  }, [card?.id, card?.updated, revealed]);
+
+  const parts = card?.type === 'cloze' ? clozeParts(card.text) : null;
+  const results = revealed && card ? (card.type === 'cloze'
+    ? parts.filter(p => p.kind === 'blank').map(p => gradeAnswer(blanks[p.i], p.v))
+    : (typed.trim() ? [gradeAnswer(typed, card.back)] : [])) : [];
+  const suggested = !results.length ? null
+    : results.every(r => r === 'right') ? 3
+    : results.some(r => r === 'wrong') ? 1 : 2;
+
+  useEffect(() => { setTimeout(() => firstInput.current?.focus(), 30); }, [card?.id]);
+
+  const rate = r => {
+    if (!card || !preview) return;
+    const next = preview[r].card;
+    const srs = fsrsToSrs(next);
+    update('flashcards', prev => (prev || []).map(c => c.id === card.id ? { ...c, srs, updated:Date.now() } : c));
+    setTally(t => ({ ...t, [RATINGS[r - 1].key]:t[RATINGS[r - 1].key] + 1 }));
+    setReviewed(n => n + 1);
+    /* Short learning steps (a minute, ten minutes) come back this sitting. */
+    const again = srs.due <= Date.now() + 20 * 60000;
+    setQueue(q => again ? [...q.slice(1), q[0]] : q.slice(1));
+    setRevealed(false); setTyped(''); setBlanks({});
+  };
+
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key === 'Escape') { onClose(); return; }
+      const inField = e.target && !e.target.disabled && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+      if (revealed && !inField && ['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); rate(Number(e.key)); }
+      else if (revealed && e.key === 'Enter' && suggested && !inField) { e.preventDefault(); rate(suggested); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
+
+  const reveal = () => { try { document.activeElement?.blur(); } catch {} setRevealed(true); };
+  const done = !card;
+  const total = reviewed + queue.length;
+
+  return (
+    <div className="modal-bg fc-session-bg">
+      <div className="modal fadeUp fc-session" role="dialog" aria-label="Flashcard session">
+        <div style={{ display:'flex', alignItems:'center', gap:10, padding:'14px 18px', borderBottom:'1px solid var(--border)' }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:15.5, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{title}</div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)' }}>{done ? 'Session complete' : `${queue.length} left · ${reviewed} reviewed`}</div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="End session" className="cafe-icon-btn">{done ? 'Close' : 'End'}</button>
+        </div>
+        {!done && <div style={{ height:3, background:'var(--fill)' }}><div style={{ height:'100%', width:`${total ? reviewed / total * 100 : 0}%`, background:'var(--accent)', transition:'width .3s' }}/></div>}
+
+        {!engine ? (
+          <div style={{ padding:24, fontSize:13 }}>The scheduler didn't load — reload the app and try again.</div>
+        ) : done ? (
+          <div style={{ padding:'28px 22px', textAlign:'center' }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, marginBottom:6 }}>Nicely done ☕</div>
+            <div style={{ fontSize:13, color:'var(--text-secondary)', marginBottom:16 }}>
+              {reviewed} review{reviewed !== 1 ? 's' : ''}. Each card is scheduled for when you're about to forget it.
+            </div>
+            <div style={{ display:'flex', justifyContent:'center', gap:14, flexWrap:'wrap', marginBottom:20 }}>
+              {RATINGS.map(x => <span key={x.key} style={{ fontSize:12.5, color:x.color, fontWeight:600 }}>{x.label} {tally[x.key]}</span>)}
+            </div>
+            <button type="button" className="btn-primary" onClick={onClose}>Done</button>
+          </div>
+        ) : (
+          <div style={{ padding:'20px 20px 18px', display:'flex', flexDirection:'column', gap:14 }}>
+            <div className="fc-face">
+              {card.type === 'cloze' ? (
+                <div style={{ fontSize:17, lineHeight:2.1 }}>
+                  {parts.map((p, i) => {
+                    if (p.kind === 'text') return <span key={i} style={{ whiteSpace:'pre-wrap' }}>{p.v}</span>;
+                    const res = revealed ? gradeAnswer(blanks[p.i], p.v) : null;
+                    return (
+                      <span key={i} style={{ display:'inline-flex', flexDirection:'column', verticalAlign:'middle', margin:'0 3px' }}>
+                        <input ref={p.i === 0 ? firstInput : undefined} aria-label={`Blank ${p.i + 1}`} disabled={revealed}
+                          value={blanks[p.i] || ''} placeholder={p.hint || '?'} autoComplete="off" autoCapitalize="off" spellCheck={false}
+                          size={Math.max(4, Math.min(24, p.v.length + 1))}
+                          onChange={e => setBlanks(b => ({ ...b, [p.i]:e.target.value }))}
+                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); reveal(); } }}
+                          className={`fc-blank${res ? ' ' + res : ''}`}/>
+                        {revealed && res !== 'right' && <span style={{ fontSize:12, color:'var(--success)', fontWeight:600, lineHeight:1.3 }}>{p.v}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize:18, lineHeight:1.5, whiteSpace:'pre-wrap', wordBreak:'break-word' }}>{card.front}</div>
+                  {!revealed ? (
+                    <input ref={firstInput} aria-label="Your answer" value={typed} onChange={e => setTyped(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); reveal(); } }}
+                      placeholder="Type your answer (or just think it), then reveal" autoComplete="off" className="fc-typed"/>
+                  ) : (
+                    <div style={{ borderTop:'1px dashed var(--border)', paddingTop:12, marginTop:4 }}>
+                      {typed.trim() && (
+                        <div style={{ fontSize:13, marginBottom:8, color:results[0] === 'right' ? 'var(--success)' : results[0] === 'close' ? 'var(--warning)' : 'var(--danger)' }}>
+                          You said: {typed} {results[0] === 'right' ? '✓' : results[0] === 'close' ? '(nearly)' : '✗'}
+                        </div>
+                      )}
+                      <div style={{ fontSize:17, lineHeight:1.5, whiteSpace:'pre-wrap', wordBreak:'break-word', color:'var(--text-primary)' }}>{card.back}</div>
+                    </div>
+                  )}
+                </>
+              )}
+              {revealed && card.type === 'cloze' && card.back && (
+                <div style={{ fontSize:13, color:'var(--text-secondary)', marginTop:10, whiteSpace:'pre-wrap' }}>{card.back}</div>
+              )}
+            </div>
+
+            {!revealed ? (
+              <button type="button" className="btn-primary" onClick={reveal} style={{ alignSelf:'stretch', padding:'11px 18px' }}>
+                {card.type === 'cloze' ? 'Check' : 'Show answer'}
+              </button>
+            ) : (
+              <div>
+                <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginBottom:6, textAlign:'center' }}>
+                  How well did you recall it?{suggested ? ` Suggested: ${RATINGS[suggested - 1].label}.` : ''}
+                </div>
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(4,minmax(0,1fr))', gap:6 }}>
+                  {RATINGS.map(x => (
+                    <button key={x.key} type="button" onClick={() => rate(x.r)} className={`fc-rate${suggested === x.r ? ' suggested' : ''}`}
+                      style={{ '--rate':x.color }} aria-label={`${x.label}, next review in ${preview ? fmtInterval(+preview[x.r].card.due - Date.now()) : ''}`}>
+                      <span style={{ fontWeight:700 }}>{x.label}</span>
+                      <span style={{ fontSize:11, opacity:.8 }}>{preview ? fmtInterval(+preview[x.r].card.due - Date.now()) : ''}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /* ── StudentView ── */
 function StudentView({ state, update, isMobile, pom, setPom }) {
   const courses = state.courses || [];
@@ -9585,6 +10138,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [lessonInput, setLessonInput] = useState('');
   const [showAddAssign, setShowAddAssign] = useState(false);
   const [assignForm, setAssignForm] = useState({});
+  const [cardsModal, setCardsModal] = useState(null);   /* { courseId, lessonId|null } */
+  const [session, setSession] = useState(null);         /* { title, ids } */
+  const flashcards = state.flashcards || [];
 
   const cafe    = studyCafePrefs(state);
   const cafeUI  = useContext(CafeCtx);
@@ -9646,6 +10202,11 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     if (!confirm('Delete this course and all its data?')) return;
     update('courses', prev => (prev || []).filter(c => c.id !== id));
     update('coursesDeleted', prev => [...(prev || []), { id, deletedAt: Date.now() }]);
+    const cardIds = flashcards.filter(c => c.courseId === id).map(c => c.id);
+    if (cardIds.length) {
+      update('flashcards', prev => (prev || []).filter(c => c.courseId !== id));
+      update('flashcardsDeleted', prev => [...(prev || []), ...cardIds.map(cid => ({ id:cid, deletedAt:Date.now() }))]);
+    }
     if (selectedId === id) setSelectedId(null);
   };
 
@@ -9653,7 +10214,10 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     update('courses', prev => (prev || []).map(c => c.id !== cid ? c : {
       ...c, updated: Date.now(),
       modules: (c.modules || []).map(m => m.id !== mid ? m : {
-        ...m, lessons: (m.lessons || []).map(l => l.id === lid ? { ...l, done: !l.done } : l),
+        /* doneAt starts the automatic revision schedule (see lessonRevisionKey) */
+        ...m, lessons: (m.lessons || []).map(l => l.id !== lid ? l : l.done
+          ? { ...l, done:false, doneAt:null, revisions:0, lastRevised:null }
+          : { ...l, done:true, doneAt:Date.now(), revisions:0, lastRevised:null }),
       }),
     }));
 
@@ -9692,6 +10256,36 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       ...c, updated: Date.now(),
       assignments: (c.assignments || []).map(a => a.id === aid ? { ...a, grade } : a),
     }));
+
+  const cardsFor = (courseId, lessonId) => flashcards.filter(c => c.courseId === courseId && (!lessonId || c.lessonId === lessonId));
+  const startSession = (courseId, lessonId = null, mode = 'due') => {
+    const course = courses.find(c => c.id === courseId);
+    if (!course) return;
+    const pool = cardsFor(courseId, lessonId);
+    const ids = (mode === 'all' ? pool : pool.filter(c => isCardDue(c)))
+      .sort((a, b) => cardDueMs(a) - cardDueMs(b)).map(c => c.id);
+    if (!ids.length) return;
+    const lesson = lessonId ? (course.modules || []).flatMap(m => m.lessons || []).find(l => l.id === lessonId) : null;
+    setCardsModal(null);
+    setSession({ title: lesson ? `${lesson.title} · ${course.title}` : course.title, ids });
+  };
+  /* Arrived from Today / Calendar with "revise this" */
+  useEffect(() => {
+    if (!pendingStudy) return;
+    const { courseId, lessonId } = pendingStudy; pendingStudy = null;
+    setSelectedId(courseId);
+    if (cardsFor(courseId, lessonId).some(c => isCardDue(c))) startSession(courseId, lessonId, 'due');
+  }, []);
+  const flashJsx = (
+    <>
+      {cardsModal && courses.find(c => c.id === cardsModal.courseId) && (
+        <FlashcardsModal course={courses.find(c => c.id === cardsModal.courseId)} lessonId={cardsModal.lessonId}
+          cards={flashcards} update={update} onClose={() => setCardsModal(null)}
+          onStudy={mode => startSession(cardsModal.courseId, cardsModal.lessonId, mode)}/>
+      )}
+      {session && <FlashcardSession title={session.title} cardIds={session.ids} cards={flashcards} update={update} onClose={() => setSession(null)}/>}
+    </>
+  );
 
   const STATUS_INFO = {
     active:    { label:'Active',    color:'var(--success)',  bg:'rgba(52,211,153,.12)'   },
@@ -9783,6 +10377,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         {content}
       </div>
       {courseModalJsx}
+      {flashJsx}
     </>
   );
 
@@ -9864,6 +10459,44 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
         {timerJsx(true, selected.id)}
 
+        {(() => {
+          const cc = cardsFor(selected.id);
+          const due = cc.filter(c => isCardDue(c)).length;
+          const fresh = cc.filter(c => !c.srs).length;
+          const nextDue = cc.filter(c => !isCardDue(c)).reduce((m, c) => Math.min(m, cardDueMs(c)), Infinity);
+          const revLessons = revisionPlan(state).lessons.filter(x => x.course.id === selected.id).sort((a, b) => a.key.localeCompare(b.key));
+          return (
+            <div className="card fc-course-card">
+              <div style={{ flex:1, minWidth:200 }}>
+                <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--accent)', textTransform:'uppercase', marginBottom:4 }}>Flashcards & revision</div>
+                <div style={{ fontSize:13.5, color:'var(--text-primary)' }}>
+                  {cc.length === 0 ? 'No cards yet — add them per lesson, or for the whole course.'
+                    : <><b>{due}</b> due now · {cc.length} card{cc.length !== 1 ? 's' : ''}{fresh ? ` (${fresh} new)` : ''}</>}
+                </div>
+                <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:3 }}>
+                  {cc.length > 0 && !due && nextDue < Infinity && `Next review ${new Date(nextDue).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })}. `}
+                  {revLessons.length > 0 && `${revLessons.filter(x => x.key <= todayKey()).length} lesson${revLessons.filter(x => x.key <= todayKey()).length !== 1 ? 's' : ''} to revise today · next: ${revLessons.find(x => x.key > todayKey()) ? parseKey(revLessons.find(x => x.key > todayKey()).key).toLocaleDateString('en-GB', { day:'numeric', month:'short' }) : '—'}`}
+                </div>
+              </div>
+              <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+                {due > 0 && <button type="button" className="btn-primary" onClick={() => startSession(selected.id, null, 'due')}>Study course ({due})</button>}
+                {due === 0 && cc.length > 0 && <button type="button" className="cafe-icon-btn" onClick={() => startSession(selected.id, null, 'all')}>Review all anyway</button>}
+                <button type="button" className="cafe-icon-btn" onClick={() => setCardsModal({ courseId:selected.id, lessonId:null })}>{cc.length ? 'Manage cards' : 'Add cards'}</button>
+              </div>
+              {revLessons.filter(x => x.key <= todayKey()).length > 0 && (
+                <div style={{ width:'100%', borderTop:'1px solid var(--border)', paddingTop:8, display:'flex', flexDirection:'column', gap:4 }}>
+                  {revLessons.filter(x => x.key <= todayKey()).map(x => (
+                    <div key={x.lesson.id} style={{ display:'flex', alignItems:'center', gap:8, fontSize:12.5 }}>
+                      <span style={{ flex:1, minWidth:0, color:'var(--text-primary)', wordBreak:'break-word' }}>Revise: {x.lesson.title}</span>
+                      <button type="button" className="fc-mini" onClick={() => markLessonRevised(update, selected.id, x.lesson.id)}>Mark revised</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         <div style={{ display:'grid', gridTemplateColumns:isMobile?'1fr':'1fr 1fr', gap:20, alignItems:'start' }}>
           {/* Modules */}
           <div>
@@ -9915,6 +10548,20 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                             {lesson.done && <svg style={{ width:7, height:7 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
                           </span>
                           <span style={{ flex:1, fontSize:12.5, color:lesson.done?'var(--text-muted)':'var(--text-primary)', textDecoration:lesson.done?'line-through':'none', wordBreak:'break-word' }}>{lesson.title}</span>
+                          {(() => {
+                            const lc = cardsFor(selected.id, lesson.id);
+                            const ld = lc.filter(c => isCardDue(c)).length;
+                            const rk = lc.length ? null : lessonRevisionKey(lesson, selected);
+                            return (
+                              <>
+                                {rk && <span className="fc-rev-chip" title="Next revision, worked out automatically">{rk <= todayKey() ? 'Revise' : parseKey(rk).toLocaleDateString('en-GB',{ day:'numeric', month:'short' })}</span>}
+                                <button type="button" className={`fc-lesson-btn${ld ? ' due' : ''}`} aria-label={`Flashcards for ${lesson.title}`}
+                                  onClick={e => { e.stopPropagation(); setCardsModal({ courseId:selected.id, lessonId:lesson.id }); }}>
+                                  {lc.length ? (ld ? `${ld} due` : `${lc.length} card${lc.length !== 1 ? 's' : ''}`) : '+ Cards'}
+                                </button>
+                              </>
+                            );
+                          })()}
                         </div>
                       ))}
                       {isAddingHere ? (
@@ -10032,9 +10679,15 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   }
 
   /* ── Home: course grid ── */
+  /* Active and underway first, then not started yet, then past their end date
+     (reschedule), then paused; days left decides within each group. */
+  const courseRank = c => (c.status || 'active') === 'paused' ? 3
+    : ({ underway:0, upcoming:1, overdue:2 })[coursePhase(c)] ?? 0;
   const active = courses
     .filter(c => c.status !== 'completed')
     .sort((a, b) => {
+      const ra = courseRank(a), rb = courseRank(b);
+      if (ra !== rb) return ra - rb;
       const da = daysLeft(a.endDate), db = daysLeft(b.endDate);
       if (da === null && db === null) return 0;
       if (da === null) return 1;
@@ -10050,6 +10703,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const dueSoon     = openAssigns.filter(x => x.a.due <= weekAhead).length;
   const lessonsDone = courses.reduce((s, c) => s + doneLessons(c), 0);
   const showBoard   = cafe.showUpNext && courses.length > 0;
+  const revDueNow   = revisionDue(state);
+  const hasRevision = revDueNow.courses.length + revDueNow.lessons.length > 0;
   const gridCols    = isMobile ? '1fr' : 'repeat(auto-fill,minmax(290px,1fr))';
 
   const courseCard = c => {
@@ -10094,6 +10749,14 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             ? <><b style={{ color:'var(--text-primary)', fontWeight:700 }}>{fmtStudy(studied)}</b> studied</>
             : 'Not studied yet'}
         </div>
+        {(() => {
+          const cc = cardsFor(c.id); const due = cc.filter(x => isCardDue(x)).length;
+          return cc.length > 0 && (
+            <div style={{ marginTop:4, fontSize:11.5, color:due ? 'var(--warning)' : 'var(--text-secondary)' }}>
+              {due ? <><b style={{ fontWeight:700 }}>{due}</b> card{due !== 1 ? 's' : ''} due</> : `${cc.length} cards · all caught up`}
+            </div>
+          );
+        })()}
       </div>
     );
   };
@@ -10104,7 +10767,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         <div style={{ fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600 }}>Up next</div>
         <div style={{ fontSize:10, letterSpacing:'.14em', textTransform:'uppercase', opacity:.6 }}>Today's menu</div>
       </div>
-      {upNext.length === 0 ? (
+      {upNext.length === 0 && !hasRevision ? (
         <div style={{ fontSize:13, opacity:.75, padding:'8px 0 4px' }}>Nothing due — enjoy your coffee ☕</div>
       ) : upNext.map(({ a, c }) => {
         const over    = a.due < today;
@@ -10120,6 +10783,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           </div>
         );
       })}
+      <RevisionBoardRows state={state} update={update} max={5}
+        onStudyCourse={id => { setSelectedId(id); startSession(id, null, 'due'); }}
+        onOpenCourse={id => setSelectedId(id)}/>
     </div>
   );
 
@@ -10127,6 +10793,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     { n:active.length, label:'On the go' },
     { n:lessonsDone,   label:'Lessons done' },
     { n:dueSoon,       label:'Due this week' },
+    { n:revDueNow.courses.reduce((s, x) => s + x.n, 0) + revDueNow.lessons.length, label:'To revise' },
   ];
 
   return shell(

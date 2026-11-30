@@ -214,7 +214,9 @@ npx wrangler d1 execute folio-db --remote --command "DROP TABLE IF EXISTS study_
   from the Pages project, and `ANTHROPIC_API_KEY` from the push Worker.
 - The Pages **Build command** (`npm ci`) was only there to install the Anthropic
   SDK. It can go back to empty, with the output directory still `.`.
-- Cards and study sets already saved in your synced data are ignored, not deleted.
+- Cards and study sets from the old AI feature are ignored, not deleted. Today's
+  flashcards are separate (written by you, no AI): they sync as `flashcards`,
+  merged per card, and are scheduled with FSRS (`vendor/ts-fsrs.umd.js`, MIT).
 
 ---
 
@@ -227,4 +229,4 @@ npx wrangler d1 execute folio-db --remote --command "DROP TABLE IF EXISTS study_
 ## After deploying
 
 Bump `CACHE` in `sw.js` whenever static assets change, or clients keep serving
-the old cached copy. Currently `folio-v50`.
+the old cached copy. Currently `folio-v69`.
