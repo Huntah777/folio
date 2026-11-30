@@ -3571,7 +3571,7 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
   if (isMobile && noteId && selectedNote) {
     return (
       <div className={cafeUI?'cafe-panel solid':undefined} style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
-        <div style={{padding:'calc(10px + env(safe-area-inset-top,0px)) 10px 6px',borderBottom:'1px solid var(--border)',display:'flex',alignItems:'center',flexShrink:0}}>
+        <div style={{padding:'10px 10px 6px',borderBottom:'1px solid var(--border)',display:'flex',alignItems:'center',flexShrink:0}}>
           <button onClick={()=>update('ui',{...state.ui,noteId:null})}
             style={{background:'none',border:'none',color:'var(--accent)',cursor:'pointer',fontSize:14,fontFamily:'Manrope,sans-serif',fontWeight:600,display:'flex',alignItems:'center',gap:5,padding:'11px 8px',margin:'-11px -8px'}}>
             <svg style={{width:18,height:18}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -6680,7 +6680,7 @@ function MobileNav({ state, update, syncStatus }) {
     flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',
     gap:2,border:'none',cursor:'pointer',overflow:'hidden',
     /* iOS 27: the selected tab sits in its own pill, darker than the bar. */
-    background:active?'var(--tab-selected)':'transparent',borderRadius:'var(--r-md)',margin:'5px 1px',
+    background:active?'var(--tab-selected)':'transparent',borderRadius:'var(--r-md)',margin:'4px 1px',
     color:active?'var(--accent)':'var(--text-muted)',
     /* Sentence case like iOS tab labels — and narrower, which matters with
        eight tabs on a 390px screen. */
@@ -8124,7 +8124,7 @@ function MediaPanel({ req, state, update, isMobile, onClose }) {
 
   const mobileVideoH = Math.round((vp.w - 16) * 9 / 16);
   const style = isMobile
-    ? { left:8, right:8, bottom:'calc(56px + env(safe-area-inset-bottom, 0px) + 8px)',
+    ? { left:8, right:8, bottom:'calc(var(--nav-total) + 8px)',
         height: minimized ? MEDIA_HEADER_H : MEDIA_HEADER_H + (isVideo ? mobileVideoH : MEDIA_AUDIO_H) + (lines.length ? 150 : 0) }
     : { left:eff.x, top:eff.y, width:eff.w, height: minimized ? MEDIA_HEADER_H : eff.h };
 
@@ -8814,7 +8814,7 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
     : (isWork ? 'Focus' : (pom.long ? 'Long break' : 'Break'));
 
   return (
-    <div style={{position:'fixed',bottom:isMobile?72:24,right:16,
+    <div style={{position:'fixed',bottom:isMobile?'calc(var(--nav-total) + 12px)':24,right:16,
       background:'var(--modal-bg)',border:`1px solid ${accent}30`,borderRadius:16,
       padding:'14px 16px',width:220,
       boxShadow:`var(--shadow-3),0 0 0 1px ${accent}30`,
@@ -9108,7 +9108,7 @@ function CafeFrame({ state, update, section, isMobile, children }) {
           {children}
         </div>
         {amb.scene?.source === 'unsplash' && amb.scene.attribution?.name && (
-          <div style={{ position:'absolute', right:12, bottom:isMobile ? 84 : 10, fontSize:11, color:'rgba(255,255,255,.8)', textShadow:'0 1px 3px rgba(0,0,0,.6)', fontFamily:'Manrope,sans-serif', zIndex:1 }}>
+          <div style={{ position:'absolute', right:12, bottom:10, fontSize:11, color:'rgba(255,255,255,.8)', textShadow:'0 1px 3px rgba(0,0,0,.6)', fontFamily:'Manrope,sans-serif', zIndex:1 }}>
             Photo by{' '}
             {safeHttpUrl(amb.scene.attribution.profileUrl)
               ? <a href={`${safeHttpUrl(amb.scene.attribution.profileUrl)}?utm_source=folio&utm_medium=referral`} target="_blank" rel="noopener noreferrer" style={{ color:'inherit', fontWeight:600 }}>{amb.scene.attribution.name}</a>
@@ -10300,8 +10300,8 @@ function App() {
     return () => document.body.classList.remove('pwa-install-banner');
   }, [installBanner]);
 
-  /* Full view hides the fixed mobile nav, and #app reserves 56px of bottom
-     padding for it — this class reclaims that space (see the CSS). */
+  /* Full view hides the fixed mobile nav, and #app reserves the tab bar's height
+     as bottom padding for it — this class reclaims that space (see the CSS). */
   useEffect(() => {
     document.body.classList.toggle('notes-full-view', isNotesFullView(fullView, state, isMobile));
     return () => document.body.classList.remove('notes-full-view');
