@@ -7815,7 +7815,10 @@ function DataSettings({ state, hydrate, replaceState }) {
     }
     const keys = await caches.keys().catch(() => []);
     await Promise.all(keys.map(k => caches.delete(k)));
-    window.location.reload();
+    /* A unique address rather than reload(): reload() can be answered from the
+       browser's own cache (iOS keeps the old page and scripts around), so the
+       "fresh" load wasn't. boot.js strips the parameter again. */
+    window.location.replace('/?refresh=' + Date.now());
   };
 
   return (
@@ -9792,18 +9795,18 @@ function clozeParts(text) {
 const clozeCount = text => clozeParts(text).filter(p => p.kind === 'blank').length;
 const normAnswer = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/* Edit distance where swapping two neighbouring letters ("retrun") counts as
+   one typo, not two (optimal string alignment). */
 function editDistance(a, b) {
   if (a === b) return 0;
-  const dp = Array.from({ length:b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = dp[0]; dp[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = dp[j];
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = tmp;
-    }
+  const d = Array.from({ length:a.length + 1 }, (_, i) => { const r = new Array(b.length + 1).fill(0); r[0] = i; return r; });
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
   }
-  return dp[b.length];
+  return d[a.length][b.length];
 }
 /* 'right' | 'close' (a typo or two) | 'wrong' */
 function gradeAnswer(given, expected) {
@@ -9812,9 +9815,13 @@ function gradeAnswer(given, expected) {
   if (g === e) return 'right';
   return editDistance(g, e) <= Math.max(1, Math.floor(e.length / 6)) ? 'close' : 'wrong';
 }
-const cardPreview = c => c.type === 'cloze'
-  ? (c.text || '').replace(CLOZE_RE, (_, x) => `[${x.split('::')[0].trim()}]`)
-  : (c.front || '');
+const cardPreview = c => {
+  const t = (c.type === 'cloze'
+    ? (c.text || '').replace(CLOZE_RE, (_, x) => `[${x.split('::')[0].trim()}]`)
+    : (c.front || '')).replace(/```[\w#+.-]*\n?([\s\S]*?)\n?```/g, (_, code) => ` ${code.split('\n')[0].trim()}… `).replace(/\s+/g, ' ').trim();
+  const imgs = (c.frontImages || []).length;
+  return t ? (imgs ? `${t} [image]` : t) : (imgs ? '[image]' : '');
+};
 
 /* ── Lesson revision: worked out automatically ──
    Ticking a lesson done stamps doneAt; revision then falls due on an expanding
@@ -9948,33 +9955,167 @@ function RevisionBoardRows({ state, update, onStudyCourse, onOpenCourse, max = 5
 }
 
 /* ── Card editor / list for one lesson, or a whole course (lesson === null) ── */
+/* ── Card content: text, ```code``` blocks, and images ──
+   Card text may contain fenced code (```python … ```), shown with syntax
+   highlighting; blanks ({{…}}) work inside code too. Images (pasted
+   screenshots) are stored like note images — R2 with sync, inline without —
+   on card.frontImages / card.backImages. */
+const FENCE_RE = /```([\w#+.-]*)[^\S\n]*\n([\s\S]*?)\n?```/g;
+function codeSegments(text) {
+  const out = []; let last = 0, m; const src = String(text || '');
+  FENCE_RE.lastIndex = 0;
+  while ((m = FENCE_RE.exec(src))) {
+    if (m.index > last) out.push({ kind:'text', v:src.slice(last, m.index).replace(/^\n|\n$/g, '') });
+    out.push({ kind:'code', lang:m[1] || 'plaintext', v:m[2] });
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) out.push({ kind:'text', v:src.slice(last).replace(/^\n/, '') });
+  return out.filter(x => x.kind === 'code' || x.v !== '');
+}
+const highlightCode = (code, lang) => {
+  const l = safeLang(lang);
+  if (window.Prism && Prism.languages[l]) return Prism.highlight(code, Prism.languages[l], l);
+  return code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+};
+/* Prism escapes the code it tokenises, so its output is safe to inject. */
+function CardRich({ text, size = 17 }) {
+  return (
+    <>
+      {codeSegments(text).map((seg, i) => seg.kind === 'code'
+        ? <pre key={i} className="fc-code"><code dangerouslySetInnerHTML={{ __html:highlightCode(seg.v, seg.lang) }}/></pre>
+        : <div key={i} style={{ fontSize:size, lineHeight:1.5, whiteSpace:'pre-wrap', wordBreak:'break-word' }}>{seg.v}</div>)}
+    </>
+  );
+}
+function CardImgs({ images, onRemove }) {
+  if (!images || !images.length) return null;
+  return (
+    <div className={`fc-imgs${onRemove ? ' edit' : ''}`}>
+      {images.map(img => (
+        <div key={img.id} className="fc-img">
+          <NoteImg img={img} style={{ display:'block', maxWidth:'100%', maxHeight:onRemove ? 90 : 340, objectFit:'contain', borderRadius:8 }}/>
+          {onRemove && <button type="button" aria-label="Remove image" onClick={() => onRemove(img)}>×</button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+const cardImageKeys = c => [...(c.frontImages || []), ...(c.backImages || [])].map(i => i.key).filter(Boolean);
+/* Blanks inside text and code. Returns elements; blank numbering matches clozeParts(card.text). */
+function ClozeBody({ text, blanks, setBlanks, revealed, firstInput, onEnter }) {
+  let n = 0;
+  const renderParts = (src, inCode) => clozeParts(src).map((p, k) => {
+    if (p.kind === 'text') return <span key={k}>{p.v}</span>;
+    const i = n++;
+    const res = revealed ? gradeAnswer(blanks[i], p.v) : null;
+    return (
+      <span key={k} style={{ display:'inline-flex', flexDirection:'column', verticalAlign:'middle', margin:inCode ? '0 1px' : '0 3px' }}>
+        <input ref={i === 0 ? firstInput : undefined} aria-label={`Blank ${i + 1}`} disabled={revealed}
+          value={blanks[i] || ''} placeholder={p.hint || '?'} autoComplete="off" autoCapitalize="off" spellCheck={false}
+          size={Math.max(inCode ? 3 : 4, Math.min(24, p.v.length + 1))}
+          onChange={e => setBlanks(b => ({ ...b, [i]:e.target.value }))}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onEnter(); } }}
+          className={`fc-blank${inCode ? ' code' : ''}${res ? ' ' + res : ''}`}/>
+        {revealed && res !== 'right' && <span style={{ fontSize:12, color:'var(--success)', fontWeight:600, lineHeight:1.3 }}>{p.v}</span>}
+      </span>
+    );
+  });
+  return (
+    <>
+      {codeSegments(text).map((seg, i) => seg.kind === 'code'
+        ? <pre key={i} className="fc-code cloze">{renderParts(seg.v, true)}</pre>
+        : <div key={i} style={{ fontSize:17, lineHeight:2.1, whiteSpace:'pre-wrap', wordBreak:'break-word' }}>{renderParts(seg.v, false)}</div>)}
+    </>
+  );
+}
+
 function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) {
   const lessons = (course.modules || []).flatMap(m => (m.lessons || []).map(l => ({ ...l, modTitle:m.title })));
   const lesson  = lessonId ? lessons.find(l => l.id === lessonId) : null;
-  const blank   = { type:'basic', front:'', back:'', text:'', lessonId:lessonId || '' };
+  const blank   = { type:'basic', front:'', back:'', text:'', lessonId:lessonId || '', frontImages:[], backImages:[] };
   const [draft, setDraft]   = useState(blank);
   const [editId, setEditId] = useState(null);
   const [msg, setMsg]       = useState('');
+  const [codeLang, setCodeLang] = useState('python');
   const clozeRef = useRef(null);
   const frontRef = useRef(null);
+  const backRef  = useRef(null);
+  const noteRef  = useRef(null);
+  const fileFront = useRef(null);
+  const fileBack  = useRef(null);
+  /* Images uploaded while drafting: deleted again if the draft is abandoned. */
+  const pending = useRef(new Set());
+  /* Caret to restore after a programmatic edit, applied before the browser
+     paints — so typing straight after pressing Code lands inside the block. */
+  const caretAfter = useRef(null);
+  useLayoutEffect(() => {
+    const c = caretAfter.current; if (!c) return;
+    caretAfter.current = null;
+    try { c.el.focus(); c.el.setSelectionRange(c.pos, c.pos); } catch {}
+  });
+  const dropPending = () => { pending.current.forEach(k => Files.remove(k)); pending.current = new Set(); };
+  const closeAll = () => { dropPending(); onClose(); };
   const list = cards.filter(c => c.courseId === course.id && (!lessonId || c.lessonId === lessonId))
     .sort((a, b) => (a.created || 0) - (b.created || 0));
   const dueN = list.filter(c => isCardDue(c)).length;
 
   useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    const onKey = e => { if (e.key === 'Escape') closeAll(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const valid = draft.type === 'cloze' ? clozeCount(draft.text) > 0 : draft.front.trim() && draft.back.trim();
+  const addImages = async (files, side) => {
+    const imgs = [...files].filter(f => f && f.type && f.type.startsWith('image/') && f.type !== 'image/svg+xml');
+    if (!imgs.length) return;
+    setMsg('Adding image…');
+    for (const f of imgs) {
+      try {
+        const rec = await storeNoteImage(f);
+        if (rec.key) pending.current.add(rec.key);
+        setDraft(d => ({ ...d, [side]:[...(d[side] || []), rec] }));
+        setMsg('');
+      } catch (err) { setMsg(err?.message || 'Could not add image'); }
+    }
+  };
+  const pasteInto = side => e => {
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    addImages(files, side);
+  };
+  const removeImg = (side, img) => {
+    if (img.key && pending.current.has(img.key)) { pending.current.delete(img.key); Files.remove(img.key); }
+    setDraft(d => ({ ...d, [side]:(d[side] || []).filter(x => x.id !== img.id) }));
+  };
+  /* Wrap the selection (or an empty line) in a ``` fence. */
+  const insertCode = (ref, field) => {
+    const el = ref.current; if (!el) return;
+    const { selectionStart:a, selectionEnd:b, value } = el;
+    const sel = value.slice(a, b);
+    const before = value.slice(0, a), after = value.slice(b);
+    const open = (before && !before.endsWith('\n') ? '\n' : '') + '```' + codeLang + '\n';
+    const close = '\n```' + (after.startsWith('\n') ? '' : '\n');
+    const next = before + open + sel + close + after;
+    caretAfter.current = { el, pos:(before + open + sel).length };
+    setDraft(d => ({ ...d, [field]:next }));
+  };
+  const hasFront = draft.front.trim() || (draft.frontImages || []).length;
+  const hasBack  = draft.back.trim()  || (draft.backImages  || []).length;
+  const valid = draft.type === 'cloze' ? clozeCount(draft.text) > 0 : hasFront && hasBack;
   const save = () => {
     if (!valid) { setMsg(draft.type === 'cloze' ? 'Make at least one blank — select a word and press "Make blank".' : 'Fill in both sides.'); return; }
     const now = Date.now();
     const fields = draft.type === 'cloze'
       ? { type:'cloze', text:draft.text.trim(), front:'', back:draft.back.trim() }
       : { type:'basic', front:draft.front.trim(), back:draft.back.trim(), text:'' };
+    fields.frontImages = draft.frontImages || [];
+    fields.backImages  = draft.backImages  || [];
+    pending.current = new Set();   /* saved — keep them */
     if (editId) {
+      const old = cards.find(c => c.id === editId);
+      const keep = new Set(cardImageKeys(fields));
+      if (old) cardImageKeys(old).filter(k => !keep.has(k)).forEach(k => Files.remove(k));
       update('flashcards', prev => (prev || []).map(c => c.id === editId ? { ...c, ...fields, lessonId:draft.lessonId || '', updated:now } : c));
       setEditId(null); setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Saved.');
     } else {
@@ -9986,11 +10127,13 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
   };
   const del = id => {
     if (!confirm('Delete this card?')) return;
+    const c = cards.find(x => x.id === id);
+    if (c) cardImageKeys(c).forEach(k => Files.remove(k));
     update('flashcards', prev => (prev || []).filter(c => c.id !== id));
     update('flashcardsDeleted', prev => [...(prev || []), { id, deletedAt:Date.now() }]);
     if (editId === id) { setEditId(null); setDraft(blank); }
   };
-  const edit = c => { setEditId(c.id); setMsg(''); setDraft({ type:c.type || 'basic', front:c.front || '', back:c.back || '', text:c.text || '', lessonId:c.lessonId || '' }); };
+  const edit = c => { dropPending(); setEditId(c.id); setMsg(''); setDraft({ type:c.type || 'basic', front:c.front || '', back:c.back || '', text:c.text || '', lessonId:c.lessonId || '', frontImages:c.frontImages || [], backImages:c.backImages || [] }); };
   const makeBlank = () => {
     const el = clozeRef.current; if (!el) return;
     const { selectionStart:a, selectionEnd:b, value } = el;
@@ -10004,8 +10147,8 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
   const seg = on => ({ flex:1, padding:'7px 10px', borderRadius:99, border:'none', cursor:'pointer', fontSize:12.5, fontWeight:600, fontFamily:'Manrope,sans-serif', background:on ? 'var(--accent)' : 'transparent', color:on ? '#fff' : 'var(--text-secondary)' });
 
   return (
-    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal fadeUp" role="dialog" aria-label="Flashcards" style={{ width:560 }}>
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) closeAll(); }}>
+      <div className="modal fadeUp" role="dialog" aria-label="Flashcards" style={{ width:600 }}>
         <div style={{ padding:'16px 20px', borderBottom:'1px solid var(--border)', display:'flex', alignItems:'center', gap:10, position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
           <div style={{ flex:1, minWidth:0 }}>
             <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{lesson ? lesson.title : course.title}</div>
@@ -10016,10 +10159,14 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
               {dueN ? `Study ${dueN}` : 'Review all'}
             </button>
           )}
-          <button type="button" onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
+          <button type="button" onClick={closeAll} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
         </div>
 
         <div style={{ padding:'16px 20px', display:'flex', flexDirection:'column', gap:10 }}>
+          <input ref={fileFront} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden aria-label="Add image to front"
+            onChange={e => { const f = [...e.target.files]; e.target.value = ''; addImages(f, 'frontImages'); }}/>
+          <input ref={fileBack} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden aria-label="Add image to back"
+            onChange={e => { const f = [...e.target.files]; e.target.value = ''; addImages(f, 'backImages'); }}/>
           <div style={{ display:'flex', background:'var(--fill)', borderRadius:99, padding:3 }}>
             <button type="button" style={seg(draft.type === 'basic')} onClick={() => setDraft(d => ({ ...d, type:'basic' }))}>Question & answer</button>
             <button type="button" style={seg(draft.type === 'cloze')} onClick={() => setDraft(d => ({ ...d, type:'cloze' }))}>Fill in the blanks</button>
@@ -10032,35 +10179,74 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
           )}
           {draft.type === 'basic' ? (
             <>
-              <textarea ref={frontRef} aria-label="Question" rows={2} value={draft.front} onKeyDown={keySave}
+              <textarea ref={frontRef} aria-label="Question" rows={2} value={draft.front} onKeyDown={keySave} onPaste={pasteInto('frontImages')}
                 onChange={e => setDraft(d => ({ ...d, front:e.target.value }))} placeholder="Question — what should you recall?" style={inp}/>
-              <textarea aria-label="Answer" rows={2} value={draft.back} onKeyDown={keySave}
+              <div className="fc-tools">
+                <button type="button" className="fc-mini" onMouseDown={e => e.preventDefault()} onClick={() => insertCode(frontRef, 'front')} aria-label="Add code to question">{'</>'} Code</button>
+                <select aria-label="Code language" value={codeLang} onChange={e => setCodeLang(e.target.value)} className="fc-lang">
+                  {LANGS.filter(l => l !== 'mermaid').map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                <button type="button" className="fc-mini" onClick={() => fileFront.current?.click()} aria-label="Add image to question">+ Image</button>
+                <span className="fc-hint">or paste a screenshot</span>
+              </div>
+              <CardImgs images={draft.frontImages} onRemove={img => removeImg('frontImages', img)}/>
+              <textarea ref={backRef} aria-label="Answer" rows={2} value={draft.back} onKeyDown={keySave} onPaste={pasteInto('backImages')}
                 onChange={e => setDraft(d => ({ ...d, back:e.target.value }))} placeholder="Answer" style={inp}/>
+              <div className="fc-tools">
+                <button type="button" className="fc-mini" onMouseDown={e => e.preventDefault()} onClick={() => insertCode(backRef, 'back')} aria-label="Add code to answer">{'</>'} Code</button>
+                <select aria-label="Code language" value={codeLang} onChange={e => setCodeLang(e.target.value)} className="fc-lang">
+                  {LANGS.filter(l => l !== 'mermaid').map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                <button type="button" className="fc-mini" onClick={() => fileBack.current?.click()} aria-label="Add image to answer">+ Image</button>
+                <span className="fc-hint">or paste a screenshot</span>
+              </div>
+              <CardImgs images={draft.backImages} onRemove={img => removeImg('backImages', img)}/>
             </>
           ) : (
             <>
-              <textarea ref={clozeRef} aria-label="Sentence with blanks" rows={3} value={draft.text} onKeyDown={keySave}
+              <textarea ref={clozeRef} aria-label="Sentence with blanks" rows={3} value={draft.text} onKeyDown={keySave} onPaste={pasteInto('frontImages')}
                 onChange={e => setDraft(d => ({ ...d, text:e.target.value }))}
                 placeholder="Type a sentence, select the key word and press Make blank — e.g. The mitochondria is the {{powerhouse}} of the cell." style={inp}/>
               <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
                 <button type="button" className="cafe-icon-btn" onMouseDown={e => e.preventDefault()} onClick={makeBlank}>Make blank</button>
                 <span style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
-                  {clozeCount(draft.text) ? `${clozeCount(draft.text)} blank${clozeCount(draft.text) !== 1 ? 's' : ''}` : 'or type {{word}} yourself'}
+                  {clozeCount(draft.text) ? `${clozeCount(draft.text)} blank${clozeCount(draft.text) !== 1 ? 's' : ''}` : 'or type {{word}} yourself — works inside code too'}
                 </span>
               </div>
+              <div className="fc-tools">
+                <button type="button" className="fc-mini" onMouseDown={e => e.preventDefault()} onClick={() => insertCode(clozeRef, 'text')} aria-label="Add code to sentence">{'</>'} Code</button>
+                <select aria-label="Code language" value={codeLang} onChange={e => setCodeLang(e.target.value)} className="fc-lang">
+                  {LANGS.filter(l => l !== 'mermaid').map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                <button type="button" className="fc-mini" onClick={() => fileFront.current?.click()} aria-label="Add image to sentence">+ Image</button>
+                <span className="fc-hint">or paste a screenshot</span>
+              </div>
+              <CardImgs images={draft.frontImages} onRemove={img => removeImg('frontImages', img)}/>
               {clozeCount(draft.text) > 0 && (
                 <div style={{ fontSize:13.5, lineHeight:1.7, padding:'8px 12px', background:'var(--fill)', borderRadius:8, color:'var(--text-primary)' }}>
-                  {clozeParts(draft.text).map((p, i) => p.kind === 'text' ? <span key={i}>{p.v}</span>
-                    : <span key={i} className="fc-blank-preview">{p.hint || '_____'}</span>)}
+                  {codeSegments(draft.text).map((seg, j) => {
+                    const ps = clozeParts(seg.v).map((p, i) => p.kind === 'text' ? <span key={i}>{p.v}</span>
+                      : <span key={i} className="fc-blank-preview">{p.hint || '_____'}</span>);
+                    return seg.kind === 'code' ? <pre key={j} className="fc-code cloze" style={{ fontSize:12.5 }}>{ps}</pre> : <div key={j} style={{ whiteSpace:'pre-wrap' }}>{ps}</div>;
+                  })}
                 </div>
               )}
-              <textarea aria-label="Extra note" rows={1} value={draft.back} onChange={e => setDraft(d => ({ ...d, back:e.target.value }))}
+              <textarea ref={noteRef} aria-label="Extra note" rows={1} value={draft.back} onChange={e => setDraft(d => ({ ...d, back:e.target.value }))} onPaste={pasteInto('backImages')}
                 placeholder="Extra note shown after checking (optional)" style={inp}/>
+              <div className="fc-tools">
+                <button type="button" className="fc-mini" onMouseDown={e => e.preventDefault()} onClick={() => insertCode(noteRef, 'back')} aria-label="Add code to note">{'</>'} Code</button>
+                <select aria-label="Code language" value={codeLang} onChange={e => setCodeLang(e.target.value)} className="fc-lang">
+                  {LANGS.filter(l => l !== 'mermaid').map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                <button type="button" className="fc-mini" onClick={() => fileBack.current?.click()} aria-label="Add image to note">+ Image</button>
+                <span className="fc-hint">or paste a screenshot</span>
+              </div>
+              <CardImgs images={draft.backImages} onRemove={img => removeImg('backImages', img)}/>
             </>
           )}
           <div style={{ display:'flex', gap:8, alignItems:'center' }}>
             <span style={{ flex:1, fontSize:11.5, color:'var(--text-secondary)' }} aria-live="polite">{msg}</span>
-            {editId && <button type="button" className="cafe-icon-btn" onClick={() => { setEditId(null); setDraft(blank); setMsg(''); }}>Cancel</button>}
+            {editId && <button type="button" className="cafe-icon-btn" onClick={() => { dropPending(); setEditId(null); setDraft(blank); setMsg(''); }}>Cancel</button>}
             <button type="button" className="btn-primary" onClick={save} disabled={!valid} style={{ opacity:valid ? 1 : .5 }}>{editId ? 'Save card' : 'Add card'}</button>
           </div>
         </div>
@@ -10176,26 +10362,14 @@ function FlashcardSession({ title, cardIds, cards, update, onClose }) {
           <div style={{ padding:'20px 20px 18px', display:'flex', flexDirection:'column', gap:14 }}>
             <div className="fc-face">
               {card.type === 'cloze' ? (
-                <div style={{ fontSize:17, lineHeight:2.1 }}>
-                  {parts.map((p, i) => {
-                    if (p.kind === 'text') return <span key={i} style={{ whiteSpace:'pre-wrap' }}>{p.v}</span>;
-                    const res = revealed ? gradeAnswer(blanks[p.i], p.v) : null;
-                    return (
-                      <span key={i} style={{ display:'inline-flex', flexDirection:'column', verticalAlign:'middle', margin:'0 3px' }}>
-                        <input ref={p.i === 0 ? firstInput : undefined} aria-label={`Blank ${p.i + 1}`} disabled={revealed}
-                          value={blanks[p.i] || ''} placeholder={p.hint || '?'} autoComplete="off" autoCapitalize="off" spellCheck={false}
-                          size={Math.max(4, Math.min(24, p.v.length + 1))}
-                          onChange={e => setBlanks(b => ({ ...b, [p.i]:e.target.value }))}
-                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); reveal(); } }}
-                          className={`fc-blank${res ? ' ' + res : ''}`}/>
-                        {revealed && res !== 'right' && <span style={{ fontSize:12, color:'var(--success)', fontWeight:600, lineHeight:1.3 }}>{p.v}</span>}
-                      </span>
-                    );
-                  })}
-                </div>
+                <>
+                  <ClozeBody text={card.text} blanks={blanks} setBlanks={setBlanks} revealed={revealed} firstInput={firstInput} onEnter={() => reveal()}/>
+                  <CardImgs images={card.frontImages}/>
+                </>
               ) : (
                 <>
-                  <div style={{ fontSize:18, lineHeight:1.5, whiteSpace:'pre-wrap', wordBreak:'break-word' }}>{card.front}</div>
+                  <CardRich text={card.front} size={18}/>
+                  <CardImgs images={card.frontImages}/>
                   {!revealed ? (
                     <input ref={firstInput} aria-label="Your answer" value={typed} onChange={e => setTyped(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); reveal(); } }}
@@ -10207,13 +10381,17 @@ function FlashcardSession({ title, cardIds, cards, update, onClose }) {
                           You said: {typed} {results[0] === 'right' ? '✓' : results[0] === 'close' ? '(nearly)' : '✗'}
                         </div>
                       )}
-                      <div style={{ fontSize:17, lineHeight:1.5, whiteSpace:'pre-wrap', wordBreak:'break-word', color:'var(--text-primary)' }}>{card.back}</div>
+                      <CardRich text={card.back}/>
+                      <CardImgs images={card.backImages}/>
                     </div>
                   )}
                 </>
               )}
-              {revealed && card.type === 'cloze' && card.back && (
-                <div style={{ fontSize:13, color:'var(--text-secondary)', marginTop:10, whiteSpace:'pre-wrap' }}>{card.back}</div>
+              {revealed && card.type === 'cloze' && (card.back || (card.backImages || []).length > 0) && (
+                <div style={{ marginTop:10, color:'var(--text-secondary)' }}>
+                  <CardRich text={card.back} size={13}/>
+                  <CardImgs images={card.backImages}/>
+                </div>
               )}
             </div>
 
@@ -10405,6 +10583,32 @@ function patchLesson(update, courseId, lessonId, patch) {
     }) })),
   }));
 }
+/* Move a lesson within its module or to another one. `to` is { before: lessonId }
+   or { index } (end of the module when neither is given). */
+function moveLesson(update, courseId, lessonId, toModId, to = {}) {
+  update('courses', prev => (prev || []).map(c => {
+    if (c.id !== courseId) return c;
+    let moving = null;
+    const mods = (c.modules || []).map(m => {
+      const ls = m.lessons || []; const i = ls.findIndex(l => l.id === lessonId);
+      if (i < 0) return m;
+      moving = ls[i];
+      return { ...m, lessons:[...ls.slice(0, i), ...ls.slice(i + 1)] };
+    });
+    if (!moving || !mods.some(m => m.id === toModId)) return c;
+    return { ...c, updated:Date.now(), modules:mods.map(m => {
+      if (m.id !== toModId) return m;
+      const ls = [...(m.lessons || [])];
+      let at = to.before ? ls.findIndex(l => l.id === to.before) : Number.isFinite(to.index) ? to.index : ls.length;
+      if (at < 0) at = ls.length;
+      ls.splice(Math.max(0, Math.min(ls.length, at)), 0, moving);
+      return { ...m, lessons:ls };
+    }) };
+  }));
+}
+/* Every tag used on any lesson, for suggestions. */
+const allLessonTags = courses => [...new Set((courses || []).flatMap(c => (c.modules || []).flatMap(m => (m.lessons || []).flatMap(l => l.tags || []))))].sort();
+
 const msToDate = ms => ms ? fmtKey(new Date(ms)) : '';
 const msToTime = ms => { if (!ms) return ''; const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dateTimeToMs = (date, time) => { if (!date) return null; const d = parseKey(date); const [h, m] = (time || '12:00').split(':').map(Number); d.setHours(h || 0, m || 0, 0, 0); return d.getTime(); };
@@ -10427,6 +10631,7 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
   const mod    = (course.modules || []).find(m => (m.lessons || []).some(l => l.id === lessonId));
   const lesson = mod?.lessons.find(l => l.id === lessonId);
   const [title, setTitle] = useState(lesson?.title || '');
+  const [tagInput, setTagInput] = useState('');
   const cancelTitle = useRef(false);
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
@@ -10501,6 +10706,58 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
                   : 'Revision schedule complete.'}
               </div>
             )}
+          </div>
+          <div>
+            <div style={label}>Tags</div>
+            {(() => {
+              const tags = lesson.tags || [];
+              const add = raw => {
+                const add = String(raw).split(',').map(normTag).filter(Boolean).filter(t => !tags.includes(t));
+                if (add.length) set({ tags:[...tags, ...add] });
+                setTagInput('');
+              };
+              const suggestions = allLessonTags(state.courses).filter(t => !tags.includes(t));
+              return (
+                <div className="lesson-tags-edit">
+                  {tags.map(t => (
+                    <span key={t} className="lesson-tag" style={{ '--tag':tagColor(t) }}>
+                      {t}
+                      <button type="button" aria-label={`Remove tag ${t}`} onClick={() => set({ tags:tags.filter(x => x !== t) })}>×</button>
+                    </span>
+                  ))}
+                  <input aria-label="Add a tag" list="lesson-tag-list" value={tagInput} placeholder={tags.length ? 'Add tag…' : 'e.g. exam, hard, revisit'}
+                    onChange={e => { const v = e.target.value; if (/,$/.test(v)) add(v); else setTagInput(v); }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { e.preventDefault(); add(tagInput); }
+                      else if (e.key === 'Backspace' && !tagInput && tags.length) set({ tags:tags.slice(0, -1) });
+                    }}
+                    onBlur={() => tagInput.trim() && add(tagInput)}/>
+                  <datalist id="lesson-tag-list">{suggestions.map(t => <option key={t} value={t}/>)}</datalist>
+                </div>
+              );
+            })()}
+          </div>
+          <div>
+            <div style={label}>Position</div>
+            {(() => {
+              const idx = mod.lessons.findIndex(l => l.id === lesson.id);
+              const mods = course.modules || [];
+              return (
+                <div className="lesson-when">
+                  <button type="button" className="cafe-icon-btn" disabled={idx === 0} style={{ opacity:idx === 0 ? .4 : 1 }}
+                    onClick={() => moveLesson(update, course.id, lesson.id, mod.id, { index:idx - 1 })} aria-label="Move lesson up">↑ Up</button>
+                  <button type="button" className="cafe-icon-btn" disabled={idx === mod.lessons.length - 1} style={{ opacity:idx === mod.lessons.length - 1 ? .4 : 1 }}
+                    onClick={() => moveLesson(update, course.id, lesson.id, mod.id, { index:idx + 1 })} aria-label="Move lesson down">↓ Down</button>
+                  {mods.length > 1 && (
+                    <select aria-label="Move to module" value={mod.id} style={{ ...inp, flex:'1 1 160px' }}
+                      onChange={e => moveLesson(update, course.id, lesson.id, e.target.value)}>
+                      {mods.map(m => <option key={m.id} value={m.id}>{m.id === mod.id ? `In: ${m.title}` : `Move to: ${m.title}`}</option>)}
+                    </select>
+                  )}
+                </div>
+              );
+            })()}
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6 }}>Lesson {mod.lessons.findIndex(l => l.id === lesson.id) + 1} of {mod.lessons.length} in {mod.title}{' — or drag lessons in the list on a computer.'}</div>
           </div>
           <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
             <button type="button" className="btn-primary" onClick={onNotes}>{note ? 'Open notes' : 'Write notes'}</button>
@@ -10704,6 +10961,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     update('coursesDeleted', prev => [...(prev || []), { id, deletedAt: Date.now() }]);
     for (const f of courses.find(c => c.id === id)?.files || []) Files.remove(f.key);
     const cardIds = flashcards.filter(c => c.courseId === id).map(c => c.id);
+    flashcards.filter(c => c.courseId === id).forEach(c => cardImageKeys(c).forEach(k => Files.remove(k)));
     if (cardIds.length) {
       update('flashcards', prev => (prev || []).filter(c => c.courseId !== id));
       update('flashcardsDeleted', prev => [...(prev || []), ...cardIds.map(cid => ({ id:cid, deletedAt:Date.now() }))]);
@@ -11081,7 +11339,14 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 const hasNote = !!lessonNoteOf(state, selected.id, lesson.id);
                 const missed = !lesson.done && lesson.planDate && lesson.planDate < todayKey();
                 return (
-                  <div key={lesson.id} className="lesson-row">
+                  <div key={lesson.id} className="lesson-row" data-lesson={lesson.id}
+                    draggable={!isMobile && !q}
+                    onDragStart={e => { e.stopPropagation(); e.dataTransfer.setData('text/x-lesson', lesson.id); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('dragging'); }}
+                    onDragEnd={e => e.currentTarget.classList.remove('dragging')}
+                    onDragOver={e => { if ([...e.dataTransfer.types].includes('text/x-lesson')) { e.preventDefault(); e.currentTarget.classList.add('drop-before'); } }}
+                    onDragLeave={e => e.currentTarget.classList.remove('drop-before')}
+                    onDrop={e => { e.currentTarget.classList.remove('drop-before'); const id = e.dataTransfer.getData('text/x-lesson'); if (id && id !== lesson.id) { e.preventDefault(); moveLesson(update, selected.id, id, mod.id, { before:lesson.id }); } }}>
+                    {!isMobile && !q && <span className="lesson-grip" aria-hidden="true" title="Drag to reorder">⋮⋮</span>}
                     <button type="button" className={`tick${lesson.done ? ' on' : ''}`} aria-label={`${lesson.done ? 'Untick' : 'Tick'} ${lesson.title}`}
                       onClick={() => toggleLesson(selected.id, mod.id, lesson.id)}
                       style={{ width:16, height:16, borderRadius:4, flexShrink:0, padding:0, cursor:'pointer' }}>
@@ -11093,6 +11358,15 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                       {(lesson.planDate && !lesson.done) && <span className="lesson-meta" style={{ color:missed ? 'var(--danger)' : 'var(--accent)' }}>{missed ? 'Missed · ' : ''}{fmtLessonWhen(lesson.planDate, lesson.planTime)}</span>}
                       {lesson.done && lesson.doneAt && <span className="lesson-meta">Done {fmtLessonWhen(msToDate(lesson.doneAt), msToTime(lesson.doneAt))}</span>}
                     </button>
+                    {(lesson.tags || []).length > 0 && (
+                      <span className="lesson-row-tags">
+                        {lesson.tags.slice(0, 3).map(t => (
+                          <button key={t} type="button" className="lesson-tag small" style={{ '--tag':tagColor(t) }} title={`Show lessons tagged ${t}`}
+                            onClick={() => setLessonQuery(t)}>{t}</button>
+                        ))}
+                        {lesson.tags.length > 3 && <span className="lesson-meta">+{lesson.tags.length - 3}</span>}
+                      </span>
+                    )}
                     {rk && <span className="fc-rev-chip" title="Next revision, worked out automatically">{rk <= todayKey() ? 'Revise' : parseKey(rk).toLocaleDateString('en-GB',{ day:'numeric', month:'short' })}</span>}
                     <button type="button" className={`fc-lesson-btn${hasNote ? ' has' : ''}`} aria-label={`Notes for ${lesson.title}`}
                       onClick={() => openLessonNote(selected.id, lesson.id)}>{hasNote ? 'Notes' : '+ Notes'}</button>
@@ -11105,7 +11379,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
               };
               const moduleCard = mod => {
                 const modLessons = mod.lessons || [];
-                const matches = q ? modLessons.filter(l => l.title.toLowerCase().includes(q)) : null;
+                const hit = l => l.title.toLowerCase().includes(q) || (l.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, '')));
+                const matches = q ? modLessons.filter(hit) : null;
                 if (q && !matches.length && !mod.title.toLowerCase().includes(q)) return null;
                 const isExpanded = q ? true : expandedMods.has(mod.id);
                 const modDone = modLessons.filter(l => l.done).length;
@@ -11117,6 +11392,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 return (
                   <div key={mod.id} className="card" style={{ marginBottom:8, overflow:'hidden' }}>
                     <div role="button" tabIndex={0} aria-expanded={isExpanded}
+                      onDragOver={e => { if ([...e.dataTransfer.types].includes('text/x-lesson')) { e.preventDefault(); e.currentTarget.classList.add('drop-into'); } }}
+                      onDragLeave={e => e.currentTarget.classList.remove('drop-into')}
+                      onDrop={e => { e.currentTarget.classList.remove('drop-into'); const id = e.dataTransfer.getData('text/x-lesson'); if (id) { e.preventDefault(); moveLesson(update, selected.id, id, mod.id); setExpandedMods(p => new Set([...p, mod.id])); } }}
                       onClick={() => toggleIn(setExpandedMods, mod.id)} onKeyDown={e => { if (e.key === 'Enter') toggleIn(setExpandedMods, mod.id); }}
                       style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', cursor:'pointer' }}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:11, height:11, color:'var(--text-secondary)', flexShrink:0, transform:isExpanded?'rotate(90deg)':'none', transition:'transform .15s' }}><polyline points="9 18 15 12 9 6"/></svg>
@@ -11187,9 +11465,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                     )}
                     <button type="button" className="lesson-link" onClick={() => setAddingModule(v => !v)}>+ Module</button>
                   </div>
-                  {allLessons.length > 8 && (
+                  {(allLessons.length > 8 || allLessons.some(l => (l.tags || []).length)) && (
                     <input type="search" value={lessonQuery} onChange={e => setLessonQuery(e.target.value)} aria-label="Find a lesson"
-                      placeholder={`Find a lesson (${allLessons.length})…`} className="lesson-search"/>
+                      placeholder={`Find a lesson or #tag (${allLessons.length})…`} className="lesson-search"/>
                   )}
 
                   {addingModule && (
@@ -11207,7 +11485,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                   {mods.length===0 && !addingModule && (
                     <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No modules yet. Add one to track lessons.</div>
                   )}
-                  {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q))) && (
+                  {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q) || (l.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, ''))))) && (
                     <div style={{ color:'var(--text-muted)', fontSize:13, padding:'8px 0' }}>No lessons match “{lessonQuery}”.</div>
                   )}
 
@@ -11749,6 +12027,13 @@ function App() {
   const lastSyncRef  = useRef(0);
   stateRef.current = state;
   const [installBanner, setInstallBanner] = useState(!!window._installPrompt);
+  /* A new deploy has taken over in the background (see boot.js). */
+  const [updateReady, setUpdateReady] = useState(!!window._folioUpdateReady);
+  useEffect(() => {
+    const on = () => setUpdateReady(true);
+    window.addEventListener('folio-update-ready', on);
+    return () => window.removeEventListener('folio-update-ready', on);
+  }, []);
   const [pom, setPom] = useState(null);
   /* Floating media player: any view can ask for it with openMedia(). Device-
      local and never synced; lives here so it survives view changes. */
@@ -12195,6 +12480,14 @@ function App() {
       )}
       {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
       {installBanner && <InstallBanner/>}
+      {updateReady && (
+        <div className="card update-banner" role="status">
+          <span style={{ flex:1, minWidth:0 }}>A new version of Folio is ready.</span>
+          <button type="button" className="btn-primary" style={{ padding:'6px 14px', fontSize:12.5 }}
+            onClick={() => window.location.replace('/?refresh=' + Date.now())}>Reload</button>
+          <button type="button" className="icon-btn" aria-label="Later" onClick={() => setUpdateReady(false)}>{Ic.x}</button>
+        </div>
+      )}
       {ytImportError && (
         <div className="card" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',zIndex:60,padding:'10px 14px',display:'flex',gap:10,alignItems:'center',fontSize:13,color:'var(--danger)'}}>
           {ytImportError}<button className="icon-btn" aria-label="Dismiss" onClick={()=>setYtImportError(null)}>{Ic.x}</button>

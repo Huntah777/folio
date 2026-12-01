@@ -1,4 +1,7 @@
-const CACHE = 'folio-v76';
+/* BUILD is written by scripts/stamp.mjs on every `npm run build` — each deploy
+   is a new service worker with its own cache. Don't edit it by hand. */
+const BUILD = '54974fd316';
+const CACHE = 'folio-' + BUILD;
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
    localStorage, so the sync token (needed to re-register a subscription with
@@ -59,9 +62,9 @@ const SHELL = [
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
   /* the app, compiled ahead of time — no in-browser Babel any more */
-  '/app.js',
-  '/boot.js',
-  '/tw-config.js',
+  '/app.js?v=54974fd316',
+  '/boot.js?v=54974fd316',
+  '/tw-config.js?v=54974fd316',
   '/vendor/tailwind.min.js',
   '/vendor/prism-tomorrow.min.css',
   '/vendor/prism.min.js',
@@ -81,8 +84,10 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
+  /* cache: 'reload' — fill the new cache from the network, never from the
+     browser's HTTP cache, or a deploy could be cached with yesterday's files. */
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL))
+    caches.open(CACHE).then((cache) => cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });
@@ -124,7 +129,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Everything else (app shell, CDN scripts) — cache-first
+  // The page itself — network first, so a deploy shows up on the next open;
+  // the cached copy is only the offline fallback. Its script URLs carry the
+  // build id, so a fresh page always pulls the matching fresh scripts.
+  if (request.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4000);   /* bad signal: fall back rather than hang */
+        const resp = await fetch(request, { cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(timer);
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE).then((c) => c.put('/index.html', copy)).catch(() => {});
+        }
+        return resp;
+      } catch {
+        return (await caches.match('/index.html')) || (await caches.match('/')) || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // Everything else (scripts, icons, vendor) — cache-first. The app's own
+  // scripts are build-stamped (?v=…), so cache-first can't serve a stale one.
   event.respondWith(
     caches.match(request).then(
       (cached) =>

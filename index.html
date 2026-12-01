@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js"></script>
+<script src="/boot.js?v=54974fd316"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js"></script>
+<script src="/tw-config.js?v=54974fd316"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -490,6 +490,32 @@ button.tick.on{background:var(--accent)}
 .module-rename-btn{background:none;border:none;padding:2px;cursor:pointer;display:flex;opacity:.5;color:var(--text-muted)}
 .module-rename-btn:hover,.module-rename-btn:focus-visible{opacity:1;color:var(--accent)}
 .module-rename-btn .rename-pencil{width:12px;height:12px}
+.update-banner{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-total,0px) + 16px);z-index:70;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;font-size:13px;color:var(--text-primary);width:min(440px,calc(100vw - 32px));box-sizing:border-box;box-shadow:var(--shadow-3)}
+.lesson-tag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:var(--tag,var(--accent));background:color-mix(in srgb,var(--tag,var(--accent)) 14%,transparent);border-radius:99px;padding:3px 9px;font-family:'Manrope',sans-serif;border:none;white-space:nowrap}
+.lesson-tag button{background:none;border:none;color:inherit;cursor:pointer;padding:0 0 0 2px;font-size:13px;line-height:1}
+.lesson-tag.small{font-size:10px;padding:1px 7px;cursor:pointer}
+.lesson-tags-edit{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--bg-surface-2);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
+.lesson-tags-edit:focus-within{border-color:var(--accent)}
+.lesson-tags-edit input{flex:1 1 120px;min-width:80px;background:transparent;border:none;outline:none;color:var(--text-primary);font-family:'Manrope',sans-serif;font-size:14px;padding:3px 2px}
+.lesson-row-tags{display:flex;gap:4px;flex-shrink:1;min-width:0;overflow:hidden}
+@media(max-width:768px){.lesson-row{flex-wrap:wrap}.lesson-row-tags{order:5;flex-basis:100%;padding-left:24px}}
+.lesson-grip{cursor:grab;color:var(--text-muted);font-size:11px;letter-spacing:-2px;opacity:.45;user-select:none;flex-shrink:0}
+.lesson-row:hover .lesson-grip{opacity:1}
+.lesson-row.dragging{opacity:.4}
+.lesson-row.drop-before{box-shadow:inset 0 2px 0 var(--accent)}
+.drop-into{background:var(--accent-ring)}
+.fc-code{font-family:'JetBrains Mono',monospace;font-size:13.5px;line-height:1.55;background:#1d1f21;color:#c5c8c6;border-radius:10px;padding:12px 14px;margin:8px 0;overflow-x:auto;white-space:pre;text-align:left;max-width:100%}
+.fc-code.cloze{white-space:pre-wrap;line-height:2}
+.fc-code code{font-family:inherit;background:none;padding:0}
+.fc-blank.code{font-family:'JetBrains Mono',monospace;font-size:13.5px;background:#2a2c2e;color:#fff;border-color:#555;border-bottom-color:var(--accent);padding:0 4px;text-align:left}
+.fc-blank.code.right{color:#7ee2a8}.fc-blank.code.close{color:#f3cf7a}.fc-blank.code.wrong{color:#f4a28c}
+.fc-imgs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.fc-img{position:relative;max-width:100%}
+.fc-imgs.edit .fc-img{border:1px solid var(--border);border-radius:9px;padding:3px;background:var(--fill)}
+.fc-img button{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:6px;border:none;background:rgba(0,0,0,.7);color:#fff;cursor:pointer;font-size:14px;line-height:1}
+.fc-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:-4px}
+.fc-lang{background:var(--fill);border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:11px;padding:3px 6px}
+.fc-hint{font-size:11px;color:var(--text-muted)}
 .fc-row{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:var(--fill);margin-bottom:6px}
 .fc-mini{background:none;border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;cursor:pointer;flex-shrink:0}
 .fc-lesson-btn{background:var(--fill);border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:10.5px;font-weight:600;padding:2px 8px;cursor:pointer;flex-shrink:0;white-space:nowrap}
@@ -602,7 +628,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/prism-csharp.min.js"></script>
 <script src="/vendor/ts-fsrs.umd.js"></script>
 
-<script src="/app.js"></script>
+<script src="/app.js?v=54974fd316"></script>
 
 </body>
 </html>

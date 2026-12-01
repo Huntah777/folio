@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "build": "esbuild src/app.jsx --outfile=app.js --loader:.jsx=jsx --jsx-factory=React.createElement --jsx-fragment=React.Fragment --target=esnext --minify --charset=utf8 --legal-comments=none"
+    "build": "esbuild src/app.jsx --outfile=app.js --loader:.jsx=jsx --jsx-factory=React.createElement --jsx-fragment=React.Fragment --target=esnext --minify --charset=utf8 --legal-comments=none && node scripts/stamp.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.98.0",
