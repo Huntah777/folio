@@ -10296,6 +10296,102 @@ const occurrenceTitle = (title, repeat, k, due) => repeat === 'days'
   ? `${title} · ${parseKey(due).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })}`
   : `${title} · ${repeatUnit(repeat)} ${k + 1}`;
 
+const PENCIL_ICON = (
+  <svg className="rename-pencil" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+  </svg>
+);
+
+/* ── Edit an assignment ──
+   Name, due date, weight, grade, done. For a repeating one, the name and
+   weight can go to the whole series (each occurrence keeps its "· Week n"). */
+function AssignmentModal({ course, assignId, update, onClose }) {
+  const a = (course.assignments || []).find(x => x.id === assignId);
+  const series = a?.seriesId ? (course.assignments || []).filter(x => x.seriesId === a.seriesId) : [];
+  const [form, setForm] = useState(() => a ? {
+    title: a.seriesId ? (a.seriesTitle || a.title) : a.title, due:a.due || '', weight:a.weight || '', grade:a.grade || '', done:!!a.done,
+    scope: a.seriesId ? 'all' : 'one',
+  } : null);
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  if (!a || !form) return null;
+  const set = patch => setForm(f => ({ ...f, ...patch }));
+  const save = () => {
+    const name = form.title.trim();
+    if (!name) return;
+    const now = Date.now();
+    update('courses', prev => (prev || []).map(c => c.id !== course.id ? c : { ...c, updated:now, assignments:(c.assignments || []).map(x => {
+      if (x.id === a.id) {
+        const title = x.seriesId ? occurrenceTitle(name, x.repeat, (x.seriesN || 1) - 1, form.due || x.due) : name;
+        return { ...x, title, ...(x.seriesId && form.scope === 'all' ? { seriesTitle:name } : {}),
+          due:form.due, weight:form.weight, grade:form.grade, done:form.done };
+      }
+      if (form.scope === 'all' && a.seriesId && x.seriesId === a.seriesId)
+        return { ...x, seriesTitle:name, title:occurrenceTitle(name, x.repeat, (x.seriesN || 1) - 1, x.due), weight:form.weight };
+      return x;
+    }) }));
+    onClose();
+  };
+  const inp = { background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:8, color:'var(--text-primary)', fontSize:14, padding:'8px 10px', outline:'none', fontFamily:'Manrope,sans-serif', width:'100%', boxSizing:'border-box', minWidth:0 };
+  const label = { fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)', marginBottom:5 };
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp" role="dialog" aria-label="Edit assignment" style={{ width:440 }}>
+        <div style={{ padding:'16px 20px', borderBottom:'1px solid var(--border)', display:'flex', alignItems:'center', gap:10 }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600 }}>Edit assignment</div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{course.title}{a.seriesId ? ` · ${a.seriesN} of ${a.seriesTotal} in a series` : ''}</div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
+        </div>
+        <form onSubmit={e => { e.preventDefault(); save(); }} style={{ padding:'16px 20px', display:'flex', flexDirection:'column', gap:14 }}>
+          <div>
+            <div style={label}>{a.seriesId ? 'Name' : 'Name'}</div>
+            <input autoFocus aria-label="Assignment name" value={form.title} onChange={e => set({ title:e.target.value })} style={inp}/>
+            {a.seriesId && (
+              <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:5 }}>
+                Shows as “{occurrenceTitle(form.title.trim() || '…', a.repeat, (a.seriesN || 1) - 1, form.due || a.due)}”
+              </div>
+            )}
+          </div>
+          {a.seriesId && (
+            <div role="radiogroup" aria-label="Apply to" className="assign-scope">
+              <label><input type="radio" name="scope" checked={form.scope === 'all'} onChange={() => set({ scope:'all' })}/> Name & weight for all {series.length} in the series</label>
+              <label><input type="radio" name="scope" checked={form.scope === 'one'} onChange={() => set({ scope:'one' })}/> Just this one</label>
+            </div>
+          )}
+          <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1.4fr) minmax(0,1fr)', gap:10 }}>
+            <div>
+              <div style={label}>Due date</div>
+              <input type="date" aria-label="Due date" value={form.due} onChange={e => set({ due:e.target.value })} style={inp}/>
+            </div>
+            <div>
+              <div style={label}>Weight (%)</div>
+              <input type="number" aria-label="Weight" value={form.weight} onChange={e => set({ weight:e.target.value })} placeholder="e.g. 20" style={inp}/>
+            </div>
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)', gap:10, alignItems:'end' }}>
+            <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:13.5, cursor:'pointer', color:'var(--text-primary)', paddingBottom:8 }}>
+              <input type="checkbox" checked={form.done} onChange={e => set({ done:e.target.checked })}/> Done
+            </label>
+            <div>
+              <div style={label}>Grade</div>
+              <input aria-label="Grade" value={form.grade} onChange={e => set({ grade:e.target.value })} placeholder="e.g. A, 72%" style={inp}/>
+            </div>
+          </div>
+          <div style={{ display:'flex', gap:8, justifyContent:'flex-end' }}>
+            <button type="button" className="cafe-icon-btn" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn-primary" disabled={!form.title.trim()} style={{ opacity:form.title.trim() ? 1 : .5 }}>Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 /* ── Lessons: schedule, completion time, notes ──
    lesson: { id, title, done, doneAt(ms), revisions, lastRevised,
              planDate:'YYYY-MM-DD', planTime:'HH:MM' } — all optional. */
@@ -10331,8 +10427,9 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
   const mod    = (course.modules || []).find(m => (m.lessons || []).some(l => l.id === lessonId));
   const lesson = mod?.lessons.find(l => l.id === lessonId);
   const [title, setTitle] = useState(lesson?.title || '');
+  const cancelTitle = useRef(false);
   useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    const onKey = e => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -10343,7 +10440,10 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
   const rev   = cards.length ? null : lessonRevisionKey(lesson, course);
   const inp = { background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:8, color:'var(--text-primary)', fontSize:14, padding:'8px 10px', outline:'none', fontFamily:'Manrope,sans-serif', minWidth:0, boxSizing:'border-box' };
   const label = { fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)', marginBottom:6 };
-  const saveTitle = () => { const t = title.trim(); if (t && t !== lesson.title) set({ title:t }); else setTitle(lesson.title); };
+  const saveTitle = () => {
+    if (cancelTitle.current) { cancelTitle.current = false; setTitle(lesson.title); return; }
+    const t = title.trim(); if (t && t !== lesson.title) set({ title:t }); else setTitle(lesson.title);
+  };
   const remove = () => {
     if (!confirm(`Delete the lesson "${lesson.title}"?`)) return;
     update('courses', prev => (prev || []).map(c => c.id !== course.id ? c : { ...c, updated:Date.now(),
@@ -10356,9 +10456,12 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
         <div style={{ padding:'16px 20px 12px', borderBottom:'1px solid var(--border)', display:'flex', gap:10, alignItems:'flex-start' }}>
           <div style={{ flex:1, minWidth:0 }}>
             <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginBottom:4, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{course.title} › {mod.title}</div>
-            <input aria-label="Lesson title" value={title} onChange={e => setTitle(e.target.value)} onBlur={saveTitle}
-              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-              style={{ ...inp, width:'100%', fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600, background:'transparent', border:'1px solid transparent', padding:'2px 4px', marginLeft:-4 }}/>
+            <label className="rename-field" title="Click to rename">
+              <input aria-label="Lesson title" value={title} onChange={e => setTitle(e.target.value)} onBlur={saveTitle}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.preventDefault(); cancelTitle.current = true; e.currentTarget.blur(); } }}
+                style={{ fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600 }}/>
+              {PENCIL_ICON}
+            </label>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
         </div>
@@ -10512,7 +10615,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [addingLesson, setAddingLesson] = useState(null);
   const [lessonInput, setLessonInput] = useState('');
   const [showAddAssign, setShowAddAssign] = useState(false);
-  const [assignDelAsk, setAssignDelAsk]   = useState(null);            /* assignment id asking "this one or all?" */
+  const [assignDelAsk, setAssignDelAsk]   = useState(null);
+  const [editAssign, setEditAssign]       = useState(null);            /* assignment id being edited */
+  const [renamingMod, setRenamingMod]     = useState(null);            /* { id, title } */            /* assignment id asking "this one or all?" */
   const [openSeries, setOpenSeries]       = useState(() => new Set()); /* series showing every upcoming occurrence */
   const [assignForm, setAssignForm] = useState({});
   const [cardsModal, setCardsModal] = useState(null);   /* { courseId, lessonId|null } */
@@ -10720,6 +10825,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           onStudy={mode => startSession(cardsModal.courseId, cardsModal.lessonId, mode)}/>
       )}
       {session && <FlashcardSession title={session.title} cardIds={session.ids} cards={flashcards} update={update} onClose={() => setSession(null)}/>}
+      {editAssign && selected && (
+        <AssignmentModal key={editAssign} course={selected} assignId={editAssign} update={update} onClose={() => setEditAssign(null)}/>
+      )}
       {lessonModal && selected && (
         <LessonModal course={selected} lessonId={lessonModal} state={state} update={update} onClose={() => setLessonModal(null)}
           onCards={() => { setLessonModal(null); setCardsModal({ courseId:selected.id, lessonId:lessonModal }); }}
@@ -11012,7 +11120,24 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                       onClick={() => toggleIn(setExpandedMods, mod.id)} onKeyDown={e => { if (e.key === 'Enter') toggleIn(setExpandedMods, mod.id); }}
                       style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', cursor:'pointer' }}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:11, height:11, color:'var(--text-secondary)', flexShrink:0, transform:isExpanded?'rotate(90deg)':'none', transition:'transform .15s' }}><polyline points="9 18 15 12 9 6"/></svg>
-                      <span style={{ flex:1, minWidth:0, fontSize:13, fontWeight:600, color:'var(--text-primary)', wordBreak:'break-word' }}>{mod.title}</span>
+                      {renamingMod?.id === mod.id ? (
+                        <input autoFocus aria-label="Module name" value={renamingMod.title} className="module-rename"
+                          onClick={e => e.stopPropagation()}
+                          onChange={e => setRenamingMod({ id:mod.id, title:e.target.value })}
+                          onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenamingMod(null); }}
+                          onBlur={() => {
+                            const t = (renamingMod?.title || '').trim();
+                            if (t && t !== mod.title) update('courses', prev => (prev || []).map(c => c.id !== selected.id ? c : { ...c, updated:Date.now(),
+                              modules:(c.modules || []).map(m => m.id === mod.id ? { ...m, title:t } : m) }));
+                            setRenamingMod(null);
+                          }}/>
+                      ) : (
+                        <span style={{ flex:1, minWidth:0, fontSize:13, fontWeight:600, color:'var(--text-primary)', wordBreak:'break-word' }}>{mod.title}</span>
+                      )}
+                      {renamingMod?.id !== mod.id && (
+                        <button type="button" className="module-rename-btn" aria-label={`Rename module ${mod.title}`} title="Rename"
+                          onClick={e => { e.stopPropagation(); setRenamingMod({ id:mod.id, title:mod.title }); }}>{PENCIL_ICON}</button>
+                      )}
                       <span style={{ fontSize:11, color:'var(--text-secondary)', flexShrink:0 }}>{modDone}/{modLessons.length}</span>
                       {modLessons.length>0 && (
                         <div style={{ width:36, height:4, background:'var(--fill)', borderRadius:99, overflow:'hidden', flexShrink:0 }}>
@@ -11234,7 +11359,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                         onClick={() => toggleAssign(selected.id,a.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAssign(selected.id, a.id); } }}
                         style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer', marginTop:2 }}/>
                       <div style={{ flex:1, minWidth:0 }}>
-                        <div style={{ fontSize:13, color:'var(--text-primary)', fontWeight:500, wordBreak:'break-word' }}>{a.title}</div>
+                        <button type="button" className="assign-title" aria-label={`Edit ${a.title}`} onClick={() => setEditAssign(a.id)}>
+                          {a.title}{PENCIL_ICON}
+                        </button>
                         <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap', alignItems:'center' }}>
                           {a.due && <span style={{ fontSize:11, color:isOver?'var(--danger)':'var(--text-secondary)', display:'inline-flex', alignItems:'center', gap:4 }}>{isOver && CAFE_ALERT}{new Date(a.due+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</span>}
                           {a.weight && <span style={{ fontSize:11, color:'var(--text-muted)' }}>{a.weight}% weight</span>}
@@ -11262,7 +11389,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                     <span className="tick on" onClick={() => toggleAssign(selected.id,a.id)} style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer' }}>
                       <svg style={{ width:8, height:8 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>
                     </span>
-                    <span style={{ flex:1, minWidth:0, fontSize:12.5, color:'var(--text-muted)', textDecoration:'line-through', wordBreak:'break-word' }}>{a.title}</span>
+                    <button type="button" className="assign-title done" aria-label={`Edit ${a.title}`} onClick={() => setEditAssign(a.id)}>
+                      {a.title}{PENCIL_ICON}
+                    </button>
                     <input value={a.grade||''} onChange={e => setGrade(selected.id,a.id,e.target.value)}
                       placeholder="Grade"
                       style={{ width:58, background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:5, color:'var(--success)', fontSize:11, padding:'3px 7px', outline:'none', fontFamily:'Manrope,sans-serif', fontWeight:600, textAlign:'center' }}/>
