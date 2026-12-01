@@ -10244,12 +10244,26 @@ const REPEAT_OPTS = [
   { id:'none',        label:'Doesn\'t repeat' },
   { id:'daily',       label:'Every day' },
   { id:'weekly',      label:'Every week' },
+  { id:'days',        label:'On specific days' },
   { id:'fortnightly', label:'Every 2 weeks' },
   { id:'monthly',     label:'Every month' },
 ];
 const MAX_REPEATS = 60;
-function repeatDates(first, repeat, until, count, endDate) {
+function repeatDates(first, repeat, until, count, endDate, days) {
   if (!first || !repeat || repeat === 'none') return first ? [first] : [];
+  if (repeat === 'days') {
+    /* Every chosen weekday from the start date on (0 = Sunday … 6 = Saturday). */
+    const want = new Set((days && days.length ? days : [parseKey(first).getDay()]).map(Number));
+    const byEnd = until === 'end' && endDate;
+    const n = byEnd ? 400 : Math.max(1, Math.min(MAX_REPEATS, Number(count) || 1));
+    const out = []; const d = parseKey(first);
+    for (let guard = 0; guard < 800 && out.length < n; guard++, d.setDate(d.getDate() + 1)) {
+      const k = fmtKey(d);
+      if (byEnd && k > endDate) break;
+      if (want.has(d.getDay())) out.push(k);
+    }
+    return out.length ? out.slice(0, byEnd ? 200 : n) : [first];
+  }
   const step = k => {
     const d = parseKey(first);
     if (repeat === 'monthly') {
@@ -10269,6 +10283,10 @@ function repeatDates(first, repeat, until, count, endDate) {
   return out.length ? out : [first];
 }
 const repeatUnit = r => ({ daily:'Day', weekly:'Week', fortnightly:'Fortnight', monthly:'Month' })[r] || '';
+const WEEKDAYS = [{ d:1, s:'Mon' }, { d:2, s:'Tue' }, { d:3, s:'Wed' }, { d:4, s:'Thu' }, { d:5, s:'Fri' }, { d:6, s:'Sat' }, { d:0, s:'Sun' }];
+const occurrenceTitle = (title, repeat, k, due) => repeat === 'days'
+  ? `${title} · ${parseKey(due).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })}`
+  : `${title} · ${repeatUnit(repeat)} ${k + 1}`;
 
 /* ── Lessons: schedule, completion time, notes ──
    lesson: { id, title, done, doneAt(ms), revisions, lastRevised,
@@ -10646,10 +10664,10 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     if (repeat === 'none' || !assignForm.due) {
       list = [{ id: uid(), title, due: assignForm.due || '', ...base }];
     } else {
-      const dates = repeatDates(assignForm.due, repeat, assignForm.until || (course?.endDate ? 'end' : 'count'), assignForm.count || 4, course?.endDate);
+      const dates = repeatDates(assignForm.due, repeat, assignForm.until || (course?.endDate ? 'end' : 'count'), assignForm.count || 4, course?.endDate, assignForm.days);
       const seriesId = uid() + uid();
-      list = dates.map((due, k) => ({ id: uid(), title: `${title} · ${repeatUnit(repeat)} ${k + 1}`, due, ...base,
-        seriesId, seriesTitle: title, seriesN: k + 1, seriesTotal: dates.length, repeat }));
+      list = dates.map((due, k) => ({ id: uid(), title: occurrenceTitle(title, repeat, k, due), due, ...base,
+        seriesId, seriesTitle: title, seriesN: k + 1, seriesTotal: dates.length, repeat, ...(repeat === 'days' ? { days:assignForm.days || [] } : {}) }));
     }
     update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, assignments: [...(c.assignments || []), ...list], updated: Date.now() }));
     setAssignForm({}); setShowAddAssign(false);
@@ -11091,7 +11109,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                   style={{ ...inp, marginBottom:8, fontSize:12 }}/>
                 <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:10 }}>
                   <div>
-                    <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Due date</div>
+                    <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>{(assignForm.repeat || 'none') === 'none' ? 'Due date' : 'First due / starts'}</div>
                     <input type="date" value={assignForm.due||''} onChange={e => setAssignForm(f => ({ ...f, due:e.target.value }))} style={{ ...inp, fontSize:12 }}/>
                   </div>
                   <div>
@@ -11102,7 +11120,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 {(() => {
                   const repeat = assignForm.repeat || 'none';
                   const until = assignForm.until || (selected.endDate ? 'end' : 'count');
-                  const dates = repeat !== 'none' && assignForm.due ? repeatDates(assignForm.due, repeat, until, assignForm.count || 4, selected.endDate) : [];
+                  const dates = repeat !== 'none' && assignForm.due ? repeatDates(assignForm.due, repeat, until, assignForm.count || 4, selected.endDate, assignForm.days) : [];
+                  const pickedDays = assignForm.days || [];
                   const fmt = k => parseKey(k).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
                   /* "end of week 1" of the course: six days after it starts */
                   const weekEnd = selected.startDate ? addDaysKey(selected.startDate, 6) : null;
@@ -11112,7 +11131,17 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                         <div>
                           <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Repeat</div>
                           <select aria-label="Repeat" value={repeat} style={{ ...inp, fontSize:12 }}
-                            onChange={e => { const r = e.target.value; setAssignForm(f => ({ ...f, repeat:r, due:f.due || (r !== 'none' && r !== 'daily' && weekEnd ? weekEnd : f.due) })); }}>
+                            onChange={e => {
+                              const r = e.target.value;
+                              setAssignForm(f => {
+                                if (r === 'days') {
+                                  /* starts from the course start (or today, if it's already underway) */
+                                  const start = f.due || [selected.startDate, todayKey()].filter(Boolean).sort().pop();
+                                  return { ...f, repeat:r, due:start, days:f.days?.length ? f.days : [parseKey(start).getDay()] };
+                                }
+                                return { ...f, repeat:r, due:f.due || (r !== 'none' && r !== 'daily' && weekEnd ? weekEnd : f.due) };
+                              });
+                            }}>
                             {REPEAT_OPTS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
                           </select>
                         </div>
@@ -11130,12 +11159,25 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                           </div>
                         )}
                       </div>
+                      {repeat === 'days' && (
+                        <div className="weekday-pick" role="group" aria-label="Repeat on">
+                          {WEEKDAYS.map(w => {
+                            const on = pickedDays.includes(w.d);
+                            return (
+                              <button key={w.d} type="button" aria-pressed={on} className={`weekday-btn${on ? ' on' : ''}`}
+                                onClick={() => setAssignForm(f => { const cur = f.days || []; const next = on ? cur.filter(x => x !== w.d) : [...cur, w.d]; return { ...f, days:next.length ? next : cur }; })}>
+                                {w.s}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       {repeat !== 'none' && (
                         <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6, lineHeight:1.5 }} aria-live="polite">
                           {!assignForm.due ? 'Pick the first due date — the rest follow from it.'
                             : <>{dates.length} assignment{dates.length !== 1 ? 's' : ''}: {fmt(dates[0])}{dates.length > 1 ? ` → ${fmt(dates[dates.length - 1])}` : ''}
                                 {until === 'end' && selected.endDate ? ' (until the course ends)' : ''}</>}
-                          {weekEnd && assignForm.due !== weekEnd && repeat !== 'daily' && (
+                          {weekEnd && assignForm.due !== weekEnd && repeat !== 'daily' && repeat !== 'days' && (
                             <> · <button type="button" className="lesson-link" style={{ fontSize:11.5 }} onClick={() => setAssignForm(f => ({ ...f, due:weekEnd }))}>Start at the end of week 1</button></>
                           )}
                         </div>
