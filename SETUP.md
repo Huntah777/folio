@@ -16,8 +16,16 @@ npm install        # once
 npm run build      # src/app.jsx → app.js (esbuild: JSX only, nothing else changes)
 ```
 
-and commit **both** files. Also bump `CACHE` in `sw.js` so installed copies
-pick the new version up.
+and commit what it changes: `app.js`, plus `index.html` and `sw.js`, which the
+build stamps with a build id (`scripts/stamp.mjs`). The id goes into the app's
+script URLs (`/app.js?v=…`) and into the service worker, so every deploy is a
+new service worker and no cache can serve old scripts. There's no `CACHE` to
+bump by hand any more.
+
+Installed copies check for a new deploy whenever the app comes back to the
+front; when one has taken over, Folio shows *A new version of Folio is ready ·
+Reload*. The page itself is fetched network-first (the cached copy is only the
+offline fallback), so simply reopening the app also picks a deploy up.
 
 Why it's compiled rather than turned into JS in the browser: the
 Content-Security-Policy in `_headers` allows scripts only from Folio's own
@@ -236,5 +244,5 @@ npx wrangler d1 execute folio-db --remote --command "DROP TABLE IF EXISTS study_
 
 ## After deploying
 
-Bump `CACHE` in `sw.js` whenever static assets change, or clients keep serving
-the old cached copy. Currently `folio-v76`.
+`npm run build` stamps a new build id into `index.html` and `sw.js`; commit
+them with `app.js`. No manual cache bump is needed.

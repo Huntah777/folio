@@ -7815,7 +7815,10 @@ function DataSettings({ state, hydrate, replaceState }) {
     }
     const keys = await caches.keys().catch(() => []);
     await Promise.all(keys.map(k => caches.delete(k)));
-    window.location.reload();
+    /* A unique address rather than reload(): reload() can be answered from the
+       browser's own cache (iOS keeps the old page and scripts around), so the
+       "fresh" load wasn't. boot.js strips the parameter again. */
+    window.location.replace('/?refresh=' + Date.now());
   };
 
   return (
@@ -11749,6 +11752,13 @@ function App() {
   const lastSyncRef  = useRef(0);
   stateRef.current = state;
   const [installBanner, setInstallBanner] = useState(!!window._installPrompt);
+  /* A new deploy has taken over in the background (see boot.js). */
+  const [updateReady, setUpdateReady] = useState(!!window._folioUpdateReady);
+  useEffect(() => {
+    const on = () => setUpdateReady(true);
+    window.addEventListener('folio-update-ready', on);
+    return () => window.removeEventListener('folio-update-ready', on);
+  }, []);
   const [pom, setPom] = useState(null);
   /* Floating media player: any view can ask for it with openMedia(). Device-
      local and never synced; lives here so it survives view changes. */
@@ -12195,6 +12205,14 @@ function App() {
       )}
       {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
       {installBanner && <InstallBanner/>}
+      {updateReady && (
+        <div className="card update-banner" role="status">
+          <span style={{ flex:1, minWidth:0 }}>A new version of Folio is ready.</span>
+          <button type="button" className="btn-primary" style={{ padding:'6px 14px', fontSize:12.5 }}
+            onClick={() => window.location.replace('/?refresh=' + Date.now())}>Reload</button>
+          <button type="button" className="icon-btn" aria-label="Later" onClick={() => setUpdateReady(false)}>{Ic.x}</button>
+        </div>
+      )}
       {ytImportError && (
         <div className="card" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',zIndex:60,padding:'10px 14px',display:'flex',gap:10,alignItems:'center',fontSize:13,color:'var(--danger)'}}>
           {ytImportError}<button className="icon-btn" aria-label="Dismiss" onClick={()=>setYtImportError(null)}>{Ic.x}</button>
