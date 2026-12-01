@@ -9186,6 +9186,14 @@ function courseStudySecsOf(state, pom, id) {
   return Object.values(state.studyLog || {}).reduce((s, d) => s + (d.byCourse?.[id] || 0), 0) + running;
 }
 
+/* Focus time for one course over the last 7 days (today included). */
+function courseWeekSecsOf(state, pom, id) {
+  const since = fmtKey(new Date(Date.now() - 6 * 86400000));
+  const running = pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
+    ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+  return Object.entries(state.studyLog || {}).reduce((s, [day, d]) => day >= since ? s + (d.byCourse?.[id] || 0) : s, 0) + running;
+}
+
 const AMB_LABEL = { fontSize:11, fontWeight:700, letterSpacing:'.06em', color:'var(--text-muted)', textTransform:'uppercase', marginBottom:8 };
 
 function CafeFrame({ state, update, section, isMobile, children }) {
@@ -11332,6 +11340,47 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const hasRevision = revDueNow.courses.length + revDueNow.lessons.length + plannedLessons(state, today).length > 0;
   const gridCols    = isMobile ? '1fr' : 'repeat(auto-fill,minmax(290px,1fr))';
 
+  /* Courses actually underway live on their own bookshelf, off the desk, in the
+     order you set (most important first). New ones join at the end. */
+  const underway = active.filter(c => (c.status || 'active') === 'active' && coursePhase(c) === 'underway');
+  const useShelf = underway.length >= 1;
+  const shelf = useShelf ? [...underway].sort((a, b) => {
+    const ia = Number.isFinite(a.importance) ? a.importance : Infinity, ib = Number.isFinite(b.importance) ? b.importance : Infinity;
+    return ia !== ib ? ia - ib : underway.indexOf(a) - underway.indexOf(b);
+  }) : [];
+  const desk = useShelf ? active.filter(c => !underway.includes(c)) : active;
+  const setShelfOrder = ids => {
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    update('courses', prev => (prev || []).map(c => pos.has(c.id) && c.importance !== pos.get(c.id) ? { ...c, importance:pos.get(c.id), updated:Date.now() } : c));
+  };
+  const moveOnShelf = (id, dir) => {
+    const ids = shelf.map(c => c.id); const i = ids.indexOf(id), j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setShelfOrder(ids);
+    /* keep the moved book in view on a narrow shelf */
+    setTimeout(() => { try { document.querySelector(`[data-book="${CSS.escape(id)}"]`)?.scrollIntoView({ block:'nearest', inline:'nearest', behavior:'smooth' }); } catch {} }, 60);
+  };
+  const dropOnShelf = (dragId, targetId) => {
+    if (!dragId || dragId === targetId) return;
+    const ids = shelf.map(c => c.id).filter(x => x !== dragId);
+    const at = ids.indexOf(targetId);
+    if (at < 0) return;
+    ids.splice(at, 0, dragId);
+    setShelfOrder(ids);
+  };
+  const focusLine = c => {
+    const total = courseStudySecs(c.id), week = courseWeekSecsOf(state, pom, c.id);
+    return (
+      <div className="course-focus" title="Focus time from Study timer sessions">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9.5 2.5h5"/></svg>
+        {total > 0
+          ? <span><b>{fmtStudy(total)}</b> focus{week > 0 ? <> · <b>{fmtStudy(week)}</b> this week</> : ' · none this week'}</span>
+          : <span>No focus time yet</span>}
+      </div>
+    );
+  };
+
   const courseCard = c => {
     const done = c.status === 'completed';
     const pct  = courseProgress(c);
@@ -11339,7 +11388,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     const acc  = colorHex(c.color);
     const si   = effectiveStatusInfo(c);
     const tl   = totalLessons(c);
-    const studied = courseStudySecs(c.id);
     const stamp = done ? { text:'Finished', color:'var(--success)' }
       : days === null ? null
       : days < 0   ? { text:`${Math.abs(days)}d overdue`, color:'var(--danger)' }
@@ -11369,11 +11417,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           </span>
           {stamp && <span className="cafe-stamp" style={{ color:stamp.color }}>{stamp.text}</span>}
         </div>
-        <div style={{ marginTop:8, fontSize:11.5, color:'var(--text-secondary)' }} title="Time spent in Study timer sessions">
-          {studied > 0
-            ? <><b style={{ color:'var(--text-primary)', fontWeight:700 }}>{fmtStudy(studied)}</b> studied</>
-            : 'Not studied yet'}
-        </div>
+        {focusLine(c)}
         {(() => {
           const cc = cardsFor(c.id); const due = cc.filter(x => isCardDue(x)).length;
           return cc.length > 0 && (
@@ -11382,6 +11426,50 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             </div>
           );
         })()}
+      </div>
+    );
+  };
+
+  const bookCard = (c, idx) => {
+    const pct  = courseProgress(c);
+    const days = daysLeft(c.endDate);
+    const acc  = colorHex(c.color);
+    const tl   = totalLessons(c);
+    const due  = cardsFor(c.id).filter(x => isCardDue(x)).length;
+    const stamp = days === null ? null
+      : days < 0   ? { text:`${Math.abs(days)}d over`, color:'var(--danger)' }
+      : days === 0 ? { text:'Due today', color:'var(--warning)' }
+      :              { text:`${days}d left`, color:days < 7 ? 'var(--warning)' : 'var(--text-secondary)' };
+    return (
+      <div key={c.id} data-book={c.id} className="card cafe-course cafe-book" role="listitem" draggable={!isMobile}
+        style={{ '--book':acc }}
+        onClick={() => setSelectedId(c.id)}
+        onDragStart={e => { e.dataTransfer.setData('text/plain', c.id); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('dragging'); }}
+        onDragEnd={e => e.currentTarget.classList.remove('dragging')}
+        onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; e.currentTarget.classList.add('drop'); }}
+        onDragLeave={e => e.currentTarget.classList.remove('drop')}
+        onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('drop'); dropOnShelf(e.dataTransfer.getData('text/plain'), c.id); }}>
+        <span className="cafe-spine" style={{ background:acc }}/>
+        {shelf.length > 1 && <div className="cafe-book-rank" title="Importance — 1 is most important">No. {idx + 1}</div>}
+        <div style={{ fontFamily:'Fraunces,serif', fontWeight:600, fontSize:16.5, lineHeight:1.22, color:'var(--text-primary)', wordBreak:'break-word', marginBottom:4 }}>{c.title}</div>
+        {(c.instructor || c.platform) && (
+          <div style={{ fontSize:11, color:'var(--text-secondary)', marginBottom:8 }}>{[c.instructor, c.platform].filter(Boolean).join(' · ')}</div>
+        )}
+        <div style={{ flex:1 }}/>
+        <div style={{ height:5, background:'var(--fill)', borderRadius:99, overflow:'hidden', margin:'10px 0 8px' }}>
+          <div style={{ height:'100%', width:`${pct}%`, background:acc, borderRadius:99 }}/>
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:6, fontSize:11.5, color:'var(--text-secondary)' }}>
+          <span><b style={{ color:'var(--text-primary)' }}>{pct}%</b>{tl > 0 && ` · ${doneLessons(c)}/${tl}`}</span>
+          {stamp && <span className="cafe-stamp" style={{ color:stamp.color }}>{stamp.text}</span>}
+        </div>
+        {focusLine(c)}
+        {due > 0 && <div style={{ marginTop:3, fontSize:11.5, color:'var(--warning)' }}><b>{due}</b> card{due !== 1 ? 's' : ''} due</div>}
+        {shelf.length > 1 && <div className="cafe-book-move" onClick={e => e.stopPropagation()}>
+          <button type="button" aria-label={`Move ${c.title} up in importance`} disabled={idx === 0} onClick={() => moveOnShelf(c.id, -1)}>‹</button>
+          <span>{idx === 0 ? 'Most important' : 'Importance'}</span>
+          <button type="button" aria-label={`Move ${c.title} down in importance`} disabled={idx === shelf.length - 1} onClick={() => moveOnShelf(c.id, 1)}>›</button>
+        </div>}
       </div>
     );
   };
@@ -11460,11 +11548,25 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         </div>
       )}
 
-      {active.length > 0 && (
+      {useShelf && (
         <>
-          <ShelfLabel>On the desk</ShelfLabel>
+          <ShelfLabel action={shelf.length > 1 ? <span className="cafe-shelf-hint">{isMobile ? 'Use ‹ › to reorder' : 'Drag to reorder by importance'}</span> : null}>
+            Currently studying · {shelf.length}
+          </ShelfLabel>
+          <div className="cafe-bookcase">
+            <div className="cafe-bookshelf scrollbar" role="list" aria-label="Courses underway, most important first">
+              {shelf.map(bookCard)}
+            </div>
+            <div className="cafe-plank" aria-hidden="true"/>
+          </div>
+        </>
+      )}
+
+      {desk.length > 0 && (
+        <>
+          <ShelfLabel>{useShelf ? 'On the desk — coming up & on hold' : 'On the desk'}</ShelfLabel>
           <div style={{ display:'grid', gridTemplateColumns:gridCols, gap:14, marginBottom:30 }}>
-            {active.map(courseCard)}
+            {desk.map(courseCard)}
           </div>
         </>
       )}
