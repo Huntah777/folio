@@ -10408,6 +10408,32 @@ function patchLesson(update, courseId, lessonId, patch) {
     }) })),
   }));
 }
+/* Move a lesson within its module or to another one. `to` is { before: lessonId }
+   or { index } (end of the module when neither is given). */
+function moveLesson(update, courseId, lessonId, toModId, to = {}) {
+  update('courses', prev => (prev || []).map(c => {
+    if (c.id !== courseId) return c;
+    let moving = null;
+    const mods = (c.modules || []).map(m => {
+      const ls = m.lessons || []; const i = ls.findIndex(l => l.id === lessonId);
+      if (i < 0) return m;
+      moving = ls[i];
+      return { ...m, lessons:[...ls.slice(0, i), ...ls.slice(i + 1)] };
+    });
+    if (!moving || !mods.some(m => m.id === toModId)) return c;
+    return { ...c, updated:Date.now(), modules:mods.map(m => {
+      if (m.id !== toModId) return m;
+      const ls = [...(m.lessons || [])];
+      let at = to.before ? ls.findIndex(l => l.id === to.before) : Number.isFinite(to.index) ? to.index : ls.length;
+      if (at < 0) at = ls.length;
+      ls.splice(Math.max(0, Math.min(ls.length, at)), 0, moving);
+      return { ...m, lessons:ls };
+    }) };
+  }));
+}
+/* Every tag used on any lesson, for suggestions. */
+const allLessonTags = courses => [...new Set((courses || []).flatMap(c => (c.modules || []).flatMap(m => (m.lessons || []).flatMap(l => l.tags || []))))].sort();
+
 const msToDate = ms => ms ? fmtKey(new Date(ms)) : '';
 const msToTime = ms => { if (!ms) return ''; const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dateTimeToMs = (date, time) => { if (!date) return null; const d = parseKey(date); const [h, m] = (time || '12:00').split(':').map(Number); d.setHours(h || 0, m || 0, 0, 0); return d.getTime(); };
@@ -10430,6 +10456,7 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
   const mod    = (course.modules || []).find(m => (m.lessons || []).some(l => l.id === lessonId));
   const lesson = mod?.lessons.find(l => l.id === lessonId);
   const [title, setTitle] = useState(lesson?.title || '');
+  const [tagInput, setTagInput] = useState('');
   const cancelTitle = useRef(false);
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape' && !e.defaultPrevented) onClose(); };
@@ -10504,6 +10531,58 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
                   : 'Revision schedule complete.'}
               </div>
             )}
+          </div>
+          <div>
+            <div style={label}>Tags</div>
+            {(() => {
+              const tags = lesson.tags || [];
+              const add = raw => {
+                const add = String(raw).split(',').map(normTag).filter(Boolean).filter(t => !tags.includes(t));
+                if (add.length) set({ tags:[...tags, ...add] });
+                setTagInput('');
+              };
+              const suggestions = allLessonTags(state.courses).filter(t => !tags.includes(t));
+              return (
+                <div className="lesson-tags-edit">
+                  {tags.map(t => (
+                    <span key={t} className="lesson-tag" style={{ '--tag':tagColor(t) }}>
+                      {t}
+                      <button type="button" aria-label={`Remove tag ${t}`} onClick={() => set({ tags:tags.filter(x => x !== t) })}>×</button>
+                    </span>
+                  ))}
+                  <input aria-label="Add a tag" list="lesson-tag-list" value={tagInput} placeholder={tags.length ? 'Add tag…' : 'e.g. exam, hard, revisit'}
+                    onChange={e => { const v = e.target.value; if (/,$/.test(v)) add(v); else setTagInput(v); }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { e.preventDefault(); add(tagInput); }
+                      else if (e.key === 'Backspace' && !tagInput && tags.length) set({ tags:tags.slice(0, -1) });
+                    }}
+                    onBlur={() => tagInput.trim() && add(tagInput)}/>
+                  <datalist id="lesson-tag-list">{suggestions.map(t => <option key={t} value={t}/>)}</datalist>
+                </div>
+              );
+            })()}
+          </div>
+          <div>
+            <div style={label}>Position</div>
+            {(() => {
+              const idx = mod.lessons.findIndex(l => l.id === lesson.id);
+              const mods = course.modules || [];
+              return (
+                <div className="lesson-when">
+                  <button type="button" className="cafe-icon-btn" disabled={idx === 0} style={{ opacity:idx === 0 ? .4 : 1 }}
+                    onClick={() => moveLesson(update, course.id, lesson.id, mod.id, { index:idx - 1 })} aria-label="Move lesson up">↑ Up</button>
+                  <button type="button" className="cafe-icon-btn" disabled={idx === mod.lessons.length - 1} style={{ opacity:idx === mod.lessons.length - 1 ? .4 : 1 }}
+                    onClick={() => moveLesson(update, course.id, lesson.id, mod.id, { index:idx + 1 })} aria-label="Move lesson down">↓ Down</button>
+                  {mods.length > 1 && (
+                    <select aria-label="Move to module" value={mod.id} style={{ ...inp, flex:'1 1 160px' }}
+                      onChange={e => moveLesson(update, course.id, lesson.id, e.target.value)}>
+                      {mods.map(m => <option key={m.id} value={m.id}>{m.id === mod.id ? `In: ${m.title}` : `Move to: ${m.title}`}</option>)}
+                    </select>
+                  )}
+                </div>
+              );
+            })()}
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6 }}>Lesson {mod.lessons.findIndex(l => l.id === lesson.id) + 1} of {mod.lessons.length} in {mod.title}{' — or drag lessons in the list on a computer.'}</div>
           </div>
           <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
             <button type="button" className="btn-primary" onClick={onNotes}>{note ? 'Open notes' : 'Write notes'}</button>
@@ -11084,7 +11163,14 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 const hasNote = !!lessonNoteOf(state, selected.id, lesson.id);
                 const missed = !lesson.done && lesson.planDate && lesson.planDate < todayKey();
                 return (
-                  <div key={lesson.id} className="lesson-row">
+                  <div key={lesson.id} className="lesson-row" data-lesson={lesson.id}
+                    draggable={!isMobile && !q}
+                    onDragStart={e => { e.stopPropagation(); e.dataTransfer.setData('text/x-lesson', lesson.id); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('dragging'); }}
+                    onDragEnd={e => e.currentTarget.classList.remove('dragging')}
+                    onDragOver={e => { if ([...e.dataTransfer.types].includes('text/x-lesson')) { e.preventDefault(); e.currentTarget.classList.add('drop-before'); } }}
+                    onDragLeave={e => e.currentTarget.classList.remove('drop-before')}
+                    onDrop={e => { e.currentTarget.classList.remove('drop-before'); const id = e.dataTransfer.getData('text/x-lesson'); if (id && id !== lesson.id) { e.preventDefault(); moveLesson(update, selected.id, id, mod.id, { before:lesson.id }); } }}>
+                    {!isMobile && !q && <span className="lesson-grip" aria-hidden="true" title="Drag to reorder">⋮⋮</span>}
                     <button type="button" className={`tick${lesson.done ? ' on' : ''}`} aria-label={`${lesson.done ? 'Untick' : 'Tick'} ${lesson.title}`}
                       onClick={() => toggleLesson(selected.id, mod.id, lesson.id)}
                       style={{ width:16, height:16, borderRadius:4, flexShrink:0, padding:0, cursor:'pointer' }}>
@@ -11096,6 +11182,15 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                       {(lesson.planDate && !lesson.done) && <span className="lesson-meta" style={{ color:missed ? 'var(--danger)' : 'var(--accent)' }}>{missed ? 'Missed · ' : ''}{fmtLessonWhen(lesson.planDate, lesson.planTime)}</span>}
                       {lesson.done && lesson.doneAt && <span className="lesson-meta">Done {fmtLessonWhen(msToDate(lesson.doneAt), msToTime(lesson.doneAt))}</span>}
                     </button>
+                    {(lesson.tags || []).length > 0 && (
+                      <span className="lesson-row-tags">
+                        {lesson.tags.slice(0, 3).map(t => (
+                          <button key={t} type="button" className="lesson-tag small" style={{ '--tag':tagColor(t) }} title={`Show lessons tagged ${t}`}
+                            onClick={() => setLessonQuery(t)}>{t}</button>
+                        ))}
+                        {lesson.tags.length > 3 && <span className="lesson-meta">+{lesson.tags.length - 3}</span>}
+                      </span>
+                    )}
                     {rk && <span className="fc-rev-chip" title="Next revision, worked out automatically">{rk <= todayKey() ? 'Revise' : parseKey(rk).toLocaleDateString('en-GB',{ day:'numeric', month:'short' })}</span>}
                     <button type="button" className={`fc-lesson-btn${hasNote ? ' has' : ''}`} aria-label={`Notes for ${lesson.title}`}
                       onClick={() => openLessonNote(selected.id, lesson.id)}>{hasNote ? 'Notes' : '+ Notes'}</button>
@@ -11108,7 +11203,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
               };
               const moduleCard = mod => {
                 const modLessons = mod.lessons || [];
-                const matches = q ? modLessons.filter(l => l.title.toLowerCase().includes(q)) : null;
+                const hit = l => l.title.toLowerCase().includes(q) || (l.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, '')));
+                const matches = q ? modLessons.filter(hit) : null;
                 if (q && !matches.length && !mod.title.toLowerCase().includes(q)) return null;
                 const isExpanded = q ? true : expandedMods.has(mod.id);
                 const modDone = modLessons.filter(l => l.done).length;
@@ -11120,6 +11216,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 return (
                   <div key={mod.id} className="card" style={{ marginBottom:8, overflow:'hidden' }}>
                     <div role="button" tabIndex={0} aria-expanded={isExpanded}
+                      onDragOver={e => { if ([...e.dataTransfer.types].includes('text/x-lesson')) { e.preventDefault(); e.currentTarget.classList.add('drop-into'); } }}
+                      onDragLeave={e => e.currentTarget.classList.remove('drop-into')}
+                      onDrop={e => { e.currentTarget.classList.remove('drop-into'); const id = e.dataTransfer.getData('text/x-lesson'); if (id) { e.preventDefault(); moveLesson(update, selected.id, id, mod.id); setExpandedMods(p => new Set([...p, mod.id])); } }}
                       onClick={() => toggleIn(setExpandedMods, mod.id)} onKeyDown={e => { if (e.key === 'Enter') toggleIn(setExpandedMods, mod.id); }}
                       style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', cursor:'pointer' }}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:11, height:11, color:'var(--text-secondary)', flexShrink:0, transform:isExpanded?'rotate(90deg)':'none', transition:'transform .15s' }}><polyline points="9 18 15 12 9 6"/></svg>
@@ -11190,9 +11289,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                     )}
                     <button type="button" className="lesson-link" onClick={() => setAddingModule(v => !v)}>+ Module</button>
                   </div>
-                  {allLessons.length > 8 && (
+                  {(allLessons.length > 8 || allLessons.some(l => (l.tags || []).length)) && (
                     <input type="search" value={lessonQuery} onChange={e => setLessonQuery(e.target.value)} aria-label="Find a lesson"
-                      placeholder={`Find a lesson (${allLessons.length})…`} className="lesson-search"/>
+                      placeholder={`Find a lesson or #tag (${allLessons.length})…`} className="lesson-search"/>
                   )}
 
                   {addingModule && (
@@ -11210,7 +11309,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                   {mods.length===0 && !addingModule && (
                     <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No modules yet. Add one to track lessons.</div>
                   )}
-                  {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q))) && (
+                  {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q) || (l.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, ''))))) && (
                     <div style={{ color:'var(--text-muted)', fontSize:13, padding:'8px 0' }}>No lessons match “{lessonQuery}”.</div>
                   )}
 

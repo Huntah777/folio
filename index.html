@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=7db3522a34"></script>
+<script src="/boot.js?v=22db646a5b"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=7db3522a34"></script>
+<script src="/tw-config.js?v=22db646a5b"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -491,6 +491,19 @@ button.tick.on{background:var(--accent)}
 .module-rename-btn:hover,.module-rename-btn:focus-visible{opacity:1;color:var(--accent)}
 .module-rename-btn .rename-pencil{width:12px;height:12px}
 .update-banner{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-total,0px) + 16px);z-index:70;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;font-size:13px;color:var(--text-primary);width:min(440px,calc(100vw - 32px));box-sizing:border-box;box-shadow:var(--shadow-3)}
+.lesson-tag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:var(--tag,var(--accent));background:color-mix(in srgb,var(--tag,var(--accent)) 14%,transparent);border-radius:99px;padding:3px 9px;font-family:'Manrope',sans-serif;border:none;white-space:nowrap}
+.lesson-tag button{background:none;border:none;color:inherit;cursor:pointer;padding:0 0 0 2px;font-size:13px;line-height:1}
+.lesson-tag.small{font-size:10px;padding:1px 7px;cursor:pointer}
+.lesson-tags-edit{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--bg-surface-2);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
+.lesson-tags-edit:focus-within{border-color:var(--accent)}
+.lesson-tags-edit input{flex:1 1 120px;min-width:80px;background:transparent;border:none;outline:none;color:var(--text-primary);font-family:'Manrope',sans-serif;font-size:14px;padding:3px 2px}
+.lesson-row-tags{display:flex;gap:4px;flex-shrink:1;min-width:0;overflow:hidden}
+@media(max-width:768px){.lesson-row{flex-wrap:wrap}.lesson-row-tags{order:5;flex-basis:100%;padding-left:24px}}
+.lesson-grip{cursor:grab;color:var(--text-muted);font-size:11px;letter-spacing:-2px;opacity:.45;user-select:none;flex-shrink:0}
+.lesson-row:hover .lesson-grip{opacity:1}
+.lesson-row.dragging{opacity:.4}
+.lesson-row.drop-before{box-shadow:inset 0 2px 0 var(--accent)}
+.drop-into{background:var(--accent-ring)}
 .fc-row{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:var(--fill);margin-bottom:6px}
 .fc-mini{background:none;border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;cursor:pointer;flex-shrink:0}
 .fc-lesson-btn{background:var(--fill);border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:10.5px;font-weight:600;padding:2px 8px;cursor:pointer;flex-shrink:0;white-space:nowrap}
@@ -603,7 +616,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/prism-csharp.min.js"></script>
 <script src="/vendor/ts-fsrs.umd.js"></script>
 
-<script src="/app.js?v=7db3522a34"></script>
+<script src="/app.js?v=22db646a5b"></script>
 
 </body>
 </html>
