@@ -10236,6 +10236,58 @@ function FlashcardSession({ title, cardIds, cards, update, onClose }) {
   );
 }
 
+/* ── Repeating assignments ──
+   A repeating assignment becomes one entry per occurrence (each with its own
+   tick, grade and due date), linked by seriesId — so the chalkboard, calendar
+   and "due this week" counts all just work. */
+const REPEAT_OPTS = [
+  { id:'none',        label:'Doesn\'t repeat' },
+  { id:'daily',       label:'Every day' },
+  { id:'weekly',      label:'Every week' },
+  { id:'days',        label:'On specific days' },
+  { id:'fortnightly', label:'Every 2 weeks' },
+  { id:'monthly',     label:'Every month' },
+];
+const MAX_REPEATS = 60;
+function repeatDates(first, repeat, until, count, endDate, days) {
+  if (!first || !repeat || repeat === 'none') return first ? [first] : [];
+  if (repeat === 'days') {
+    /* Every chosen weekday from the start date on (0 = Sunday … 6 = Saturday). */
+    const want = new Set((days && days.length ? days : [parseKey(first).getDay()]).map(Number));
+    const byEnd = until === 'end' && endDate;
+    const n = byEnd ? 400 : Math.max(1, Math.min(MAX_REPEATS, Number(count) || 1));
+    const out = []; const d = parseKey(first);
+    for (let guard = 0; guard < 800 && out.length < n; guard++, d.setDate(d.getDate() + 1)) {
+      const k = fmtKey(d);
+      if (byEnd && k > endDate) break;
+      if (want.has(d.getDay())) out.push(k);
+    }
+    return out.length ? out.slice(0, byEnd ? 200 : n) : [first];
+  }
+  const step = k => {
+    const d = parseKey(first);
+    if (repeat === 'monthly') {
+      const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + k);
+      d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    } else d.setDate(d.getDate() + k * ({ daily:1, weekly:7, fortnightly:14 })[repeat]);
+    return fmtKey(d);
+  };
+  const out = [];
+  const byEnd = until === 'end' && endDate;
+  const n = byEnd ? MAX_REPEATS : Math.max(1, Math.min(MAX_REPEATS, Number(count) || 1));
+  for (let k = 0; k < n; k++) {
+    const key = step(k);
+    if (byEnd && key > endDate) break;
+    out.push(key);
+  }
+  return out.length ? out : [first];
+}
+const repeatUnit = r => ({ daily:'Day', weekly:'Week', fortnightly:'Fortnight', monthly:'Month' })[r] || '';
+const WEEKDAYS = [{ d:1, s:'Mon' }, { d:2, s:'Tue' }, { d:3, s:'Wed' }, { d:4, s:'Thu' }, { d:5, s:'Fri' }, { d:6, s:'Sat' }, { d:0, s:'Sun' }];
+const occurrenceTitle = (title, repeat, k, due) => repeat === 'days'
+  ? `${title} · ${parseKey(due).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })}`
+  : `${title} · ${repeatUnit(repeat)} ${k + 1}`;
+
 /* ── Lessons: schedule, completion time, notes ──
    lesson: { id, title, done, doneAt(ms), revisions, lastRevised,
              planDate:'YYYY-MM-DD', planTime:'HH:MM' } — all optional. */
@@ -10452,6 +10504,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [addingLesson, setAddingLesson] = useState(null);
   const [lessonInput, setLessonInput] = useState('');
   const [showAddAssign, setShowAddAssign] = useState(false);
+  const [assignDelAsk, setAssignDelAsk]   = useState(null);            /* assignment id asking "this one or all?" */
+  const [openSeries, setOpenSeries]       = useState(() => new Set()); /* series showing every upcoming occurrence */
   const [assignForm, setAssignForm] = useState({});
   const [cardsModal, setCardsModal] = useState(null);   /* { courseId, lessonId|null } */
   const [session, setSession] = useState(null);         /* { title, ids } */
@@ -10601,10 +10655,27 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     }));
 
   const addAssignment = cid => {
-    if (!assignForm.title?.trim()) return;
-    const a = { id: uid(), title: assignForm.title.trim(), due: assignForm.due || '', weight: assignForm.weight || '', grade: '', done: false };
-    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, assignments: [...(c.assignments || []), a], updated: Date.now() }));
+    const title = assignForm.title?.trim();
+    if (!title) return;
+    const repeat = assignForm.repeat || 'none';
+    const course = courses.find(c => c.id === cid);
+    const base = { weight: assignForm.weight || '', grade: '', done: false };
+    let list;
+    if (repeat === 'none' || !assignForm.due) {
+      list = [{ id: uid(), title, due: assignForm.due || '', ...base }];
+    } else {
+      const dates = repeatDates(assignForm.due, repeat, assignForm.until || (course?.endDate ? 'end' : 'count'), assignForm.count || 4, course?.endDate, assignForm.days);
+      const seriesId = uid() + uid();
+      list = dates.map((due, k) => ({ id: uid(), title: occurrenceTitle(title, repeat, k, due), due, ...base,
+        seriesId, seriesTitle: title, seriesN: k + 1, seriesTotal: dates.length, repeat, ...(repeat === 'days' ? { days:assignForm.days || [] } : {}) }));
+    }
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, assignments: [...(c.assignments || []), ...list], updated: Date.now() }));
     setAssignForm({}); setShowAddAssign(false);
+  };
+  const deleteAssignments = (cid, ids) => {
+    const set = new Set(ids);
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, assignments: (c.assignments || []).filter(a => !set.has(a.id)), updated: Date.now() }));
+    setAssignDelAsk(null);
   };
 
   const setGrade = (cid, aid, grade) =>
@@ -11038,7 +11109,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                   style={{ ...inp, marginBottom:8, fontSize:12 }}/>
                 <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:10 }}>
                   <div>
-                    <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Due date</div>
+                    <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>{(assignForm.repeat || 'none') === 'none' ? 'Due date' : 'First due / starts'}</div>
                     <input type="date" value={assignForm.due||''} onChange={e => setAssignForm(f => ({ ...f, due:e.target.value }))} style={{ ...inp, fontSize:12 }}/>
                   </div>
                   <div>
@@ -11046,8 +11117,78 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                     <input type="number" value={assignForm.weight||''} onChange={e => setAssignForm(f => ({ ...f, weight:e.target.value }))} placeholder="e.g. 20" style={{ ...inp, fontSize:12 }}/>
                   </div>
                 </div>
+                {(() => {
+                  const repeat = assignForm.repeat || 'none';
+                  const until = assignForm.until || (selected.endDate ? 'end' : 'count');
+                  const dates = repeat !== 'none' && assignForm.due ? repeatDates(assignForm.due, repeat, until, assignForm.count || 4, selected.endDate, assignForm.days) : [];
+                  const pickedDays = assignForm.days || [];
+                  const fmt = k => parseKey(k).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
+                  /* "end of week 1" of the course: six days after it starts */
+                  const weekEnd = selected.startDate ? addDaysKey(selected.startDate, 6) : null;
+                  return (
+                    <div style={{ marginBottom:10 }}>
+                      <div style={{ display:'grid', gridTemplateColumns:repeat === 'none' ? '1fr' : '1fr 1fr', gap:8 }}>
+                        <div>
+                          <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Repeat</div>
+                          <select aria-label="Repeat" value={repeat} style={{ ...inp, fontSize:12 }}
+                            onChange={e => {
+                              const r = e.target.value;
+                              setAssignForm(f => {
+                                if (r === 'days') {
+                                  /* starts from the course start (or today, if it's already underway) */
+                                  const start = f.due || [selected.startDate, todayKey()].filter(Boolean).sort().pop();
+                                  return { ...f, repeat:r, due:start, days:f.days?.length ? f.days : [parseKey(start).getDay()] };
+                                }
+                                return { ...f, repeat:r, due:f.due || (r !== 'none' && r !== 'daily' && weekEnd ? weekEnd : f.due) };
+                              });
+                            }}>
+                            {REPEAT_OPTS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                          </select>
+                        </div>
+                        {repeat !== 'none' && (
+                          <div>
+                            <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Until</div>
+                            <div style={{ display:'flex', gap:6 }}>
+                              <select aria-label="Repeat until" value={until} style={{ ...inp, fontSize:12, flex:1, minWidth:0 }} onChange={e => setAssignForm(f => ({ ...f, until:e.target.value }))}>
+                                {selected.endDate && <option value="end">Course ends</option>}
+                                <option value="count">Number of times</option>
+                              </select>
+                              {until === 'count' && <input type="number" aria-label="Times" min={1} max={MAX_REPEATS} value={assignForm.count ?? 4}
+                                onChange={e => setAssignForm(f => ({ ...f, count:e.target.value }))} style={{ ...inp, fontSize:12, width:60, flex:'none' }}/>}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      {repeat === 'days' && (
+                        <div className="weekday-pick" role="group" aria-label="Repeat on">
+                          {WEEKDAYS.map(w => {
+                            const on = pickedDays.includes(w.d);
+                            return (
+                              <button key={w.d} type="button" aria-pressed={on} className={`weekday-btn${on ? ' on' : ''}`}
+                                onClick={() => setAssignForm(f => { const cur = f.days || []; const next = on ? cur.filter(x => x !== w.d) : [...cur, w.d]; return { ...f, days:next.length ? next : cur }; })}>
+                                {w.s}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {repeat !== 'none' && (
+                        <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6, lineHeight:1.5 }} aria-live="polite">
+                          {!assignForm.due ? 'Pick the first due date — the rest follow from it.'
+                            : <>{dates.length} assignment{dates.length !== 1 ? 's' : ''}: {fmt(dates[0])}{dates.length > 1 ? ` → ${fmt(dates[dates.length - 1])}` : ''}
+                                {until === 'end' && selected.endDate ? ' (until the course ends)' : ''}</>}
+                          {weekEnd && assignForm.due !== weekEnd && repeat !== 'daily' && repeat !== 'days' && (
+                            <> · <button type="button" className="lesson-link" style={{ fontSize:11.5 }} onClick={() => setAssignForm(f => ({ ...f, due:weekEnd }))}>Start at the end of week 1</button></>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div style={{ display:'flex', gap:6 }}>
-                  <button onClick={() => addAssignment(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 12px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Save</button>
+                  <button onClick={() => addAssignment(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 12px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>
+                    {(assignForm.repeat || 'none') !== 'none' && assignForm.due ? 'Add series' : 'Save'}
+                  </button>
                   <button onClick={() => { setShowAddAssign(false); setAssignForm({}); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 12px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Cancel</button>
                 </div>
               </div>
@@ -11057,21 +11198,53 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
               <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No upcoming assignments.</div>
             )}
 
-            {upcoming.map(a => {
-              const isOver = a.due && a.due < todayKey();
-              return (
-                <div key={a.id} className="card" style={{ padding:'10px 14px', marginBottom:8, display:'flex', alignItems:'flex-start', gap:10 }}>
-                  <span className="tick" onClick={() => toggleAssign(selected.id,a.id)} style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer', marginTop:2 }}/>
-                  <div style={{ flex:1, minWidth:0 }}>
-                    <div style={{ fontSize:13, color:'var(--text-primary)', fontWeight:500, wordBreak:'break-word' }}>{a.title}</div>
-                    <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap' }}>
-                      {a.due && <span style={{ fontSize:11, color:isOver?'var(--danger)':'var(--text-secondary)', display:'inline-flex', alignItems:'center', gap:4 }}>{isOver && CAFE_ALERT}{new Date(a.due+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span>}
-                      {a.weight && <span style={{ fontSize:11, color:'var(--text-muted)' }}>{a.weight}% weight</span>}
-                    </div>
+            {(() => {
+              /* A series shows only its next occurrence unless opened. */
+              const seen = new Set();
+              const rows = upcoming.filter(a => {
+                if (!a.seriesId || openSeries.has(a.seriesId)) return true;
+                if (seen.has(a.seriesId)) return false;
+                seen.add(a.seriesId); return true;
+              });
+              const delAsk = a => {
+                const rest = a.seriesId ? upcoming.filter(x => x.seriesId === a.seriesId) : [];
+                return (
+                  <div className="assign-del" role="group" aria-label="Delete assignment">
+                    <button type="button" className="fc-mini" style={{ color:'var(--danger)' }} onClick={() => deleteAssignments(selected.id, [a.id])}>Delete this one</button>
+                    {rest.length > 1 && <button type="button" className="fc-mini" style={{ color:'var(--danger)' }} onClick={() => deleteAssignments(selected.id, rest.map(x => x.id))}>Delete all {rest.length} upcoming</button>}
+                    <button type="button" className="fc-mini" onClick={() => setAssignDelAsk(null)}>Keep</button>
                   </div>
-                </div>
-              );
-            })}
+                );
+              };
+              return rows.map(a => {
+                const isOver = a.due && a.due < todayKey();
+                const more = a.seriesId && !openSeries.has(a.seriesId) ? upcoming.filter(x => x.seriesId === a.seriesId).length - 1 : 0;
+                return (
+                  <div key={a.id} className="card" style={{ padding:'10px 14px', marginBottom:8 }}>
+                    <div style={{ display:'flex', alignItems:'flex-start', gap:10 }}>
+                      <span className="tick" role="checkbox" aria-checked="false" aria-label={`Mark ${a.title} done`} tabIndex={0}
+                        onClick={() => toggleAssign(selected.id,a.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAssign(selected.id, a.id); } }}
+                        style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer', marginTop:2 }}/>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ fontSize:13, color:'var(--text-primary)', fontWeight:500, wordBreak:'break-word' }}>{a.title}</div>
+                        <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap', alignItems:'center' }}>
+                          {a.due && <span style={{ fontSize:11, color:isOver?'var(--danger)':'var(--text-secondary)', display:'inline-flex', alignItems:'center', gap:4 }}>{isOver && CAFE_ALERT}{new Date(a.due+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</span>}
+                          {a.weight && <span style={{ fontSize:11, color:'var(--text-muted)' }}>{a.weight}% weight</span>}
+                          {a.seriesId && <span className="assign-series">↻ {a.seriesN} of {a.seriesTotal}</span>}
+                          {more > 0 && <button type="button" className="lesson-link" style={{ fontSize:11 }} onClick={() => setOpenSeries(p => new Set([...p, a.seriesId]))}>+{more} more</button>}
+                          {a.seriesId && openSeries.has(a.seriesId) && upcoming.find(x => x.seriesId === a.seriesId)?.id === a.id && (
+                            <button type="button" className="lesson-link" style={{ fontSize:11 }} onClick={() => setOpenSeries(p => { const n = new Set(p); n.delete(a.seriesId); return n; })}>Show next only</button>
+                          )}
+                        </div>
+                      </div>
+                      <button type="button" className="del-btn" aria-label={`Delete ${a.title}`} onClick={() => setAssignDelAsk(assignDelAsk === a.id ? null : a.id)}
+                        style={{ background:'none', border:'none', color:'var(--text-muted)', cursor:'pointer', fontSize:16, lineHeight:1, padding:'0 2px' }}>×</button>
+                    </div>
+                    {assignDelAsk === a.id && delAsk(a)}
+                  </div>
+                );
+              });
+            })()}
 
             {doneAssigns.length>0 && (
               <div style={{ marginTop:16 }}>
@@ -11081,10 +11254,12 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                     <span className="tick on" onClick={() => toggleAssign(selected.id,a.id)} style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer' }}>
                       <svg style={{ width:8, height:8 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>
                     </span>
-                    <span style={{ flex:1, fontSize:12.5, color:'var(--text-muted)', textDecoration:'line-through', wordBreak:'break-word' }}>{a.title}</span>
+                    <span style={{ flex:1, minWidth:0, fontSize:12.5, color:'var(--text-muted)', textDecoration:'line-through', wordBreak:'break-word' }}>{a.title}</span>
                     <input value={a.grade||''} onChange={e => setGrade(selected.id,a.id,e.target.value)}
                       placeholder="Grade"
                       style={{ width:58, background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:5, color:'var(--success)', fontSize:11, padding:'3px 7px', outline:'none', fontFamily:'Manrope,sans-serif', fontWeight:600, textAlign:'center' }}/>
+                    <button type="button" aria-label={`Delete ${a.title}`} onClick={() => { if (confirm(`Delete "${a.title}"?`)) deleteAssignments(selected.id, [a.id]); }}
+                      style={{ background:'none', border:'none', color:'var(--text-muted)', cursor:'pointer', fontSize:16, lineHeight:1, padding:'0 2px' }}>×</button>
                   </div>
                 ))}
               </div>
