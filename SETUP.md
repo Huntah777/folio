@@ -65,6 +65,10 @@ Add → R2 bucket*
 The binding is also declared in `wrangler.toml`. Add it for **Production**
 (and Preview, if you use preview deployments).
 
+Note images (pasted screenshots, e.g. from the Snipping Tool) are stored here
+too when sync is set up — PNG/JPEG/WebP/GIF only, never SVG — re-encoded to
+WebP first. Without sync they stay inline in the note as before.
+
 Courses use the same storage: a course can carry PDFs (`course.files`) as well
 as, or instead of, a link. Removing one, or deleting the course, deletes the
 object from R2.
@@ -233,4 +237,4 @@ npx wrangler d1 execute folio-db --remote --command "DROP TABLE IF EXISTS study_
 ## After deploying
 
 Bump `CACHE` in `sw.js` whenever static assets change, or clients keep serving
-the old cached copy. Currently `folio-v71`.
+the old cached copy. Currently `folio-v72`.

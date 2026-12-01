@@ -28,7 +28,10 @@ const MAX_FILE_BYTES = 25 * 1024 * 1024; /* 25 MB per file */
    an attachment with nosniff, so it can never render as markup. Audio is the
    same: lecture recordings, uploaded as ~4.5-minute segments (well under the
    size cap) and played back from blob: URLs. */
-const ALLOWED_TYPES = new Set(['application/pdf', 'text/plain', 'audio/webm', 'audio/mp4', 'audio/ogg']);
+/* Raster images (note screenshots, e.g. from the Snipping Tool) are safe for
+   the same reason; SVG is deliberately NOT allowed — it can carry script. */
+const ALLOWED_TYPES = new Set(['application/pdf', 'text/plain', 'audio/webm', 'audio/mp4', 'audio/ogg',
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {

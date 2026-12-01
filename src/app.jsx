@@ -560,6 +560,57 @@ const Files = {
   },
 };
 
+/* ── note images (screenshots, photos) ──
+   Pasted or picked images are downscaled and re-encoded (WebP, sharp enough
+   for code screenshots) and, when sync is set up, stored in R2 like PDFs, so
+   the synced state blob (5 MB for everything) only carries a small record.
+   Without sync — or if storage isn't set up — they fall back to an inline
+   data: URL, as before. */
+const NOTE_IMG_MAX_DIM = 2000;
+async function compressImage(file) {
+  if (file.type === 'image/gif') return file;           /* keep animation */
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { return file; }
+  const scale = Math.min(1, NOTE_IMG_MAX_DIM / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  const toBlob = (type, q) => new Promise(r => c.toBlob(r, type, q));
+  let blob = await toBlob('image/webp', 0.92);
+  if (!blob || blob.type !== 'image/webp') blob = await toBlob('image/jpeg', 0.9);  /* older Safari can't encode WebP */
+  if (!blob || (scale === 1 && blob.size >= file.size && /^image\/(png|jpeg|webp)$/.test(file.type))) return file;
+  const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  return new File([blob], (file.name || 'image').replace(/\.[^.]+$/, '') + '.' + ext, { type:blob.type });
+}
+const readDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+async function storeNoteImage(file) {
+  const small = await compressImage(file);
+  const rec = { id:uid(), alt:file.name && !/^image\.\w+$/.test(file.name) ? file.name : 'Screenshot', caption:'' };
+  if (Sync.getToken()) {
+    try { const meta = await Files.upload(small); return { ...rec, key:meta.key, size:meta.size }; }
+    catch { /* fall back to inline below */ }
+  }
+  if (small.size > MAX_IMAGE_BYTES) throw new Error(`Image too large — max ${fmtBytes(MAX_IMAGE_BYTES)} without sync`);
+  return { ...rec, src:await readDataUrl(small) };
+}
+/* An image record is either { src: data:/https: } (inline) or { key } (R2). */
+function NoteImg({ img, style }) {
+  const [src, setSrc] = useState(() => img.key ? (Files._urls.get(img.key) || null) : safeImageSrc(img.src));
+  const [err, setErr] = useState(false);
+  const [big, setBig] = useState(false);
+  useEffect(() => {
+    if (!img.key) { setSrc(safeImageSrc(img.src)); return; }
+    let dead = false; setErr(false);
+    Files.url(img.key).then(u => { if (!dead) setSrc(u); }).catch(() => { if (!dead) setErr(true); });
+    return () => { dead = true; };
+  }, [img.key, img.src]);
+  if (err) return <div style={{ padding:'18px 14px', fontSize:12, color:'var(--text-muted)' }}>Image unavailable — check your connection</div>;
+  if (!src) return <div style={{ padding:'18px 14px', fontSize:12, color:'var(--text-muted)' }}>Loading image…</div>;
+  return <img src={src} alt={img.alt || ''} onClick={() => setBig(v => !v)} title={big ? 'Click to shrink' : 'Click to enlarge'}
+    style={{ ...style, cursor:'zoom-in', ...(big ? { maxHeight:'none', cursor:'zoom-out' } : null) }}/>;
+}
+
 /* ── pdf.js ──
    Loaded from /vendor so the PWA keeps working offline. Deliberately left out
    of the service worker's precache SHELL: it's ~1.4 MB and would slow every
@@ -628,6 +679,7 @@ const purgeNoteFiles = (notes, ids) => {
   for (const n of notes || []) {
     if (!set.has(n.id)) continue;
     for (const f of n.files || []) Files.remove(f.key);
+    for (const img of n.images || []) if (img.key) Files.remove(img.key);
     /* Recording audio lives in R2 too (a list of segment objects). */
     for (const m of n.media || []) for (const p of m.parts || []) Files.remove(p.key);
   }
@@ -2569,12 +2621,31 @@ function NoteEditor({ note, state, update, isMobile }) {
   /* Must stay above the `if (!note) return` below — Rules of Hooks. */
   const [pdfBusy, setPdfBusy] = useState(null); /* null | {label, error} */
   const activeTA = useRef(null); /* { el, partIdx, pos } */
+  const editorRoot = useRef(null);
+  const pasteRef   = useRef(null);  /* latest addImages, for the listener below */
+  /* Paste an image (Snipping Tool: Win+Shift+S, then Ctrl+V) anywhere in the
+     note — while typing or just reading it. Text pastes are left alone. */
+  useEffect(() => {
+    const onPaste = e => {
+      const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+      if (!files.length || !pasteRef.current) return;
+      const t = e.target;
+      const inEditor = editorRoot.current && editorRoot.current.contains(t);
+      const typingElsewhere = !inEditor && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      if (typingElsewhere) return;
+      e.preventDefault();
+      pasteRef.current(files);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
 
   /* Every note opens read-only first, edit is an explicit choice — this
      component instance is reused across notes/tabs (not remounted), so
      without this a note opened while previewMode happened to be false from
      editing the last one would silently skip the preview landing. */
-  useEffect(() => { setPreviewMode(true); }, [note?.id]);
+  /* …except an empty note, which has nothing to read — it opens ready to type. */
+  useEffect(() => { setPreviewMode(!!(note?.body || '').trim()); }, [note?.id]);
 
   /* ── bodyParts — MUST be before any early return (Rules of Hooks) ── */
   const bodyParts = useMemo(() => note ? parseBody(note.body) : [{type:'text',content:''}], [note?.body]);
@@ -2817,23 +2888,37 @@ function NoteEditor({ note, state, update, isMobile }) {
     }
   };
 
-  /* ── image upload ── */
-  const handleImg = e => {
-    const file = e.target.files?.[0];
-    if (!file||!file.type.startsWith('image/')||file.size>MAX_IMAGE_BYTES) return;
-    const reader = new FileReader();
-    reader.onload = ev => {
-      const id = uid();
-      const newImages = [...(note.images||[]), {id, src:ev.target.result, alt:file.name, caption:''}];
-      insertAtCursor(
-        {type:'image', id},
-        (note.body||'')+'\n\n[img:'+id+']',
-        {images: newImages}
-      );
-    };
-    reader.readAsDataURL(file);
-    e.target.value='';
+  /* ── images: picked, pasted (Snipping Tool, screenshots) ──
+     Uploading is async, so the insert works on the newest copy of the note
+     (functional update) — text typed meanwhile isn't lost. */
+  const addImages = async files => {
+    const imgs = [...files].filter(f => f && f.type && f.type.startsWith('image/') && f.type !== 'image/svg+xml');
+    if (!imgs.length) return;
+    const at = activeTA.current ? { ...activeTA.current } : null;
+    const noteId = note.id;
+    setPdfBusy({ label: imgs.length > 1 ? `Adding ${imgs.length} images…` : 'Adding image…' });
+    const recs = [];
+    for (const f of imgs) {
+      try { recs.push(await storeNoteImage(f)); }
+      catch (err) { setPdfBusy({ label: err?.message || 'Could not add image', error:true }); }
+    }
+    if (!recs.length) return;
+    update('notes', prev => (prev || []).map(n => {
+      if (n.id !== noteId) return n;
+      const bp = parseBody(n.body);
+      const add = recs.flatMap((r, k) => k ? [{ type:'text', content:'\n' }, { type:'image', id:r.id }] : [{ type:'image', id:r.id }]);
+      const cur = at && bp[at.partIdx];
+      let np;
+      if (cur && cur.type === 'text') {
+        np = [...bp];
+        np.splice(at.partIdx, 1, { type:'text', content:cur.content.slice(0, at.pos || 0) + '\n' }, ...add, { type:'text', content:'\n' + cur.content.slice(at.pos || 0) });
+      } else np = [...bp, { type:'text', content:'\n\n' }, ...add, { type:'text', content:'\n' }];
+      return { ...n, body:rebuildBody(np), images:[...(n.images || []), ...recs], updated:Date.now() };
+    }));
+    setPdfBusy(prev => prev?.error ? prev : null);
   };
+  const handleImg = e => { const fs = [...(e.target.files || [])]; e.target.value = ''; addImages(fs); };
+  pasteRef.current = addImages;
 
   /* ── markdown import / export ── */
   const insertTextAtCursor = text => {
@@ -2937,7 +3022,7 @@ function NoteEditor({ note, state, update, isMobile }) {
   const tbIconBtn = {...tbBtn,width:isMobile?40:30,height:isMobile?40:30,padding:0,display:'flex',alignItems:'center',justifyContent:'center'};
 
   return (
-    <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+    <div ref={editorRoot} style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minHeight:0}}>
 
       {/* ── title + emoji ── */}
       <div style={{padding:isMobile?'16px 14px 0':'24px 32px 0',flexShrink:0}}>
@@ -3029,7 +3114,7 @@ function NoteEditor({ note, state, update, isMobile }) {
           onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
           <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
         </button>
-        <input ref={imgInputRef} type="file" accept="image/*" style={{display:'none'}} onChange={handleImg}/>
+        <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple style={{display:'none'}} onChange={handleImg}/>
         {/* pdf attachment */}
         <button onClick={()=>{setPdfBusy(null);pdfInputRef.current?.click();}} title="Attach a PDF" style={tbIconBtn}
           onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
@@ -3180,12 +3265,12 @@ function NoteEditor({ note, state, update, isMobile }) {
             : part.type==='image'
             ? (() => {
                 const img = (note.images||[]).find(x=>x.id===part.id);
-                const imgSrc = img ? safeImageSrc(img.src) : null;
                 if (!img) return null;
                 return <div key={i} style={{margin:'8px 0',background:'var(--bg-surface)',borderRadius:10,overflow:'hidden',border:'1px solid var(--border)',maxWidth:'100%',position:'relative',display:'inline-block',width:'100%'}}>
-                  {imgSrc && <img src={imgSrc} alt={img.alt} style={{display:'block',maxWidth:'100%',maxHeight:320,objectFit:'contain'}}/>}
-                  <button onClick={()=>{
+                  <NoteImg img={img} style={{display:'block',maxWidth:'100%',maxHeight:320,objectFit:'contain'}}/>
+                  <button aria-label="Remove image" onClick={()=>{
                     const np=[...bodyParts]; np.splice(i,1);
+                    if (img.key) Files.remove(img.key);
                     upNote({body:rebuildBody(np), images:(note.images||[]).filter(x=>x.id!==img.id)});
                   }} style={{position:'absolute',top:6,right:6,background:'rgba(0,0,0,.75)',border:'none',borderRadius:5,color:'#fff',cursor:'pointer',width:22,height:22,fontSize:13,lineHeight:1,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
                   <input value={img.caption||''} onChange={e=>upNote({images:(note.images||[]).map(x=>x.id===img.id?{...x,caption:e.target.value}:x)})}
@@ -3267,10 +3352,9 @@ function NoteEditor({ note, state, update, isMobile }) {
             <div style={{fontSize:11,color:'var(--text-muted)',marginBottom:10,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase'}}>Images</div>
             <div style={{display:'flex',flexWrap:'wrap',gap:14}}>
               {orphans.map(img=>{
-                const imgSrc = safeImageSrc(img.src);
                 return <div key={img.id} style={{position:'relative',maxWidth:'100%',background:'var(--bg-surface)',borderRadius:10,overflow:'hidden',border:'1px solid var(--border)'}}>
-                  {imgSrc && <img src={imgSrc} alt={img.alt} style={{display:'block',maxWidth:'100%',maxHeight:280,objectFit:'contain'}}/>}
-                  <button onClick={()=>upNote({images:(note.images||[]).filter(x=>x.id!==img.id)})}
+                  <NoteImg img={img} style={{display:'block',maxWidth:'100%',maxHeight:280,objectFit:'contain'}}/>
+                  <button aria-label="Remove image" onClick={()=>{ if (img.key) Files.remove(img.key); upNote({images:(note.images||[]).filter(x=>x.id!==img.id)}); }}
                     style={{position:'absolute',top:6,right:6,background:'rgba(0,0,0,.75)',border:'none',borderRadius:5,color:'#fff',cursor:'pointer',width:22,height:22,fontSize:13,lineHeight:1,display:'flex',alignItems:'center',justifyContent:'center'}}>×</button>
                   <input value={img.caption||''} onChange={e=>upNote({images:(note.images||[]).map(x=>x.id===img.id?{...x,caption:e.target.value}:x)})}
                     placeholder="Add caption…" style={{display:'block',width:'100%',background:'transparent',border:'none',borderTop:'1px solid var(--border)',color:'var(--text-secondary)',fontSize:11.5,padding:'6px 10px',outline:'none'}}/>
@@ -4519,7 +4603,7 @@ function CalendarView({ state, update, isMobile }) {
      overdue is shown on today. */
   const studyByDay = useMemo(() => {
     const map = new Map();
-    const at = k => { if (!map.has(k)) map.set(k, { cards:new Map(), lessons:[], assigns:[], ends:[] }); return map.get(k); };
+    const at = k => { if (!map.has(k)) map.set(k, { cards:new Map(), lessons:[], assigns:[], ends:[], planned:[] }); return map.get(k); };
     const courses = state.courses || [];
     const { cards, lessons } = revisionPlan(state);
     for (const c of cards) {
@@ -4528,6 +4612,9 @@ function CalendarView({ state, update, isMobile }) {
       const day = at(k); day.cards.set(course.id, { course, n:(day.cards.get(course.id)?.n || 0) + 1 });
     }
     for (const l of lessons) at(l.key < today ? today : l.key).lessons.push(l);
+    for (const course of courses) for (const mod of course.modules || []) for (const lesson of mod.lessons || [])
+      if (lesson.planDate && !lesson.done) at(lesson.planDate < today ? today : lesson.planDate).planned.push({ course, mod, lesson });
+    for (const d of map.values()) d.planned.sort((a, b) => (a.lesson.planTime || '99').localeCompare(b.lesson.planTime || '99'));
     for (const course of courses) {
       if (course.status !== 'completed') for (const a of course.assignments || []) if (!a.done && a.due) at(a.due < today ? today : a.due).assigns.push({ a, course });
       if (course.endDate && course.status !== 'completed' && course.endDate >= today) at(course.endDate).ends.push(course);
@@ -4695,6 +4782,7 @@ function CalendarView({ state, update, isMobile }) {
               onClick={()=>update('ui',{...state.ui,calDate:fmtKey(d)})}>
               <div style={{fontSize:isMobile?10:12,fontWeight:fmtKey(d)===today?700:400,color:fmtKey(d)===today?'var(--accent)':'var(--text-tertiary)',marginBottom:2}}>{d.getDate()}</div>
               {(()=>{ const sd=studyOn(fmtKey(d)); if(!sd) return null; const revN=cardTotal(sd)+sd.lessons.length; return (<>
+                {sd.planned.length>0 && <div className="cal-rev plan" title={sd.planned.map(x=>(x.lesson.planTime?x.lesson.planTime+' ':'')+x.lesson.title).join(', ')}>{isMobile?sd.planned.length:`${sd.planned.length} lesson${sd.planned.length!==1?'s':''}`}</div>}
                 {revN>0 && <div className="cal-rev rev" title={`${cardTotal(sd)} cards, ${sd.lessons.length} lessons to revise`}>{isMobile?revN:`Revise ${revN}`}</div>}
                 {(sd.assigns.length>0||sd.ends.length>0) && <div className="cal-rev due" title={[...sd.assigns.map(x=>x.a.title),...sd.ends.map(c=>c.title+' ends')].join(', ')}>{isMobile?'!':sd.assigns.length?`${sd.assigns.length} due`:'Ends'}</div>}
               </>); })()}
@@ -4734,10 +4822,11 @@ function CalendarView({ state, update, isMobile }) {
           {(()=>{
             const sd=studyOn(selDate); if(!sd) return null;
             const rows=[
+              ...sd.planned.map(x=>({key:'p'+x.lesson.id,label:x.lesson.title,meta:`${x.lesson.planDate<today?'Missed · ':''}${x.lesson.planTime?x.lesson.planTime+' · ':''}${x.course.title}`,tone:'plan',go:()=>goRevise(update,state,x.course.id,x.lesson.id,false),tick:()=>patchLesson(update,x.course.id,x.lesson.id,{done:true,doneAt:Date.now(),revisions:0,lastRevised:null})})),
               ...[...sd.cards.values()].map(x=>({key:'c'+x.course.id,label:`Revise ${x.course.title}`,meta:`${x.n} card${x.n!==1?'s':''}`,tone:'rev',go:()=>goRevise(update,state,x.course.id)})),
-              ...sd.lessons.map(x=>({key:'l'+x.lesson.id,label:`Revise: ${x.lesson.title}`,meta:x.course.title,tone:'rev',go:()=>goRevise(update,state,x.course.id),tick:selDate===today?()=>markLessonRevised(update,x.course.id,x.lesson.id):null})),
-              ...sd.assigns.map(x=>({key:'a'+x.a.id,label:x.a.title,meta:`${x.course.title} · ${x.a.due<today?'overdue':'due'}`,tone:'due',go:()=>goRevise(update,state,x.course.id)})),
-              ...sd.ends.map(c=>({key:'e'+c.id,label:`${c.title} ends`,meta:'Course target date',tone:'due',go:()=>goRevise(update,state,c.id)})),
+              ...sd.lessons.map(x=>({key:'l'+x.lesson.id,label:`Revise: ${x.lesson.title}`,meta:x.course.title,tone:'rev',go:()=>goRevise(update,state,x.course.id,null,false),tick:selDate===today?()=>markLessonRevised(update,x.course.id,x.lesson.id):null})),
+              ...sd.assigns.map(x=>({key:'a'+x.a.id,label:x.a.title,meta:`${x.course.title} · ${x.a.due<today?'overdue':'due'}`,tone:'due',go:()=>goRevise(update,state,x.course.id,null,false)})),
+              ...sd.ends.map(c=>({key:'e'+c.id,label:`${c.title} ends`,meta:'Course target date',tone:'due',go:()=>goRevise(update,state,c.id,null,false)})),
             ];
             if(!rows.length) return null;
             return (
@@ -4745,7 +4834,7 @@ function CalendarView({ state, update, isMobile }) {
                 <div style={{fontSize:10.5,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase',color:'var(--text-secondary)',margin:'0 4px 6px'}}>Study</div>
                 {rows.map(r=>(
                   <div key={r.key} className="cal-study-row" onClick={r.go} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')r.go();}}>
-                    <span style={{width:8,height:8,borderRadius:99,flexShrink:0,background:r.tone==='rev'?'var(--warning)':'var(--danger)'}}/>
+                    <span style={{width:8,height:8,borderRadius:99,flexShrink:0,background:r.tone==='plan'?'var(--accent)':r.tone==='rev'?'var(--warning)':'var(--danger)'}}/>
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:12.5,fontWeight:600,color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.label}</div>
                       <div style={{fontSize:11,color:'var(--text-secondary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.meta}</div>
@@ -5066,7 +5155,7 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
   const pinned = [...state.notes].filter(n=>n.pinned).sort((a,b)=>b.updated-a.updated);
   const focusedSecs = (state.studyLog || {})[today]?.secs || 0;
   const revNow = revisionDue(state);
-  const revisionToday = revNow.courses.length + revNow.lessons.length > 0;
+  const revisionToday = revNow.courses.length + revNow.lessons.length + plannedLessons(state, today).length > 0;
 
   const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
@@ -5170,7 +5259,7 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
             ))}
             <RevisionBoardRows state={state} update={update} max={4}
               onStudyCourse={id => goRevise(update, state, id)}
-              onOpenCourse={id => goRevise(update, state, id)}/>
+              onOpenCourse={(id, lid) => goRevise(update, state, id, lid || null, false)}/>
             <div style={{ display:'flex', gap:16, marginTop:10, fontSize:12 }}>
               <button type="button" className="cafe-chalk-link" onClick={() => go('tasks')}>All tasks →</button>
               <button type="button" className="cafe-chalk-link" onClick={() => go('calendar', { calDate:today })}>Calendar →</button>
@@ -9785,22 +9874,45 @@ function markLessonRevised(update, courseId, lessonId) {
 /* Today / Calendar → Student Hub hand-off: open a course and start revising.
    Device-local on purpose (state.ui syncs). */
 let pendingStudy = null;
-const goRevise = (update, state, courseId, lessonId = null) => {
-  pendingStudy = { courseId, lessonId };
+const goRevise = (update, state, courseId, lessonId = null, study = true) => {
+  pendingStudy = { courseId, lessonId, study };
   update('ui', { ...state.ui, view:'student' });
 };
 
 /* Rows for a chalkboard ("Up next"): revision first-class next to tasks. */
 function RevisionBoardRows({ state, update, onStudyCourse, onOpenCourse, max = 5 }) {
   const due = revisionDue(state);
+  const today = todayKey();
+  const planned = plannedLessons(state, today);
+  const lessonRows = planned.slice(0, 4).map(x => (
+    <div key={`pl-${x.lesson.id}`} className="cafe-board-row" onClick={() => onOpenCourse(x.course.id, x.lesson.id)} title={`${x.course.title} · ${x.mod.title}`}>
+      <button type="button" className="cafe-chalk-tick" aria-label={`Mark lesson "${x.lesson.title}" done`}
+        onClick={e => { e.stopPropagation(); patchLesson(update, x.course.id, x.lesson.id, { done:true, doneAt:Date.now(), revisions:0, lastRevised:null }); }}/>
+      <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+        {x.lesson.title}<span style={{ opacity:.6 }}> · {x.course.title}</span>
+      </span>
+      <span className="cafe-board-leader"/>
+      <span style={{ flexShrink:0, fontSize:12, fontFamily:x.lesson.planTime ? '"JetBrains Mono",monospace' : undefined, color:x.lesson.planDate < today ? '#f4a28c' : '#f3cf7a' }}>
+        {x.lesson.planDate < today ? 'Missed' : (x.lesson.planTime || 'Today')}
+      </span>
+    </div>
+  ));
+  const lessonsBlock = planned.length > 0 && (
+    <>
+      <div className="cafe-board-sub">Lessons</div>
+      {lessonRows}
+      {planned.length > 4 && <div style={{ fontSize:11.5, opacity:.65, padding:'2px 0' }}>+{planned.length - 4} more lessons</div>}
+    </>
+  );
   const rows = [
     ...due.courses.map(x => ({ kind:'cards', key:`rc-${x.course.id}`, ...x })),
     ...due.lessons.map(x => ({ kind:'lesson', key:`rl-${x.lesson.id}`, ...x })),
   ];
-  if (!rows.length) return null;
+  if (!rows.length) return lessonsBlock || null;
   const shown = rows.slice(0, max);
   return (
     <>
+      {lessonsBlock}
       <div className="cafe-board-sub">Revision</div>
       {shown.map(row => row.kind === 'cards' ? (
         <div key={row.key} className="cafe-board-row" onClick={() => onStudyCourse(row.course.id)} title="Start a flashcard session">
@@ -10124,6 +10236,154 @@ function FlashcardSession({ title, cardIds, cards, update, onClose }) {
   );
 }
 
+/* ── Lessons: schedule, completion time, notes ──
+   lesson: { id, title, done, doneAt(ms), revisions, lastRevised,
+             planDate:'YYYY-MM-DD', planTime:'HH:MM' } — all optional. */
+function patchLesson(update, courseId, lessonId, patch) {
+  update('courses', prev => (prev || []).map(c => c.id !== courseId ? c : {
+    ...c, updated:Date.now(),
+    modules:(c.modules || []).map(m => ({ ...m, lessons:(m.lessons || []).map(l => {
+      if (l.id !== lessonId) return l;
+      const next = typeof patch === 'function' ? patch(l) : patch;
+      return { ...l, ...next };
+    }) })),
+  }));
+}
+const msToDate = ms => ms ? fmtKey(new Date(ms)) : '';
+const msToTime = ms => { if (!ms) return ''; const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const dateTimeToMs = (date, time) => { if (!date) return null; const d = parseKey(date); const [h, m] = (time || '12:00').split(':').map(Number); d.setHours(h || 0, m || 0, 0, 0); return d.getTime(); };
+const fmtLessonWhen = (date, time) => {
+  if (!date) return '';
+  const t = todayKey();
+  const day = date === t ? 'Today' : date === addDaysKey(t, 1) ? 'Tomorrow' : parseKey(date).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
+  return time ? `${day} ${time}` : day;
+};
+/* Undone lessons planned for `key` or earlier (earlier = missed). */
+function plannedLessons(state, key = todayKey()) {
+  const out = [];
+  for (const course of state.courses || []) for (const mod of course.modules || []) for (const lesson of mod.lessons || [])
+    if (!lesson.done && lesson.planDate && lesson.planDate <= key) out.push({ course, mod, lesson });
+  return out.sort((a, b) => (a.lesson.planDate + (a.lesson.planTime || '99')).localeCompare(b.lesson.planDate + (b.lesson.planTime || '99')));
+}
+const lessonNoteOf = (state, courseId, lessonId) => (state.notes || []).find(n => n.courseId === courseId && n.lessonId === lessonId);
+
+function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClose }) {
+  const mod    = (course.modules || []).find(m => (m.lessons || []).some(l => l.id === lessonId));
+  const lesson = mod?.lessons.find(l => l.id === lessonId);
+  const [title, setTitle] = useState(lesson?.title || '');
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  if (!lesson) return null;
+  const set = patch => patchLesson(update, course.id, lesson.id, patch);
+  const cards = (state.flashcards || []).filter(c => c.lessonId === lesson.id);
+  const note  = lessonNoteOf(state, course.id, lesson.id);
+  const rev   = cards.length ? null : lessonRevisionKey(lesson, course);
+  const inp = { background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:8, color:'var(--text-primary)', fontSize:14, padding:'8px 10px', outline:'none', fontFamily:'Manrope,sans-serif', minWidth:0, boxSizing:'border-box' };
+  const label = { fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)', marginBottom:6 };
+  const saveTitle = () => { const t = title.trim(); if (t && t !== lesson.title) set({ title:t }); else setTitle(lesson.title); };
+  const remove = () => {
+    if (!confirm(`Delete the lesson "${lesson.title}"?`)) return;
+    update('courses', prev => (prev || []).map(c => c.id !== course.id ? c : { ...c, updated:Date.now(),
+      modules:(c.modules || []).map(m => ({ ...m, lessons:(m.lessons || []).filter(l => l.id !== lesson.id) })) }));
+    onClose();
+  };
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp" role="dialog" aria-label="Lesson" style={{ width:460 }}>
+        <div style={{ padding:'16px 20px 12px', borderBottom:'1px solid var(--border)', display:'flex', gap:10, alignItems:'flex-start' }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginBottom:4, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{course.title} › {mod.title}</div>
+            <input aria-label="Lesson title" value={title} onChange={e => setTitle(e.target.value)} onBlur={saveTitle}
+              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              style={{ ...inp, width:'100%', fontFamily:'Fraunces,serif', fontSize:18, fontWeight:600, background:'transparent', border:'1px solid transparent', padding:'2px 4px', marginLeft:-4 }}/>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
+        </div>
+        <div style={{ padding:'16px 20px', display:'flex', flexDirection:'column', gap:18 }}>
+          <div>
+            <div style={label}>Scheduled for</div>
+            <div className="lesson-when">
+              <input type="date" aria-label="Scheduled date" value={lesson.planDate || ''} style={inp}
+                onChange={e => set({ planDate:e.target.value || '', ...(e.target.value ? {} : { planTime:'' }) })}/>
+              <input type="time" aria-label="Scheduled time" value={lesson.planTime || ''} style={inp} disabled={!lesson.planDate}
+                onChange={e => set({ planTime:e.target.value || '' })}/>
+              {lesson.planDate && <button type="button" className="fc-mini" onClick={() => set({ planDate:'', planTime:'' })}>Clear</button>}
+            </div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6 }}>
+              {lesson.planDate ? 'Shows on the calendar and on the chalkboard that day.' : 'Pick a day (and time) to study it — it goes on your calendar.'}
+            </div>
+          </div>
+          <div>
+            <div style={label}>Completed</div>
+            <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:13.5, cursor:'pointer', marginBottom:8, color:'var(--text-primary)' }}>
+              <input type="checkbox" checked={!!lesson.done}
+                onChange={e => set(e.target.checked ? { done:true, doneAt:Date.now(), revisions:0, lastRevised:null } : { done:false, doneAt:null, revisions:0, lastRevised:null })}/>
+              {lesson.done ? 'Done' : 'Not done yet'}
+            </label>
+            {lesson.done && (
+              <div className="lesson-when">
+                <input type="date" aria-label="Completed date" value={msToDate(lesson.doneAt)} max={todayKey()} style={inp}
+                  onChange={e => e.target.value && set({ doneAt:dateTimeToMs(e.target.value, msToTime(lesson.doneAt) || '12:00') })}/>
+                <input type="time" aria-label="Completed time" value={msToTime(lesson.doneAt)} style={inp}
+                  onChange={e => e.target.value && set({ doneAt:dateTimeToMs(msToDate(lesson.doneAt) || todayKey(), e.target.value) })}/>
+              </div>
+            )}
+            {lesson.done && (
+              <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6 }}>
+                {cards.length ? 'Revision follows its flashcards.'
+                  : rev ? `Next revision: ${fmtLessonWhen(rev)} — worked out from when you finished it.`
+                  : 'Revision schedule complete.'}
+              </div>
+            )}
+          </div>
+          <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+            <button type="button" className="btn-primary" onClick={onNotes}>{note ? 'Open notes' : 'Write notes'}</button>
+            <button type="button" className="cafe-icon-btn" onClick={onCards}>{cards.length ? `Flashcards (${cards.length})` : '+ Flashcards'}</button>
+            <span style={{ flex:1 }}/>
+            <button type="button" className="fc-mini" style={{ color:'var(--danger)', alignSelf:'center' }} onClick={remove}>Delete lesson</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Lesson notes are ordinary notes (they show in Notes and search too), tagged
+   with courseId/lessonId, edited here in the full note editor — code blocks,
+   images (paste from the Snipping Tool), PDFs, links. */
+function LessonNoteModal({ noteId, course, state, update, isMobile, onClose }) {
+  const note = (state.notes || []).find(n => n.id === noteId);
+  const lesson = (course?.modules || []).flatMap(m => m.lessons || []).find(l => l.id === note?.lessonId);
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key !== 'Escape') return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  if (!note) return null;
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp lesson-note-modal" role="dialog" aria-label="Lesson notes">
+        <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 16px', borderBottom:'1px solid var(--border)', flexShrink:0 }}>
+          <div style={{ flex:1, minWidth:0, fontSize:12, color:'var(--text-secondary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+            Lesson notes · {course?.title}{lesson ? ` › ${lesson.title}` : ''}
+          </div>
+          <span style={{ fontSize:11, color:'var(--text-muted)' }} className="lesson-note-hint">Paste screenshots with Ctrl+V</span>
+          <button type="button" className="cafe-icon-btn" onClick={onClose}>Done</button>
+        </div>
+        <NoteEditor note={note} state={state} update={update} isMobile={isMobile}/>
+      </div>
+    </div>
+  );
+}
+
 /* ── Course materials: PDFs stored in R2, like note attachments ──
    A course can be a website (course.url), a PDF, or both. Only the small
    {id,key,name,size,type} record goes in the course; bytes stay in R2. */
@@ -10195,6 +10455,12 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [assignForm, setAssignForm] = useState({});
   const [cardsModal, setCardsModal] = useState(null);   /* { courseId, lessonId|null } */
   const [session, setSession] = useState(null);         /* { title, ids } */
+  const [lessonModal, setLessonModal] = useState(null); /* lessonId */
+  const [noteModal, setNoteModal]     = useState(null); /* noteId */
+  const [lessonQuery, setLessonQuery] = useState('');
+  const [showDoneIn, setShowDoneIn]   = useState(() => new Set());  /* modules showing their completed lessons */
+  const [showAllIn, setShowAllIn]     = useState(() => new Set());  /* modules showing past the cap */
+  const [showFinishedMods, setShowFinishedMods] = useState(false);
   const flashcards = state.flashcards || [];
 
   const cafe    = studyCafePrefs(state);
@@ -10289,21 +10555,43 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       }),
     }));
 
-  const addModule = cid => {
-    if (!moduleInput.trim()) return;
-    const m = { id: uid(), title: moduleInput.trim(), completed: false, lessons: [] };
-    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, modules: [...(c.modules || []), m], updated: Date.now() }));
+  const addModule = (cid, text = moduleInput) => {
+    const titles = String(text).split(/\r?\n/).map(t => t.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+    if (!titles.length) return;
+    const ms = titles.map(t => ({ id: uid(), title: t, completed: false, lessons: [] }));
+    update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, modules: [...(c.modules || []), ...ms], updated: Date.now() }));
     setModuleInput(''); setAddingModule(false);
+    if (ms.length === 1) setExpandedMods(prev => new Set([...prev, ms[0].id]));
   };
+  const openLessonNote = (courseId, lessonId) => {
+    const existing = lessonNoteOf(state, courseId, lessonId);
+    if (existing) { setLessonModal(null); setNoteModal(existing.id); return; }
+    const lesson = (courses.find(c => c.id === courseId)?.modules || []).flatMap(m => m.lessons || []).find(l => l.id === lessonId);
+    const n = { id:uid(), emoji:'📝', title:lesson?.title || 'Lesson notes', body:'', tags:[], links:[], images:[], files:[],
+      folderId:null, courseId, lessonId, created:Date.now(), updated:Date.now() };
+    update('notes', prev => [n, ...(prev || [])]);
+    setLessonModal(null); setNoteModal(n.id);
+  };
+  /* Opening a course lands on the module you're up to. */
+  useEffect(() => {
+    if (!selectedId) return;
+    const c = courses.find(x => x.id === selectedId);
+    const cur = (c?.modules || []).find(m => (m.lessons || []).some(l => !l.done));
+    setExpandedMods(new Set(cur ? [cur.id] : []));
+    setLessonQuery(''); setShowDoneIn(new Set()); setShowAllIn(new Set()); setShowFinishedMods(false);
+  }, [selectedId]);
 
-  const addLesson = (cid, mid) => {
-    if (!lessonInput.trim()) return;
-    const l = { id: uid(), title: lessonInput.trim(), done: false };
+  /* Several lines pasted at once (e.g. a course's syllabus) become one lesson
+     each. The box stays open so a long module can be typed in one go. */
+  const addLesson = (cid, mid, text = lessonInput) => {
+    const titles = String(text).split(/\r?\n/).map(t => t.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+    if (!titles.length) return;
+    const ls = titles.map(t => ({ id: uid(), title: t, done: false }));
     update('courses', prev => (prev || []).map(c => c.id !== cid ? c : {
       ...c, updated: Date.now(),
-      modules: (c.modules || []).map(m => m.id !== mid ? m : { ...m, lessons: [...(m.lessons || []), l] }),
+      modules: (c.modules || []).map(m => m.id !== mid ? m : { ...m, lessons: [...(m.lessons || []), ...ls] }),
     }));
-    setLessonInput(''); setAddingLesson(null);
+    setLessonInput('');
   };
 
   const toggleAssign = (cid, aid) =>
@@ -10340,8 +10628,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   /* Arrived from Today / Calendar with "revise this" */
   useEffect(() => {
     if (!pendingStudy) return;
-    const { courseId, lessonId } = pendingStudy; pendingStudy = null;
+    const { courseId, lessonId, study } = pendingStudy; pendingStudy = null;
     setSelectedId(courseId);
+    if (!study) { if (lessonId) setLessonModal(lessonId); return; }
     if (cardsFor(courseId, lessonId).some(c => isCardDue(c))) startSession(courseId, lessonId, 'due');
   }, []);
   const flashJsx = (
@@ -10352,6 +10641,15 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           onStudy={mode => startSession(cardsModal.courseId, cardsModal.lessonId, mode)}/>
       )}
       {session && <FlashcardSession title={session.title} cardIds={session.ids} cards={flashcards} update={update} onClose={() => setSession(null)}/>}
+      {lessonModal && selected && (
+        <LessonModal course={selected} lessonId={lessonModal} state={state} update={update} onClose={() => setLessonModal(null)}
+          onCards={() => { setLessonModal(null); setCardsModal({ courseId:selected.id, lessonId:lessonModal }); }}
+          onNotes={() => openLessonNote(selected.id, lessonModal)}/>
+      )}
+      {noteModal && (
+        <LessonNoteModal noteId={noteModal} course={courses.find(c => c.id === (state.notes || []).find(n => n.id === noteModal)?.courseId)}
+          state={state} update={update} isMobile={isMobile} onClose={() => setNoteModal(null)}/>
+      )}
     </>
   );
 
@@ -10578,90 +10876,151 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         })()}
 
         <div style={{ display:'grid', gridTemplateColumns:isMobile?'1fr':'1fr 1fr', gap:20, alignItems:'start' }}>
-          {/* Modules */}
-          <div>
-            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
-              <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--accent)', textTransform:'uppercase' }}>Modules & Lessons</div>
-              <button onClick={() => setAddingModule(v => !v)}
-                style={{ background:'none', border:'none', color:'var(--accent)', cursor:'pointer', fontSize:12, fontFamily:'Manrope,sans-serif', padding:0 }}>+ Module</button>
-            </div>
-
-            {addingModule && (
-              <div style={{ display:'flex', gap:6, marginBottom:10 }}>
-                <input autoFocus value={moduleInput} onChange={e => setModuleInput(e.target.value)}
-                  onKeyDown={e => { if(e.key==='Enter') addModule(selected.id); if(e.key==='Escape'){setAddingModule(false);setModuleInput('');} }}
-                  placeholder="Module name…"
-                  style={{ flex:1, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:6, color:'var(--text-primary)', fontSize:12, padding:'5px 9px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
-                <button onClick={() => addModule(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
-                <button onClick={() => { setAddingModule(false); setModuleInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>✕</button>
-              </div>
-            )}
-
-            {(selected.modules||[]).length===0 && !addingModule && (
-              <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No modules yet. Add one to track lessons.</div>
-            )}
-
-            {(selected.modules||[]).map(mod => {
-              const isExpanded   = expandedMods.has(mod.id);
-              const modLessons   = mod.lessons || [];
-              const modDone      = modLessons.filter(l => l.done).length;
-              const isAddingHere = addingLesson === mod.id;
-              return (
-                <div key={mod.id} className="card" style={{ marginBottom:8, overflow:'hidden' }}>
-                  <div onClick={() => setExpandedMods(prev => { const s=new Set(prev); s.has(mod.id)?s.delete(mod.id):s.add(mod.id); return s; })}
-                    style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', cursor:'pointer' }}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:11, height:11, color:'var(--text-secondary)', flexShrink:0, transform:isExpanded?'rotate(90deg)':'none', transition:'transform .15s' }}><polyline points="9 18 15 12 9 6"/></svg>
-                    <span style={{ flex:1, fontSize:13, fontWeight:600, color:'var(--text-primary)', wordBreak:'break-word' }}>{mod.title}</span>
-                    <span style={{ fontSize:11, color:'var(--text-secondary)', flexShrink:0 }}>{modDone}/{modLessons.length}</span>
-                    {modLessons.length>0 && (
-                      <div style={{ width:36, height:4, background:'var(--fill)', borderRadius:99, overflow:'hidden', flexShrink:0 }}>
-                        <div style={{ height:'100%', width:`${Math.round(modDone/modLessons.length*100)}%`, background:accent, borderRadius:99 }}/>
+          {/* Modules — built to stay usable with long courses: search, the
+              current module open, completed lessons folded away, long lists
+              capped, finished modules grouped. */}
+          <div style={{ minWidth:0 }}>
+            {(() => {
+              const mods = selected.modules || [];
+              const allLessons = mods.flatMap(m => m.lessons || []);
+              const q = lessonQuery.trim().toLowerCase();
+              const LESSON_CAP = 8;
+              const toggleIn = (setter, id) => setter(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+              const finished = m => (m.lessons || []).length > 0 && (m.lessons || []).every(l => l.done);
+              const lessonRow = (mod, lesson) => {
+                const lc = cardsFor(selected.id, lesson.id);
+                const ld = lc.filter(c => isCardDue(c)).length;
+                const rk = lc.length ? null : lessonRevisionKey(lesson, selected);
+                const hasNote = !!lessonNoteOf(state, selected.id, lesson.id);
+                const missed = !lesson.done && lesson.planDate && lesson.planDate < todayKey();
+                return (
+                  <div key={lesson.id} className="lesson-row">
+                    <button type="button" className={`tick${lesson.done ? ' on' : ''}`} aria-label={`${lesson.done ? 'Untick' : 'Tick'} ${lesson.title}`}
+                      onClick={() => toggleLesson(selected.id, mod.id, lesson.id)}
+                      style={{ width:16, height:16, borderRadius:4, flexShrink:0, padding:0, cursor:'pointer' }}>
+                      {lesson.done && <svg style={{ width:8, height:8 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+                    </button>
+                    <button type="button" className="lesson-title" onClick={() => setLessonModal(lesson.id)} title="Schedule, notes, flashcards"
+                      style={{ color:lesson.done ? 'var(--text-muted)' : 'var(--text-primary)', textDecoration:lesson.done ? 'line-through' : 'none' }}>
+                      {lesson.title}
+                      {(lesson.planDate && !lesson.done) && <span className="lesson-meta" style={{ color:missed ? 'var(--danger)' : 'var(--accent)' }}>{missed ? 'Missed · ' : ''}{fmtLessonWhen(lesson.planDate, lesson.planTime)}</span>}
+                      {lesson.done && lesson.doneAt && <span className="lesson-meta">Done {fmtLessonWhen(msToDate(lesson.doneAt), msToTime(lesson.doneAt))}</span>}
+                    </button>
+                    {rk && <span className="fc-rev-chip" title="Next revision, worked out automatically">{rk <= todayKey() ? 'Revise' : parseKey(rk).toLocaleDateString('en-GB',{ day:'numeric', month:'short' })}</span>}
+                    <button type="button" className={`fc-lesson-btn${hasNote ? ' has' : ''}`} aria-label={`Notes for ${lesson.title}`}
+                      onClick={() => openLessonNote(selected.id, lesson.id)}>{hasNote ? 'Notes' : '+ Notes'}</button>
+                    <button type="button" className={`fc-lesson-btn${ld ? ' due' : ''}`} aria-label={`Flashcards for ${lesson.title}`}
+                      onClick={() => setCardsModal({ courseId:selected.id, lessonId:lesson.id })}>
+                      {lc.length ? (ld ? `${ld} due` : `${lc.length} card${lc.length !== 1 ? 's' : ''}`) : '+ Cards'}
+                    </button>
+                  </div>
+                );
+              };
+              const moduleCard = mod => {
+                const modLessons = mod.lessons || [];
+                const matches = q ? modLessons.filter(l => l.title.toLowerCase().includes(q)) : null;
+                if (q && !matches.length && !mod.title.toLowerCase().includes(q)) return null;
+                const isExpanded = q ? true : expandedMods.has(mod.id);
+                const modDone = modLessons.filter(l => l.done).length;
+                const isAddingHere = addingLesson === mod.id;
+                const fold = !q && modDone > 0 && modLessons.length > 4 && !showDoneIn.has(mod.id);
+                const visible = q ? (matches.length ? matches : modLessons) : fold ? modLessons.filter(l => !l.done) : modLessons;
+                const capped = !q && !showAllIn.has(mod.id) && visible.length > LESSON_CAP;
+                const shown = capped ? visible.slice(0, LESSON_CAP) : visible;
+                return (
+                  <div key={mod.id} className="card" style={{ marginBottom:8, overflow:'hidden' }}>
+                    <div role="button" tabIndex={0} aria-expanded={isExpanded}
+                      onClick={() => toggleIn(setExpandedMods, mod.id)} onKeyDown={e => { if (e.key === 'Enter') toggleIn(setExpandedMods, mod.id); }}
+                      style={{ display:'flex', alignItems:'center', gap:8, padding:'10px 14px', cursor:'pointer' }}>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:11, height:11, color:'var(--text-secondary)', flexShrink:0, transform:isExpanded?'rotate(90deg)':'none', transition:'transform .15s' }}><polyline points="9 18 15 12 9 6"/></svg>
+                      <span style={{ flex:1, minWidth:0, fontSize:13, fontWeight:600, color:'var(--text-primary)', wordBreak:'break-word' }}>{mod.title}</span>
+                      <span style={{ fontSize:11, color:'var(--text-secondary)', flexShrink:0 }}>{modDone}/{modLessons.length}</span>
+                      {modLessons.length>0 && (
+                        <div style={{ width:36, height:4, background:'var(--fill)', borderRadius:99, overflow:'hidden', flexShrink:0 }}>
+                          <div style={{ height:'100%', width:`${Math.round(modDone/modLessons.length*100)}%`, background:accent, borderRadius:99 }}/>
+                        </div>
+                      )}
+                    </div>
+                    {isExpanded && (
+                      <div style={{ borderTop:'1px solid var(--border)', padding:'4px 0 6px' }}>
+                        {fold && <button type="button" className="lesson-fold" onClick={() => toggleIn(setShowDoneIn, mod.id)}>✓ {modDone} completed — show</button>}
+                        {shown.map(l => lessonRow(mod, l))}
+                        {capped && <button type="button" className="lesson-fold" onClick={() => toggleIn(setShowAllIn, mod.id)}>Show all {visible.length} lessons</button>}
+                        {!q && showAllIn.has(mod.id) && visible.length > LESSON_CAP && <button type="button" className="lesson-fold" onClick={() => toggleIn(setShowAllIn, mod.id)}>Show fewer</button>}
+                        {!q && showDoneIn.has(mod.id) && modDone > 0 && modLessons.length > 4 && <button type="button" className="lesson-fold" onClick={() => toggleIn(setShowDoneIn, mod.id)}>Hide completed</button>}
+                        {!q && (isAddingHere ? (
+                          <div style={{ display:'flex', gap:6, padding:'4px 10px 0' }}>
+                            <input autoFocus value={lessonInput} onChange={e => setLessonInput(e.target.value)} aria-label="New lesson"
+                              onPaste={e => { const t = e.clipboardData?.getData('text') || ''; if (/\n/.test(t.trim())) { e.preventDefault(); addLesson(selected.id, mod.id, t); } }}
+                              onKeyDown={e => { if(e.key==='Enter') addLesson(selected.id,mod.id); if(e.key==='Escape'){setAddingLesson(null);setLessonInput('');} }}
+                              placeholder="Lesson name — or paste a list"
+                              style={{ flex:1, minWidth:0, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:5, color:'var(--text-primary)', fontSize:13, padding:'5px 8px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
+                            <button onClick={() => addLesson(selected.id,mod.id)} style={{ background:'var(--accent)', border:'none', borderRadius:5, color:'#fff', fontSize:11, padding:'4px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
+                            <button onClick={() => { setAddingLesson(null); setLessonInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:5, color:'var(--text-secondary)', fontSize:11, padding:'4px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Done</button>
+                          </div>
+                        ) : (
+                          <button onClick={e => { e.stopPropagation(); setAddingLesson(mod.id); setLessonInput(''); }}
+                            style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:11.5, padding:'4px 14px', fontFamily:'Manrope,sans-serif' }}>+ Add lesson</button>
+                        ))}
                       </div>
                     )}
                   </div>
-                  {isExpanded && (
-                    <div style={{ borderTop:'1px solid var(--border)', paddingBottom:6 }}>
-                      {modLessons.map(lesson => (
-                        <div key={lesson.id} onClick={() => toggleLesson(selected.id, mod.id, lesson.id)}
-                          style={{ display:'flex', alignItems:'center', gap:8, padding:'5px 14px', cursor:'pointer' }}>
-                          <span className={`tick${lesson.done?' on':''}`} style={{ width:14, height:14, borderRadius:3, flexShrink:0 }}>
-                            {lesson.done && <svg style={{ width:7, height:7 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
-                          </span>
-                          <span style={{ flex:1, fontSize:12.5, color:lesson.done?'var(--text-muted)':'var(--text-primary)', textDecoration:lesson.done?'line-through':'none', wordBreak:'break-word' }}>{lesson.title}</span>
-                          {(() => {
-                            const lc = cardsFor(selected.id, lesson.id);
-                            const ld = lc.filter(c => isCardDue(c)).length;
-                            const rk = lc.length ? null : lessonRevisionKey(lesson, selected);
-                            return (
-                              <>
-                                {rk && <span className="fc-rev-chip" title="Next revision, worked out automatically">{rk <= todayKey() ? 'Revise' : parseKey(rk).toLocaleDateString('en-GB',{ day:'numeric', month:'short' })}</span>}
-                                <button type="button" className={`fc-lesson-btn${ld ? ' due' : ''}`} aria-label={`Flashcards for ${lesson.title}`}
-                                  onClick={e => { e.stopPropagation(); setCardsModal({ courseId:selected.id, lessonId:lesson.id }); }}>
-                                  {lc.length ? (ld ? `${ld} due` : `${lc.length} card${lc.length !== 1 ? 's' : ''}`) : '+ Cards'}
-                                </button>
-                              </>
-                            );
-                          })()}
-                        </div>
-                      ))}
-                      {isAddingHere ? (
-                        <div style={{ display:'flex', gap:6, padding:'4px 10px 0' }}>
-                          <input autoFocus value={lessonInput} onChange={e => setLessonInput(e.target.value)}
-                            onKeyDown={e => { if(e.key==='Enter') addLesson(selected.id,mod.id); if(e.key==='Escape'){setAddingLesson(null);setLessonInput('');} }}
-                            placeholder="Lesson name…"
-                            style={{ flex:1, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:5, color:'var(--text-primary)', fontSize:12, padding:'4px 8px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
-                          <button onClick={() => addLesson(selected.id,mod.id)} style={{ background:'var(--accent)', border:'none', borderRadius:5, color:'#fff', fontSize:11, padding:'4px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
-                          <button onClick={() => { setAddingLesson(null); setLessonInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:5, color:'var(--text-secondary)', fontSize:11, padding:'4px 8px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>✕</button>
-                        </div>
-                      ) : (
-                        <button onClick={e => { e.stopPropagation(); setAddingLesson(mod.id); setLessonInput(''); }}
-                          style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:11.5, padding:'4px 14px', fontFamily:'Manrope,sans-serif' }}>+ Add lesson</button>
-                      )}
+                );
+              };
+              const groupFinished = !q && mods.length > 6 && mods.filter(finished).length >= 2;
+              const mainMods = groupFinished ? mods.filter(m => !finished(m)) : mods;
+              const doneMods = groupFinished ? mods.filter(finished) : [];
+              return (
+                <>
+                  <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:10, flexWrap:'wrap' }}>
+                    <div style={{ flex:1, fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--accent)', textTransform:'uppercase' }}>
+                      Modules & Lessons{allLessons.length ? ` · ${allLessons.filter(l => l.done).length}/${allLessons.length}` : ''}
+                    </div>
+                    {mods.length > 1 && (
+                      <button type="button" className="lesson-link" onClick={() => setExpandedMods(expandedMods.size >= mods.length ? new Set() : new Set(mods.map(m => m.id)))}>
+                        {expandedMods.size >= mods.length ? 'Collapse all' : 'Expand all'}
+                      </button>
+                    )}
+                    <button type="button" className="lesson-link" onClick={() => setAddingModule(v => !v)}>+ Module</button>
+                  </div>
+                  {allLessons.length > 8 && (
+                    <input type="search" value={lessonQuery} onChange={e => setLessonQuery(e.target.value)} aria-label="Find a lesson"
+                      placeholder={`Find a lesson (${allLessons.length})…`} className="lesson-search"/>
+                  )}
+
+                  {addingModule && (
+                    <div style={{ display:'flex', gap:6, marginBottom:10 }}>
+                      <input autoFocus value={moduleInput} onChange={e => setModuleInput(e.target.value)} aria-label="New module"
+                        onPaste={e => { const t = e.clipboardData?.getData('text') || ''; if (/\n/.test(t.trim())) { e.preventDefault(); addModule(selected.id, t); } }}
+                        onKeyDown={e => { if(e.key==='Enter') addModule(selected.id); if(e.key==='Escape'){setAddingModule(false);setModuleInput('');} }}
+                        placeholder="Module name — or paste a list"
+                        style={{ flex:1, minWidth:0, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:6, color:'var(--text-primary)', fontSize:13, padding:'5px 9px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
+                      <button onClick={() => addModule(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
+                      <button onClick={() => { setAddingModule(false); setModuleInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>✕</button>
                     </div>
                   )}
-                </div>
+
+                  {mods.length===0 && !addingModule && (
+                    <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No modules yet. Add one to track lessons.</div>
+                  )}
+                  {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q))) && (
+                    <div style={{ color:'var(--text-muted)', fontSize:13, padding:'8px 0' }}>No lessons match “{lessonQuery}”.</div>
+                  )}
+
+                  <div className={mods.length > 6 ? 'module-scroll scrollbar' : undefined}>
+                    {mainMods.map(moduleCard)}
+                    {doneMods.length > 0 && (
+                      <>
+                        <button type="button" className="lesson-fold" style={{ padding:'6px 2px' }} onClick={() => setShowFinishedMods(v => !v)}>
+                          ✓ {doneMods.length} finished module{doneMods.length !== 1 ? 's' : ''} — {showFinishedMods ? 'hide' : 'show'}
+                        </button>
+                        {showFinishedMods && doneMods.map(moduleCard)}
+                      </>
+                    )}
+                  </div>
+                </>
               );
-            })}
+            })()}
           </div>
 
           {/* Assignments */}
@@ -10795,7 +11154,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const lessonsDone = courses.reduce((s, c) => s + doneLessons(c), 0);
   const showBoard   = cafe.showUpNext && courses.length > 0;
   const revDueNow   = revisionDue(state);
-  const hasRevision = revDueNow.courses.length + revDueNow.lessons.length > 0;
+  const hasRevision = revDueNow.courses.length + revDueNow.lessons.length + plannedLessons(state, today).length > 0;
   const gridCols    = isMobile ? '1fr' : 'repeat(auto-fill,minmax(290px,1fr))';
 
   const courseCard = c => {
@@ -10876,7 +11235,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       })}
       <RevisionBoardRows state={state} update={update} max={5}
         onStudyCourse={id => { setSelectedId(id); startSession(id, null, 'due'); }}
-        onOpenCourse={id => setSelectedId(id)}/>
+        onOpenCourse={(id, lid) => { setSelectedId(id); if (lid) setLessonModal(lid); }}/>
     </div>
   );
 
