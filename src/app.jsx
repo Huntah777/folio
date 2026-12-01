@@ -10124,6 +10124,61 @@ function FlashcardSession({ title, cardIds, cards, update, onClose }) {
   );
 }
 
+/* ── Course materials: PDFs stored in R2, like note attachments ──
+   A course can be a website (course.url), a PDF, or both. Only the small
+   {id,key,name,size,type} record goes in the course; bytes stay in R2. */
+const PDF_ICON = (
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ flexShrink:0, color:'var(--danger)' }} aria-hidden="true">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/>
+  </svg>
+);
+function CourseFiles({ files, onAdd, onRemove, viewer = true }) {
+  const [busy, setBusy]     = useState(null);   /* { label, error? } */
+  const [openId, setOpenId] = useState(null);
+  const inputRef = useRef(null);
+  const pick = async e => {
+    const list = [...(e.target.files || [])];
+    e.target.value = '';
+    for (const file of list) {
+      if (file.type !== 'application/pdf') { setBusy({ label:`${file.name}: not a PDF`, error:true }); continue; }
+      if (file.size > MAX_PDF_BYTES) { setBusy({ label:`${file.name}: too large — max ${fmtBytes(MAX_PDF_BYTES)}`, error:true }); continue; }
+      try {
+        setBusy({ label:`Uploading ${file.name}…` });
+        const meta = await Files.upload(file);
+        onAdd({ id:uid(), key:meta.key, name:meta.name || file.name, size:meta.size || file.size, type:meta.type || 'application/pdf', uploadedAt:Date.now() });
+        setBusy(null);
+      } catch (err) { setBusy({ label:pdfErrorLabel(err), error:true }); }
+    }
+  };
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+      {(files || []).map(f => (
+        <div key={f.id}>
+          {viewer && openId === f.id ? (
+            <PdfView file={f} onRemove={onRemove ? () => { setOpenId(null); onRemove(f); } : undefined}/>
+          ) : (
+            <div className="course-file-row">
+              {PDF_ICON}
+              <span style={{ flex:1, minWidth:0, fontSize:12.5, fontWeight:600, color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }} title={f.name}>{f.name}</span>
+              {f.size ? <span style={{ fontSize:10.5, color:'var(--text-muted)', flexShrink:0 }}>{fmtBytes(f.size)}</span> : null}
+              {viewer && <button type="button" className="fc-mini" onClick={() => setOpenId(f.id)}>Open</button>}
+              {onRemove && <button type="button" className="fc-mini" style={{ color:'var(--danger)' }} aria-label={`Remove ${f.name}`} onClick={() => onRemove(f)}>Remove</button>}
+            </div>
+          )}
+          {viewer && openId === f.id && (
+            <button type="button" className="fc-mini" style={{ marginTop:4 }} onClick={() => setOpenId(null)}>Close PDF</button>
+          )}
+        </div>
+      ))}
+      <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+        <button type="button" className="fc-mini" onClick={() => inputRef.current?.click()} disabled={busy && !busy.error}>+ Add PDF</button>
+        <input ref={inputRef} type="file" accept="application/pdf" multiple hidden onChange={pick} aria-label="Add course PDF"/>
+        {busy && <span style={{ fontSize:11.5, color:busy.error ? 'var(--danger)' : 'var(--text-secondary)' }} aria-live="polite">{busy.label}</span>}
+      </div>
+    </div>
+  );
+}
+
 /* ── StudentView ── */
 function StudentView({ state, update, isMobile, pom, setPom }) {
   const courses = state.courses || [];
@@ -10180,12 +10235,22 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const updateCourse = (id, patch) =>
     update('courses', prev => (prev || []).map(c => c.id === id ? { ...c, ...patch, updated: Date.now() } : c));
 
+  /* Uploads made in the course form are only kept if the form is saved, and
+     removals only hit R2 once it is — so Cancel really means cancel. */
+  const formUploads  = useRef([]);
+  const formRemovals = useRef([]);
+  const resetFormFiles = () => { formUploads.current = []; formRemovals.current = []; };
   const openAdd = () => {
+    resetFormFiles();
     setForm({ emoji:'📚', title:'', description:'', instructor:'', platform:'', url:'', startDate:'', endDate:'', status:'active', color:'purple' });
     setEditingId(null); setShowForm(true);
   };
-  const openEdit = c => { setForm({ ...c }); setEditingId(c.id); setShowForm(true); };
-  const closeForm = () => { setShowForm(false); setEditingId(null); };
+  const openEdit = c => { resetFormFiles(); setForm({ ...c }); setEditingId(c.id); setShowForm(true); };
+  const closeForm = () => {
+    formUploads.current.forEach(k => Files.remove(k));
+    resetFormFiles();
+    setShowForm(false); setEditingId(null);
+  };
 
   const saveForm = () => {
     if (!form.title?.trim()) return;
@@ -10195,13 +10260,16 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       const c = { ...form, id: uid(), title: form.title.trim(), modules: [], assignments: [], notes: '', created: Date.now(), updated: Date.now() };
       update('courses', prev => [c, ...(prev || [])]);
     }
-    closeForm();
+    formRemovals.current.forEach(k => Files.remove(k));
+    resetFormFiles();
+    setShowForm(false); setEditingId(null);
   };
 
   const deleteCourse = id => {
     if (!confirm('Delete this course and all its data?')) return;
     update('courses', prev => (prev || []).filter(c => c.id !== id));
     update('coursesDeleted', prev => [...(prev || []), { id, deletedAt: Date.now() }]);
+    for (const f of courses.find(c => c.id === id)?.files || []) Files.remove(f.key);
     const cardIds = flashcards.filter(c => c.courseId === id).map(c => c.id);
     if (cardIds.length) {
       update('flashcards', prev => (prev || []).filter(c => c.courseId !== id));
@@ -10325,7 +10393,19 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             <input value={form.instructor||''} onChange={e => setForm(f => ({ ...f, instructor:e.target.value }))} placeholder="Instructor" style={inp}/>
             <input value={form.platform||''} onChange={e => setForm(f => ({ ...f, platform:e.target.value }))} placeholder="Platform (e.g. Udemy)" style={inp}/>
           </div>
-          <input value={form.url||''} onChange={e => setForm(f => ({ ...f, url:e.target.value }))} placeholder="Course URL (optional)" style={inp}/>
+          <div>
+            <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Course material — a link, a PDF, or both</div>
+            <input value={form.url||''} onChange={e => setForm(f => ({ ...f, url:e.target.value }))} placeholder="Course link (optional)" style={inp}/>
+            <div style={{ marginTop:8 }}>
+              <CourseFiles files={form.files || []} viewer={false}
+                onAdd={rec => { formUploads.current.push(rec.key); setForm(f => ({ ...f, files:[...(f.files || []), rec] })); }}
+                onRemove={rec => {
+                  if (formUploads.current.includes(rec.key)) { formUploads.current = formUploads.current.filter(k => k !== rec.key); Files.remove(rec.key); }
+                  else formRemovals.current.push(rec.key);
+                  setForm(f => ({ ...f, files:(f.files || []).filter(x => x.id !== rec.id) }));
+                }}/>
+            </div>
+          </div>
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
             <div>
               <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Start date</div>
@@ -10663,17 +10743,28 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           </div>
         </div>
 
-        {safeTypedUrl(selected.url) && (
-          <div style={{ marginTop:14 }}>
-            <a href={safeTypedUrl(selected.url)} target="_blank" rel="noopener noreferrer"
-              style={{ color:'var(--accent)', fontSize:13, textDecoration:'none', display:'inline-flex', alignItems:'center', gap:5 }}
-              onMouseEnter={e => e.currentTarget.style.textDecoration='underline'}
-              onMouseLeave={e => e.currentTarget.style.textDecoration='none'}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" style={{ width:13, height:13 }}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              Open course link
-            </a>
+        {/* Course materials: link and/or PDFs */}
+        <div style={{ marginTop:24 }}>
+          <div style={{ fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--text-secondary)', textTransform:'uppercase', marginBottom:10 }}>Course material</div>
+          <div className="card" style={{ padding:'12px 14px', display:'flex', flexDirection:'column', gap:10 }}>
+            {safeTypedUrl(selected.url) ? (
+              <a href={safeTypedUrl(selected.url)} target="_blank" rel="noopener noreferrer" className="course-file-row" style={{ textDecoration:'none' }}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" style={{ width:14, height:14, flexShrink:0, color:'var(--accent)' }} aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                <span style={{ flex:1, minWidth:0, fontSize:12.5, fontWeight:600, color:'var(--accent)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>Open course link</span>
+                <span style={{ fontSize:10.5, color:'var(--text-muted)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', maxWidth:'45%' }}>{safeTypedUrl(selected.url).replace(/^https?:\/\//, '')}</span>
+              </a>
+            ) : (
+              <button type="button" className="fc-mini" style={{ alignSelf:'flex-start' }} onClick={() => openEdit(selected)}>+ Add link</button>
+            )}
+            <CourseFiles files={selected.files || []}
+              onAdd={rec => updateCourse(selected.id, { files:[...((courses.find(c => c.id === selected.id) || {}).files || []), rec] })}
+              onRemove={rec => {
+                if (!confirm(`Remove ${rec.name} from this course?`)) return;
+                update('courses', prev => (prev || []).map(c => c.id !== selected.id ? c : { ...c, files:(c.files || []).filter(f => f.id !== rec.id), updated:Date.now() }));
+                Files.remove(rec.key);
+              }}/>
           </div>
-        )}
+        </div>
       </div>
     );
   }
