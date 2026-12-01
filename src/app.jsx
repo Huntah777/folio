@@ -11503,7 +11503,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   );
 
   const stats = [
-    { n:active.length, label:'On the go' },
+    { n:underway.length, label:'Underway' },   /* matches the 'Currently studying' shelf */
     { n:lessonsDone,   label:'Lessons done' },
     { n:dueSoon,       label:'Due this week' },
     { n:revDueNow.courses.reduce((s, x) => s + x.n, 0) + revDueNow.lessons.length, label:'To revise' },
