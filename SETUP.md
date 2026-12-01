@@ -237,4 +237,4 @@ npx wrangler d1 execute folio-db --remote --command "DROP TABLE IF EXISTS study_
 ## After deploying
 
 Bump `CACHE` in `sw.js` whenever static assets change, or clients keep serving
-the old cached copy. Currently `folio-v74`.
+the old cached copy. Currently `folio-v75`.
