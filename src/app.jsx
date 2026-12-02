@@ -2107,13 +2107,42 @@ function Popover({ anchorRef, onClose, children, width = 250, align = 'start', g
   );
 }
 
+/* ── Due-date shortcuts ──
+   Weeks run Monday–Sunday; a "work week" ends on Friday. Shortcuts already in
+   the past are dropped (on a Saturday, "end of this work week" has gone, so
+   the first one offered is next Friday), as are repeats of an earlier date. */
+function duePresets(now = new Date()) {
+  const today = fmtKey(now);
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+  const wk = n => fmtKey(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + n));
+  const day = n => fmtKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n));
+  const monthEnd = m => fmtKey(new Date(now.getFullYear(), now.getMonth() + m + 1, 0));
+  const all = [
+    { label:'Today',                 key:today },
+    { label:'Tomorrow',              key:day(1) },
+    { label:'End of work week',      key:wk(4) },
+    { label:'End of this week',      key:wk(6) },
+    { label:'End of next work week', key:wk(11) },
+    { label:'End of next week',      key:wk(13) },
+    { label:'In 2 work weeks',       key:wk(18) },
+    { label:'End of month',          key:monthEnd(0) },
+    { label:'End of next month',     key:monthEnd(1) },
+  ];
+  const seen = new Set();
+  return all.filter(p => {
+    if (p.key < today || (p.key === today && p.label !== 'Today') || seen.has(p.key)) return false;
+    seen.add(p.key); return true;
+  });
+}
+const shortDay = k => parseKey(k).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
+
 /* ── DateField ─────────────────────────────────────────────────────────────
    Replaces <input type="date">. The native control renders as whatever the OS
    decides — a grey dd/mm/yyyy stub on desktop Chrome with a picker that owes
    nothing to the rest of the app — so it was the one control on the page that
    always looked borrowed. This one shows the date the way the task rows do
    ("Today", "Tomorrow", "Mon 24 Aug") and opens the app's own calendar.    */
-function DateField({ value, onChange, placeholder = 'Add date', allowClear = true, tone }) {
+function DateField({ value, onChange, placeholder = 'Add date', allowClear = true, tone, presets }) {
   const btnRef = useRef(null);
   const [open, setOpen] = useState(false);
   const overdue = value && value < todayKey();
@@ -2127,8 +2156,8 @@ function DateField({ value, onChange, placeholder = 'Add date', allowClear = tru
         {value ? friendlyDate(value) : placeholder}
       </button>
       {open && (
-        <Popover anchorRef={btnRef} onClose={() => setOpen(false)} width={252}>
-          <CalendarPanel value={value} allowClear={allowClear}
+        <Popover anchorRef={btnRef} onClose={() => setOpen(false)} width={presets === 'due' ? 300 : 252}>
+          <CalendarPanel value={value} allowClear={allowClear} presets={presets}
             onPick={k => { onChange(k); setOpen(false); }}
             onClear={() => { onChange(''); setOpen(false); }}/>
         </Popover>
@@ -2139,7 +2168,7 @@ function DateField({ value, onChange, placeholder = 'Add date', allowClear = tru
 
 /* The calendar grid itself, shared by DateField and the notes date filter, so
    picking a date looks the same everywhere it happens. */
-function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel = 'Clear' }) {
+function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel = 'Clear', presets }) {
   const init = value ? parseKey(value) : new Date();
   const [view, setView] = useState(new Date(init.getFullYear(), init.getMonth(), 1));
   const yr = view.getFullYear(), mo = view.getMonth();
@@ -2155,6 +2184,16 @@ function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel =
     <div>
       {/* Shortcuts first: most dates you set are one of these three, and
           reaching them through the grid is three interactions instead of one. */}
+      {presets === 'due' ? (
+        <div className="due-presets" role="group" aria-label="Quick due dates">
+          {duePresets().map(p => (
+            <button key={p.label} type="button" onClick={() => onPick(p.key)} aria-pressed={value === p.key}
+              className={`due-preset${value === p.key ? ' on' : ''}`} title={shortDay(p.key)}>
+              <span>{p.label}</span><span className="due-preset-date">{shortDay(p.key)}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
       <div style={{display:'flex',gap:5,marginBottom:8}}>
         {[['Today',0],['Tomorrow',1],['Next week',7]].map(([label,d])=>(
           <button key={label} type="button" onClick={()=>onPick(shift(d))} className="pill"
@@ -2162,6 +2201,7 @@ function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel =
                     ...(value===shift(d)?{background:'var(--accent)',color:'#fff'}:{})}}>{label}</button>
         ))}
       </div>
+      )}
 
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
         <button type="button" onClick={()=>setView(new Date(yr,mo-1,1))} style={navBtn} aria-label="Previous month">‹</button>
@@ -4140,7 +4180,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
           <select value={newPrio} onChange={e=>setNewPrio(e.target.value)} style={{background:'var(--fill)',border:'1px solid var(--hairline)',borderRadius:'var(--r-pill)',color:PRIO[newPrio],fontSize:12,fontWeight:600,padding:'6px 10px',cursor:'pointer',outline:'none',fontFamily:'Manrope,sans-serif'}}>
             {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
           </select>
-          <DateField value={newDue} onChange={setNewDue} placeholder="Due date"/>
+          <DateField value={newDue} onChange={setNewDue} placeholder="Due date" presets="due"/>
           <button className="btn-primary" type="submit" style={{padding:'7px 18px',fontSize:13,flexShrink:0}}>Add</button>
           {(newTitle||newDue)&&(
             <button type="button" onClick={cancelAdd} className="btn-ghost" style={{padding:'7px 14px',fontSize:13,flexShrink:0}}>Cancel</button>
@@ -4185,7 +4225,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                       style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:PRIO[editing.priority],fontSize:12,padding:'3px 7px'}}>
                       {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
                     </select>
-                    <DateField value={editing.due} onChange={d=>setEditing({...editing,due:d})} placeholder="Due date"/>
+                    <DateField value={editing.due} onChange={d=>setEditing({...editing,due:d})} placeholder="Due date" presets="due"/>
                     <input type="number" min="1" value={editing.timeBlock} onChange={e=>setEditing({...editing,timeBlock:e.target.value})}
                       placeholder="cap (min)" title="Time cap: max total minutes allowed on this task"
                       style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:78}}/>
