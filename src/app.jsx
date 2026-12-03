@@ -931,7 +931,7 @@ function mergeTagTombstones(a, b, now = Date.now()) {
 function liveTagList(tags, tombs, s) {
   if (!tombs.length) return tags;
   const used = new Set();
-  for (const key of ['notes', 'tasks', 'journal']) for (const it of s[key] || []) for (const t of it.tags || []) used.add(t);
+  for (const key of ['notes', 'tasks', 'journal', 'worklog']) for (const it of s[key] || []) for (const t of it.tags || []) used.add(t);
   const dead = new Set(tombs.map(t => t.tag));
   return tags.filter(t => !dead.has(t) || used.has(t));
 }
@@ -945,7 +945,7 @@ const normTag = raw => {
    copies that haven't seen the change, without reshuffling "recently edited". */
 function retagEverywhere(state, update, from, to) {
   const swap = tags => [...new Set((tags || []).flatMap(t => t === from ? (to ? [to] : []) : [t]))];
-  ['notes', 'tasks', 'journal'].forEach(key => update(key, prev => (prev || []).map(it =>
+  ['notes', 'tasks', 'journal', 'worklog'].forEach(key => update(key, prev => (prev || []).map(it =>
     (it.tags || []).includes(from) ? { ...it, tags:swap(it.tags), updated:(Number(it.updated) || 0) + 1 } : it)));
   update('tags', prev => swap(prev));
   update('tagsDeleted', prev => [
@@ -956,7 +956,7 @@ function retagEverywhere(state, update, from, to) {
 }
 
 /* Collections that carry soft-delete tombstones — see mergeById above. */
-const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses','flashcards'];
+const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses','flashcards','worklog'];
 
 /* Restoring a full-state backup (Admin → Data → Import) is a deliberate
    "make the app look like this snapshot" action, unlike a routine sync merge
@@ -1089,7 +1089,7 @@ const LegacyBannerPrefs = {
 /* Name used in greetings — synced via state.profile so it follows you between devices. */
 const DEFAULT_PROFILE_NAME = 'Abdul-Malik';
 const profileName = state => (state?.profile?.name ?? DEFAULT_PROFILE_NAME).trim();
-const SECTION_LABELS = { today:'Today', notes:'Notes', journal:'Journal', tasks:'Tasks', calendar:'Calendar', tags:'Tags', folders:'Folders', student:'Student', admin:'Admin' };
+const SECTION_LABELS = { today:'Today', notes:'Notes', journal:'Journal', work:'Work log', tasks:'Tasks', calendar:'Calendar', tags:'Tags', folders:'Folders', student:'Student', admin:'Admin' };
 const BANNER_GRADIENTS = [
   'linear-gradient(135deg,#667eea,#764ba2)',
   'linear-gradient(135deg,#f093fb,#f5576c)',
@@ -1133,6 +1133,9 @@ const SEED = () => ({
      instead of overwriting a whole course edited on another. */
   flashcards: [],
   flashcardsDeleted: [],
+  /* work log — one entry per day, see WorkLogView */
+  worklog: [],
+  worklogDeleted: [],
   /* `timezone` is the IANA zone the cron Worker builds notification times in —
      a Worker has no implicit local timezone, so without this every reminder
      would land at the UTC-equivalent time. Set automatically from the browser
@@ -1330,6 +1333,7 @@ const Ic = {
   today:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="14" x2="8.01" y2="14" strokeWidth="3"/><line x1="12" y1="14" x2="12.01" y2="14" strokeWidth="3"/></svg>,
   notes:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>,
   journal: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M2 4.5A2.5 2.5 0 0 1 4.5 2H12v20H4.5A2.5 2.5 0 0 1 2 19.5v-15Z"/><path d="M22 4.5A2.5 2.5 0 0 0 19.5 2H12v20h7.5a2.5 2.5 0 0 0 2.5-2.5v-15Z"/></svg>,
+  work: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="7" width="19" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7"/><path d="M2.5 12.5h19"/></svg>,
   edit:    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>,
   tasks:   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
   cal:     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
@@ -4047,7 +4051,8 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     update('ui', { ...state.ui, filterTag:'' });
   }, [state.ui.filterTag]);
 
-  const toggleTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
+  /* completedAt: when it was ticked, for the Work log's "tasks you ticked off" */
+  const toggleTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
   const toggleSub = (tid,sid) => update('tasks', state.tasks.map(t=>t.id===tid?{...t,subtasks:t.subtasks.map(s=>s.id===sid?{...s,done:!s.done}:s),updated:Date.now()}:t));
   const delTask = id => {
     update('tasks', state.tasks.filter(t=>t.id!==id));
@@ -5283,7 +5288,7 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
   const revNow = revisionDue(state);
   const revisionToday = revNow.courses.length + revNow.lessons.length + plannedLessons(state, today).length > 0;
 
-  const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,updated:Date.now()}:t));
+  const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
   const go = (view, extra) => update('ui', { ...state.ui, view, ...extra });
   const openNote = id => go('notes', { noteId:id });
@@ -6149,6 +6154,265 @@ function MoodPicker({ value, onChange }) {
   );
 }
 
+/* ── Work log ──
+   A daily log just for work, separate from the personal Journal: one entry
+   per day with what got done, what happened, who said what, decisions,
+   blockers and follow-ups (which can become real tasks). Synced as its own
+   collection `worklog` (+ worklogDeleted tombstones), merged per entry.
+
+   entry: { id, date, done:[{id,text,taskId?}], happened, convos:[{id,who,said}],
+            decisions, blockers, followups:[{id,text,taskId?}], tags, created, updated } */
+const WORK_LIST_FIELDS = ['done', 'convos', 'followups'];
+const workEntryEmpty = e => !e || (!(e.done || []).length && !(e.convos || []).length && !(e.followups || []).length
+  && !(e.happened || '').trim() && !(e.decisions || '').trim() && !(e.blockers || '').trim() && !(e.tags || []).length);
+/* Tasks finished on a day: completedAt when we have it; older tasks only have
+   `updated`, which is the best guess for when they were ticked. */
+const tasksDoneOn = (tasks, key) => (tasks || []).filter(t => t.done && !t.archived && fmtKey(new Date(t.completedAt || t.updated || 0)) === key);
+const workSnippet = e => [
+  ...(e.done || []).map(x => x.text), e.happened, ...(e.convos || []).map(c => `${c.who}: ${c.said}`), e.decisions, e.blockers,
+].filter(Boolean).join(' · ');
+
+/* Personal | Work switch at the top of both views (the phone tab bar has no
+   room for another tab). */
+function JournalSwitch({ state, update, current }) {
+  return (
+    <div className="journal-switch" role="tablist" aria-label="Journal">
+      {[['journal', 'Personal'], ['work', 'Work']].map(([v, label]) => (
+        <button key={v} type="button" role="tab" aria-selected={current === v} className={current === v ? 'on' : undefined}
+          onClick={() => current !== v && update('ui', { ...state.ui, view:v })}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+/* A list of short items (done / follow-ups) with an add box. */
+function WorkList({ items, onChange, placeholder, renderExtra, addLabel = 'Add' }) {
+  const [text, setText] = useState('');
+  const add = raw => {
+    const lines = String(raw).split(/\r?\n/).map(s => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+    if (!lines.length) return;
+    onChange([...(items || []), ...lines.map(t => ({ id:uid(), text:t }))]);
+    setText('');
+  };
+  return (
+    <div className="work-list">
+      {(items || []).map(it => (
+        <div key={it.id} className="work-item">
+          <span className="work-bullet" aria-hidden="true"/>
+          <input value={it.text} aria-label="Item" onChange={e => onChange(items.map(x => x.id === it.id ? { ...x, text:e.target.value } : x))}
+            onBlur={e => { if (!e.target.value.trim()) onChange(items.filter(x => x.id !== it.id)); }}/>
+          {renderExtra?.(it)}
+          <button type="button" className="work-x" aria-label={`Remove ${it.text}`} onClick={() => onChange(items.filter(x => x.id !== it.id))}>×</button>
+        </div>
+      ))}
+      <div className="work-add">
+        <input value={text} placeholder={placeholder} aria-label={placeholder}
+          onChange={e => setText(e.target.value)}
+          onPaste={e => { const t = e.clipboardData?.getData('text') || ''; if (/\n/.test(t.trim())) { e.preventDefault(); add(t); } }}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(text); } }}/>
+        <button type="button" className="fc-mini" onClick={() => add(text)} disabled={!text.trim()}>{addLabel}</button>
+      </div>
+    </div>
+  );
+}
+
+function WorkLogView({ state, update, isMobile }) {
+  const entries = state.worklog || [];
+  const today = todayKey();
+  const [date, setDate]     = useState(today);
+  const [query, setQuery]   = useState('');
+  const [tagFilter, setTag] = useState('');
+  const [who, setWho]       = useState('');
+  const [said, setSaid]     = useState('');
+  const entry = entries.find(e => e.date === date) || null;
+  const allTags = [...new Set([...(state.tags || []), ...entries.flatMap(e => e.tags || [])])];
+
+  /* Edits create the day's entry on first change; a day emptied out again is removed. */
+  const patch = p => update('worklog', prev => {
+    const list = prev || [];
+    const cur = list.find(e => e.date === date);
+    const now = Date.now();
+    if (!cur) return [{ id:uid() + uid(), date, done:[], happened:'', convos:[], decisions:'', blockers:'', followups:[], tags:[], created:now, updated:now, ...p }, ...list];
+    return list.map(e => e === cur ? { ...e, ...p, updated:now } : e);
+  });
+  const set = key => val => patch({ [key]:val });
+  const shiftDay = n => { const d = parseKey(date); d.setDate(d.getDate() + n); setDate(fmtKey(d)); };
+
+  const doneToday = tasksDoneOn(state.tasks, date);
+  const alreadyIn = new Set((entry?.done || []).map(d => d.taskId).filter(Boolean));
+  const pullable = doneToday.filter(t => !alreadyIn.has(t.id));
+  const pullTasks = () => set('done')([...(entry?.done || []), ...pullable.map(t => ({ id:uid(), text:t.title, taskId:t.id }))]);
+  const meetings = (state.meetings || []).filter(m => occursOnDay(m, parseKey(date))).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const addConvo = () => {
+    if (!who.trim() && !said.trim()) return;
+    set('convos')([...(entry?.convos || []), { id:uid(), who:who.trim(), said:said.trim() }]);
+    setWho(''); setSaid('');
+  };
+  const makeTask = it => {
+    const t = { id:uid(), title:it.text, done:false, priority:'medium', due:'', tags:['#work'], subtasks:[], created:Date.now(), updated:Date.now() };
+    update('tasks', prev => [t, ...(prev || [])]);
+    if (!(state.tags || []).includes('#work')) update('tags', prev => [...(prev || []), '#work']);
+    set('followups')((entry?.followups || []).map(x => x.id === it.id ? { ...x, taskId:t.id } : x));
+  };
+
+  /* history */
+  const q = query.trim().toLowerCase();
+  const past = entries.filter(e => !workEntryEmpty(e))
+    .filter(e => !tagFilter || (e.tags || []).includes(tagFilter))
+    .filter(e => !q || workSnippet(e).toLowerCase().includes(q) || (e.tags || []).some(t => t.toLowerCase().includes(q)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const usedTags = [...new Set(entries.flatMap(e => e.tags || []))];
+  const weekStart = (() => { const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return fmtKey(d); })();
+  const thisWeek = entries.filter(e => e.date >= weekStart && e.date <= today && !workEntryEmpty(e));
+  const stats = [
+    { n:thisWeek.length, label:'Days logged this week' },
+    { n:thisWeek.reduce((s, e) => s + (e.done || []).length, 0), label:'Things done this week' },
+    { n:entries.reduce((s, e) => s + (e.followups || []).filter(f => !f.taskId).length, 0), label:'Open follow-ups' },
+  ];
+  const dayLabel = date === today ? 'Today' : date === fmtKey(new Date(Date.now() - 864e5)) ? 'Yesterday'
+    : parseKey(date).toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long' });
+  const area = { width:'100%', boxSizing:'border-box', background:'var(--bg-surface-2)', border:'1px solid var(--border)', borderRadius:10, color:'var(--text-primary)', fontFamily:'Manrope,sans-serif', fontSize:14, lineHeight:1.55, padding:'9px 12px', outline:'none', resize:'vertical' };
+
+  const section = (title, hint, body) => (
+    <div className="work-section">
+      <div className="work-section-head"><span>{title}</span>{hint && <span className="work-hint">{hint}</span>}</div>
+      {body}
+    </div>
+  );
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{ flex:1, overflowY:'auto', overflowX:'hidden', padding:isMobile ? '20px 16px' : '32px 36px' }}>
+      <div style={{ maxWidth:980, margin:'0 auto' }}>
+        <JournalSwitch state={state} update={update} current="work"/>
+        <CafeHero isMobile={isMobile}
+          eyebrow={(() => { const n = entries.filter(e => !workEntryEmpty(e)).length; return <>{n} day{n !== 1 ? 's' : ''} logged</>; })()}
+          title="Work log"
+          subtitle="What you did, what happened, what was said."
+          actions={<AmbienceButton/>}/>
+
+        <div className="cafe-stats-row" style={{ gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))' }}>
+          {stats.map(s => (
+            <div key={s.label} className="card cafe-stat">
+              <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:'var(--text-primary)', lineHeight:1.1 }}>{s.n}</span>
+              <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{s.label}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="card work-day">
+          <div className="work-day-head">
+            <button type="button" className="fc-mini" aria-label="Previous day" onClick={() => shiftDay(-1)}>‹</button>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontFamily:'Fraunces,serif', fontSize:20, fontWeight:600, color:'var(--text-primary)' }}>{dayLabel}</div>
+              {entry?.updated && <div style={{ fontSize:11, color:'var(--text-muted)' }}>Saved · {new Date(entry.updated).toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit' })}</div>}
+            </div>
+            <DateField value={date} onChange={k => k && setDate(k)} allowClear={false}/>
+            {date !== today && <button type="button" className="fc-mini" onClick={() => setDate(today)}>Today</button>}
+            <button type="button" className="fc-mini" aria-label="Next day" onClick={() => shiftDay(1)} disabled={date >= today}>›</button>
+          </div>
+
+          {section('Done', pullable.length ? null : (doneToday.length ? 'Tasks ticked off are in' : null), <>
+            {pullable.length > 0 && (
+              <button type="button" className="work-pull" onClick={pullTasks}>
+                + Add {pullable.length} task{pullable.length !== 1 ? 's' : ''} you ticked off {date === today ? 'today' : 'that day'}
+                <span>{pullable.slice(0, 3).map(t => t.title).join(' · ')}{pullable.length > 3 ? ' …' : ''}</span>
+              </button>
+            )}
+            <WorkList items={entry?.done} onChange={set('done')} placeholder="Something you did — or paste a list"/>
+          </>)}
+
+          {section('What happened', null,
+            <textarea aria-label="What happened" rows={3} style={area} value={entry?.happened || ''} onChange={e => set('happened')(e.target.value)}
+              placeholder="How the day went, what came up, anything worth remembering."/>)}
+
+          {section('Conversations', 'Who said what', <>
+            {meetings.length > 0 && (
+              <div className="work-meetings">
+                <span className="work-hint">Meetings {date === today ? 'today' : 'that day'}:</span>
+                {meetings.map(m => (
+                  <button key={m.id} type="button" className="fc-mini" onClick={() => { setWho(m.title + (m.attendees ? ` (${m.attendees})` : '')); }}>
+                    {m.time} {m.title}
+                  </button>
+                ))}
+              </div>
+            )}
+            {(entry?.convos || []).map(c => (
+              <div key={c.id} className="work-convo">
+                <input value={c.who} aria-label="Who" placeholder="Who" onChange={e => set('convos')(entry.convos.map(x => x.id === c.id ? { ...x, who:e.target.value } : x))}/>
+                <textarea value={c.said} aria-label="What was said" placeholder="What was said" rows={Math.min(6, Math.max(1, (c.said || '').split('\n').length))}
+                  onChange={e => set('convos')(entry.convos.map(x => x.id === c.id ? { ...x, said:e.target.value } : x))}/>
+                <button type="button" className="work-x" aria-label="Remove conversation" onClick={() => set('convos')(entry.convos.filter(x => x.id !== c.id))}>×</button>
+              </div>
+            ))}
+            <div className="work-convo new">
+              <input value={who} aria-label="New conversation: who" placeholder="Who (person, meeting)" onChange={e => setWho(e.target.value)}/>
+              <textarea value={said} aria-label="New conversation: what was said" placeholder="What was said" rows={1}
+                onChange={e => setSaid(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addConvo(); } }}/>
+              <button type="button" className="fc-mini" onClick={addConvo} disabled={!who.trim() && !said.trim()}>Add</button>
+            </div>
+          </>)}
+
+          <div className="work-two">
+            {section('Decisions', null,
+              <textarea aria-label="Decisions" rows={2} style={area} value={entry?.decisions || ''} onChange={e => set('decisions')(e.target.value)} placeholder="What was agreed or decided."/>)}
+            {section('Blockers', null,
+              <textarea aria-label="Blockers" rows={2} style={area} value={entry?.blockers || ''} onChange={e => set('blockers')(e.target.value)} placeholder="What's in the way."/>)}
+          </div>
+
+          {section('Follow-ups', 'Turn any into a task', (
+            <WorkList items={entry?.followups} onChange={set('followups')} placeholder="Something to follow up on"
+              renderExtra={it => it.taskId
+                ? <span className="work-task-made">In Tasks ✓</span>
+                : <button type="button" className="fc-mini" onClick={() => makeTask(it)} disabled={!it.text.trim()}>Make task</button>}/>
+          ))}
+
+          {section('Tags', null, <JournalEntryTags tags={entry?.tags || []} onChange={set('tags')} allTags={allTags}/>)}
+        </div>
+
+        <ShelfLabel action={past.length ? <span style={{ fontSize:11, opacity:.75 }}>{past.length} day{past.length !== 1 ? 's' : ''}</span> : null}>Earlier days</ShelfLabel>
+        <div className="card" style={{ padding:'12px 14px', marginBottom:14, display:'flex', flexDirection:'column', gap:10 }}>
+          <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search the work log…" aria-label="Search the work log" className="lesson-search" style={{ marginBottom:0 }}/>
+          {usedTags.length > 0 && (
+            <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+              <button type="button" className={`pill${!tagFilter ? ' active' : ''}`} onClick={() => setTag('')}>All</button>
+              {usedTags.map(t => (
+                <button key={t} type="button" className="pill" style={{ color:tagColor(t), ...(tagFilter === t ? { background:`${tagColor(t)}22` } : {}) }} onClick={() => setTag(tagFilter === t ? '' : t)}>{t}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        {past.length === 0 ? (
+          <div className="card" style={{ padding:'20px', fontSize:13, color:'var(--text-secondary)', marginBottom:30 }}>
+            {entries.some(e => !workEntryEmpty(e)) ? 'Nothing matches.' : 'Your logged days will show here.'}
+          </div>
+        ) : (
+          <div className="work-history">
+            {past.map(e => (
+              <button key={e.id} type="button" className={`card work-past${e.date === date ? ' sel' : ''}`} onClick={() => { setDate(e.date); try { document.querySelector('.work-day')?.scrollIntoView({ behavior:'smooth', block:'start' }); } catch {} }}>
+                <div style={{ display:'flex', justifyContent:'space-between', gap:8, alignItems:'baseline' }}>
+                  <span style={{ fontFamily:'Fraunces,serif', fontWeight:600, fontSize:15, color:'var(--text-primary)' }}>
+                    {parseKey(e.date).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', year:e.date.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined })}
+                  </span>
+                  <span style={{ fontSize:11, color:'var(--text-secondary)', whiteSpace:'nowrap' }}>
+                    {(e.done || []).length} done{(e.convos || []).length ? ` · ${e.convos.length} convo${e.convos.length !== 1 ? 's' : ''}` : ''}
+                  </span>
+                </div>
+                <div className="work-past-text">{workSnippet(e) || '—'}</div>
+                {(e.tags || []).length > 0 && (
+                  <div style={{ display:'flex', gap:4, flexWrap:'wrap', marginTop:6 }}>
+                    {e.tags.map(t => <span key={t} className="tag" style={{ background:`${tagColor(t)}18`, color:tagColor(t) }}>{t}</span>)}
+                  </div>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function JournalView({ state, update, isMobile }) {
   const entries = state.journal || [];
   const [composerText, setComposerText]   = useState('');
@@ -6265,6 +6529,7 @@ function JournalView({ state, update, isMobile }) {
   return (
     <div className="scrollbar cafe-scroll" style={{flex:1,overflowY:'auto',overflowX:'hidden',padding:isMobile?'20px 16px':'32px 36px'}}>
       <div style={{maxWidth:900,margin:'0 auto'}}>
+      <JournalSwitch state={state} update={update} current="journal"/>
       <CafeHero isMobile={isMobile}
         eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>{entries.length} {entries.length===1?'entry':'entries'}{streak?` · ${streak}-day streak`:''}</span></>}
         title="Journal"
@@ -6596,6 +6861,7 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
     {id:'today',    label:'Today',    icon:Ic.today},
     {id:'notes',    label:'Notes',    icon:Ic.notes},
     {id:'journal',  label:'Journal',  icon:Ic.journal},
+    {id:'work',     label:'Work log', icon:Ic.work},
     {id:'tasks',    label:'Tasks',    icon:Ic.tasks},
     {id:'calendar', label:'Calendar', icon:Ic.cal},
     {id:'tags',     label:'Tags',     icon:Ic.tags},
@@ -6973,7 +7239,7 @@ function MobileNav({ state, update, syncStatus }) {
         {id:'folders', label:'Folder', icon:Ic.folders},
         {id:'student', label:'Student',icon:Ic.student},
       ].map(({id,label,icon})=>(
-        <button key={id} onClick={()=>nav(id)} style={navBtnStyle(view===id)}>
+        <button key={id} onClick={()=>nav(id)} style={navBtnStyle(view===id||(id==='journal'&&view==='work'))}>
           <span style={{width:20,height:20,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
           {label}
           {id==='tasks'&&pending>0&&(
@@ -12620,7 +12886,7 @@ function App() {
   }, [fullView, state?.ui?.view, state?.ui?.noteId, state?.notes, isMobile]);
 
   /* Respect ?view= from manifest shortcuts */
-  const VALID_VIEWS = ['today','notes','journal','tasks','calendar','tags','folders','admin','ink'];
+  const VALID_VIEWS = ['today','notes','journal','work','tasks','calendar','tags','folders','admin','ink'];
   const urlView = new URLSearchParams(location.search).get('view');
   const startView = VALID_VIEWS.includes(urlView) ? urlView : null;
 
@@ -12934,7 +13200,7 @@ function App() {
     </div>
   );
 
-  const views = { today:TodayView, notes:NotesView, journal:JournalView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView, ink:InkLabView };
+  const views = { today:TodayView, notes:NotesView, journal:JournalView, work:WorkLogView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView, ink:InkLabView };
   const View  = views[state.ui.view] || TodayView;
   const section = views[state.ui.view] ? state.ui.view : 'today';
   /* The café frame (scene + Ambience) wraps every page in the Study Café theme,

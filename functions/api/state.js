@@ -27,7 +27,7 @@ const TOMBSTONE_TTL_MS   = 90 * 24 * 60 * 60 * 1000; /* 90 days */
    the same set with mergeById). A collection missing here falls through to the
    catch-all in mergeState, which swaps the whole array — so one stale device's
    save would silently drop items other devices added, and resurrect deletions. */
-const TOMBSTONED = ['notes', 'tasks', 'meetings', 'journal', 'courses', 'flashcards'];
+const TOMBSTONED = ['notes', 'tasks', 'meetings', 'journal', 'courses', 'flashcards', 'worklog'];
 
 const json = (data, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(data), {
@@ -162,7 +162,7 @@ function mergeTagTombstones(a, b, now) {
 function liveTagList(tags, tombs, s) {
   if (!tombs.length) return tags;
   const used = new Set();
-  for (const key of ['notes', 'tasks', 'journal']) for (const it of s[key] || []) for (const t of it.tags || []) used.add(t);
+  for (const key of ['notes', 'tasks', 'journal', 'worklog']) for (const it of s[key] || []) for (const t of it.tags || []) used.add(t);
   const dead = new Set(tombs.map(t => t.tag));
   return tags.filter(t => !dead.has(t) || used.has(t));
 }
