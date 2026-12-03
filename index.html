@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=a5ed5a5183"></script>
+<script src="/boot.js?v=760ccadd80"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=a5ed5a5183"></script>
+<script src="/tw-config.js?v=760ccadd80"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -521,6 +521,9 @@ button.tick.on{background:var(--accent)}
 .due-preset:hover{border-color:var(--accent)}
 .due-preset.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .due-preset-date{font-size:10.5px;font-weight:500;opacity:.7}
+.tag-suggest{position:fixed;z-index:400;min-width:160px;max-width:260px;max-height:260px;overflow:auto;background:var(--modal-bg);border:1px solid var(--glass-border);border-radius:10px;padding:4px;box-shadow:var(--shadow-3)}
+.tag-suggest-item{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:6px;cursor:pointer;font-size:12.5px;color:var(--text-primary)}
+.tag-suggest-item:hover{background:var(--fill-hover,var(--border))}
 .fc-row{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:var(--fill);margin-bottom:6px}
 .fc-mini{background:none;border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;cursor:pointer;flex-shrink:0}
 .fc-lesson-btn{background:var(--fill);border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:10.5px;font-weight:600;padding:2px 8px;cursor:pointer;flex-shrink:0;white-space:nowrap}
@@ -633,7 +636,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/prism-csharp.min.js"></script>
 <script src="/vendor/ts-fsrs.umd.js"></script>
 
-<script src="/app.js?v=a5ed5a5183"></script>
+<script src="/app.js?v=760ccadd80"></script>
 
 </body>
 </html>

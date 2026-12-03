@@ -2107,6 +2107,44 @@ function Popover({ anchorRef, onClose, children, width = 250, align = 'start', g
   );
 }
 
+/* ── Tag suggestions under a tag box ──
+   Drawn in a portal at fixed position, next to the box. Inside the card it
+   belonged to, any later card (the Journal's filter card, a note's toolbar)
+   painted over it — glass cards each start their own stacking layer, so no
+   z-index on the list could win. Flips above the box when there's no room. */
+function TagSuggest({ anchorRef, tags, onPick }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const a = anchorRef.current?.getBoundingClientRect();
+      if (!a) return;
+      const h = ref.current?.offsetHeight || 200, vh = window.innerHeight, vw = window.innerWidth, m = 8;
+      const below = a.bottom + 4;
+      const top = below + h > vh - m && a.top - 4 - h > m ? a.top - 4 - h : below;
+      setPos({ left:Math.max(m, Math.min(a.left, vw - 180 - m)), top });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [anchorRef, tags.length]);
+  if (!tags.length) return null;
+  return ReactDOM.createPortal(
+    <div ref={ref} className="tag-suggest" role="listbox" aria-label="Tag suggestions"
+      style={{ left:pos?.left ?? -9999, top:pos?.top ?? -9999, visibility:pos ? 'visible' : 'hidden' }}>
+      {tags.map(t => (
+        <div key={t} role="option" aria-selected="false" className="tag-suggest-item"
+          onMouseDown={e => { e.preventDefault(); onPick(t); }}>
+          <span style={{ width:7, height:7, borderRadius:99, background:tagColor(t), flexShrink:0, display:'inline-block' }}/>
+          <span>{t}</span>
+        </div>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
 /* ── Due-date shortcuts ──
    Weeks run Monday–Sunday; a "work week" ends on Friday. Shortcuts already in
    the past are dropped (on a Saturday, "end of this work week" has gone, so
@@ -2648,6 +2686,7 @@ function NoteEditor({ note, state, update, isMobile }) {
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [tagInput, setTagInput] = useState('');
   const [tagFocused, setTagFocused] = useState(false);
+  const noteTagRef = useRef(null);
   const [showLinkSearch, setShowLinkSearch] = useState(false);
   const [linkQuery, setLinkQuery] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -3098,7 +3137,7 @@ function NoteEditor({ note, state, update, isMobile }) {
             return (
               <div style={{position:'relative'}}>
                 <form onSubmit={e=>{e.preventDefault();addTag(tagInput);setTagInput('');setShowTagPicker(false);setTagFocused(false);}} style={{display:'flex',gap:4}}>
-                  <input autoFocus value={tagInput}
+                  <input ref={noteTagRef} autoFocus value={tagInput} aria-label="Add a tag"
                     onChange={e=>setTagInput(e.target.value)}
                     onFocus={()=>setTagFocused(true)}
                     onBlur={()=>setTimeout(()=>setTagFocused(false),150)}
@@ -3108,17 +3147,7 @@ function NoteEditor({ note, state, update, isMobile }) {
                   <button type="button" onClick={()=>{setShowTagPicker(false);setTagInput('');}} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:15,lineHeight:1}}>×</button>
                 </form>
                 {tagFocused && suggestions.length>0 && (
-                  <div style={{position:'absolute',top:'100%',left:0,marginTop:4,background:'var(--modal-bg)',border:'1px solid var(--glass-border)',borderRadius:8,padding:'4px',zIndex:20,minWidth:140,boxShadow:'var(--shadow-3)'}}>
-                    {suggestions.map(t=>(
-                      <div key={t} onMouseDown={()=>{addTag(t);setTagInput('');setShowTagPicker(false);}}
-                        style={{display:'flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:5,cursor:'pointer',transition:'background 100ms'}}
-                        onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
-                        onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
-                        <span style={{width:7,height:7,borderRadius:99,background:tagColor(t),flexShrink:0,display:'inline-block'}}/>
-                        <span style={{fontSize:12,color:'var(--text-tertiary)'}}>{t}</span>
-                      </div>
-                    ))}
-                  </div>
+                  <TagSuggest anchorRef={noteTagRef} tags={suggestions} onPick={t=>{addTag(t);setTagInput('');setShowTagPicker(false);}}/>
                 )}
               </div>
             );
@@ -6020,6 +6049,7 @@ function TagsView({ state, update, isMobile }) {
 function JournalEntryTags({ tags, onChange, allTags=[] }) {
   const [input, setInput]     = useState('');
   const [focused, setFocused] = useState(false);
+  const boxRef = useRef(null);
   const add = raw => {
     const clean = (raw ?? input).trim().replace(/^#*/,'#');
     if (clean.length > 1 && !tags.includes(clean)) onChange([...tags, clean]);
@@ -6037,25 +6067,13 @@ function JournalEntryTags({ tags, onChange, allTags=[] }) {
         </span>
       ))}
       <div style={{position:'relative'}}>
-        <input value={input} onChange={e=>setInput(e.target.value)}
+        <input ref={boxRef} value={input} onChange={e=>setInput(e.target.value)} aria-label="Add a tag"
           onFocus={()=>setFocused(true)}
           onBlur={()=>setTimeout(()=>setFocused(false),150)}
           onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}}
           placeholder="#tag"
           style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'2px 8px',color:'var(--text-primary)',fontSize:12,width:80,outline:'none'}}/>
-        {focused && suggestions.length>0 && (
-          <div style={{position:'absolute',top:'100%',left:0,marginTop:4,background:'var(--modal-bg)',border:'1px solid var(--glass-border)',borderRadius:8,padding:'4px',zIndex:20,minWidth:140,boxShadow:'var(--shadow-3)'}}>
-            {suggestions.map(t=>(
-              <div key={t} onMouseDown={()=>add(t)}
-                style={{display:'flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:5,cursor:'pointer',transition:'background 100ms'}}
-                onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
-                onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
-                <span style={{width:7,height:7,borderRadius:99,background:tagColor(t),flexShrink:0,display:'inline-block'}}/>
-                <span style={{fontSize:12,color:'var(--text-tertiary)'}}>{t}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        {focused && suggestions.length>0 && <TagSuggest anchorRef={boxRef} tags={suggestions} onPick={t=>add(t)}/>}
       </div>
     </div>
   );
