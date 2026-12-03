@@ -4734,7 +4734,40 @@ function CalendarView({ state, update, isMobile }) {
       title:m.title, time:m.time, duration:m.duration, attendees:m.attendees||'',
       recurrence:m.recurrence||'none', recurrenceDays:m.recurrenceDays||[],
       recurrenceEnd:m.recurrenceEnd||'',
+      day: m.exceptionDate || ((m.recurrence && m.recurrence !== 'none') ? selDate : m.date),
     });
+  };
+
+  /* Move a meeting to another day. `fromKey` is the day it was picked up on.
+     - one-off meeting / single edited occurrence: its date changes
+     - one occurrence of a series: becomes its own entry on the new day and the
+       series skips the old day (same mechanism as editing one occurrence)
+     - a whole series: every date shifts by the same number of days (weekly
+       weekdays shift with it), so "every Monday" moved by +2 is "every Wednesday" */
+  const shiftKey = (k, n) => { const d = parseKey(k); d.setDate(d.getDate() + n); return fmtKey(d); };
+  const movedMeetings = (list, m, fromKey, toKey, scope, extra = {}) => {
+    const now = Date.now();
+    const recurring = m.recurrence && m.recurrence !== 'none' && !m.exceptionDate;
+    if (m.exceptionDate) return list.map(x => x.id === m.id ? { ...x, ...extra, exceptionDate:toKey, date:toKey, updated:now } : x);
+    if (!recurring) return list.map(x => x.id === m.id ? { ...x, ...extra, date:toKey, updated:now } : x);
+    if (scope === 'one') {
+      const occ = { ...m, ...extra, id:uid(), date:toKey, exceptionDate:toKey, editedFrom:m.editedFrom || m.id,
+        recurrence:'none', recurrenceDays:[], recurrenceEnd:'', exceptions:[], updated:now };
+      return [...list.map(x => x.id === m.id ? { ...x, exceptions:[...new Set([...(x.exceptions || []), fromKey])], updated:now } : x), occ];
+    }
+    const delta = Math.round((parseKey(toKey) - parseKey(fromKey)) / 86400000);
+    return list.map(x => x.id !== m.id ? x : { ...x, ...extra,
+      date: shiftKey(x.date, delta),
+      recurrenceDays: (extra.recurrenceDays || x.recurrenceDays || []).map(d => ((d + delta) % 7 + 7) % 7),
+      exceptions: (x.exceptions || []).map(k => shiftKey(k, delta)),
+      updated: now });
+  };
+  const dropMeeting = (id, toKey) => {
+    const m = state.meetings.find(x => x.id === id);
+    if (!m || toKey === selDate) return;
+    /* dragging one entry off a day moves just that occurrence */
+    update('meetings', movedMeetings(state.meetings, m, selDate, toKey, 'one'));
+    update('ui', { ...state.ui, calDate:toKey });
   };
 
   const submitEditMeeting = e => {
@@ -4749,14 +4782,17 @@ function CalendarView({ state, update, isMobile }) {
       recurrenceDays:editForm.recurrence==='weekly'?editForm.recurrenceDays:[],
       recurrenceEnd:editForm.recurrence!=='none'?editForm.recurrenceEnd:'',
     };
+    const day = editForm.day || selDate;
+    const fromKey = m.exceptionDate || (isRecurring ? selDate : m.date);
     if (isRecurring && editScope==='one' && !m.exceptionDate) {
-      const exception = {...m,...updates, id:uid(), exceptionDate:selDate, editedFrom:m.editedFrom||m.id, recurrence:'none', recurrenceDays:[], recurrenceEnd:'', updated:Date.now()};
-      const origId = m.editedFrom || m.id;
-      const updatedList = state.meetings.map(x=>x.id===origId?{...x,exceptions:[...(x.exceptions||[]),selDate],updated:Date.now()}:x);
-      update('meetings',[...updatedList, exception]);
+      const { recurrence, recurrenceDays, recurrenceEnd, ...occUpdates } = updates;
+      update('meetings', movedMeetings(state.meetings, m, selDate, day, 'one', occUpdates));
+    } else if (day !== fromKey) {
+      update('meetings', movedMeetings(state.meetings, m, fromKey, day, 'all', updates));
     } else {
       update('meetings', state.meetings.map(x=>x.id===m.id?{...x,...updates,updated:Date.now()}:x));
     }
+    if (day !== fromKey) update('ui', { ...state.ui, calDate:day });
     setEditModal(null);
   };
 
@@ -4848,7 +4884,10 @@ function CalendarView({ state, update, isMobile }) {
         <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4}}>
           {cells.map((d,i)=> d===null ? <div key={`e${i}`}/> : (
             <div key={d.toISOString()} className={`cal-cell${fmtKey(d)===today?' today':''}${fmtKey(d)===selDate?' sel':''}`}
-              onClick={()=>update('ui',{...state.ui,calDate:fmtKey(d)})}>
+              onClick={()=>update('ui',{...state.ui,calDate:fmtKey(d)})}
+              onDragOver={e=>{ if([...e.dataTransfer.types].includes('text/x-meeting')){ e.preventDefault(); e.currentTarget.classList.add('drop'); } }}
+              onDragLeave={e=>e.currentTarget.classList.remove('drop')}
+              onDrop={e=>{ e.currentTarget.classList.remove('drop'); const id=e.dataTransfer.getData('text/x-meeting'); if(id){ e.preventDefault(); dropMeeting(id, fmtKey(d)); } }}>
               <div style={{fontSize:isMobile?10:12,fontWeight:fmtKey(d)===today?700:400,color:fmtKey(d)===today?'var(--accent)':'var(--text-tertiary)',marginBottom:2}}>{d.getDate()}</div>
               {(()=>{ const sd=studyOn(fmtKey(d)); if(!sd) return null; const revN=cardTotal(sd)+sd.lessons.length; return (<>
                 {sd.planned.length>0 && <div className="cal-rev plan" title={sd.planned.map(x=>(x.lesson.planTime?x.lesson.planTime+' ':'')+x.lesson.title).join(', ')}>{isMobile?sd.planned.length:`${sd.planned.length} lesson${sd.planned.length!==1?'s':''}`}</div>}
@@ -4983,7 +5022,9 @@ function CalendarView({ state, update, isMobile }) {
                   );
                   const m=item.meeting,recLabel=recurLabel(m),isDelConf=confirmDel===m.id;
                   return(
-                    <div key={item.key} style={{display:'flex',alignItems:'flex-start',gap:10,marginBottom:12,position:'relative'}}>
+                    <div key={item.key} className="cal-meeting" draggable={!isMobile} title={isMobile?undefined:'Drag onto another day to move it'}
+                      onDragStart={e=>{e.dataTransfer.setData('text/x-meeting',m.id);e.dataTransfer.effectAllowed='move';}}
+                      style={{display:'flex',alignItems:'flex-start',gap:10,marginBottom:12,position:'relative'}}>
                       <div style={{width:22,height:22,borderRadius:'50%',background:recLabel?'rgba(16,185,129,0.12)':'rgba(129,140,248,0.12)',border:`1.5px solid ${recLabel?'rgba(16,185,129,0.4)':'rgba(129,140,248,0.4)'}`,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,marginTop:1,zIndex:1}}>
                         <div style={{width:6,height:6,borderRadius:'50%',background:recLabel?'var(--success)':'var(--accent)'}}/>
                       </div>
@@ -5155,6 +5196,22 @@ function CalendarView({ state, update, isMobile }) {
               <div>
                 <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Title</label>
                 <input className="input" value={editForm.title} onChange={e=>setEditForm({...editForm,title:e.target.value})} autoFocus required/>
+              </div>
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Day</label>
+                <DateField value={editForm.day||''} onChange={k=>k&&setEditForm({...editForm,day:k})} allowClear={false}/>
+                {(() => {
+                  const isRec = editModal.recurrence && editModal.recurrence!=='none' && !editModal.exceptionDate;
+                  const from = editModal.exceptionDate || (isRec ? selDate : editModal.date);
+                  if (!editForm.day || editForm.day === from) return null;
+                  const n = Math.round((parseKey(editForm.day) - parseKey(from)) / 86400000);
+                  const when = parseKey(editForm.day).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'});
+                  return <div style={{fontSize:11.5,color:'var(--accent)',marginTop:6}}>
+                    {isRec && editScope==='all'
+                      ? `Moves every occurrence ${Math.abs(n)} day${Math.abs(n)!==1?'s':''} ${n>0?'later':'earlier'}.`
+                      : `Moves to ${when}.`}
+                  </div>;
+                })()}
               </div>
               <div style={{display:'flex',gap:12}}>
                 <div style={{flex:1}}>
