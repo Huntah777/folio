@@ -2107,6 +2107,44 @@ function Popover({ anchorRef, onClose, children, width = 250, align = 'start', g
   );
 }
 
+/* ── Tag suggestions under a tag box ──
+   Drawn in a portal at fixed position, next to the box. Inside the card it
+   belonged to, any later card (the Journal's filter card, a note's toolbar)
+   painted over it — glass cards each start their own stacking layer, so no
+   z-index on the list could win. Flips above the box when there's no room. */
+function TagSuggest({ anchorRef, tags, onPick }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const a = anchorRef.current?.getBoundingClientRect();
+      if (!a) return;
+      const h = ref.current?.offsetHeight || 200, vh = window.innerHeight, vw = window.innerWidth, m = 8;
+      const below = a.bottom + 4;
+      const top = below + h > vh - m && a.top - 4 - h > m ? a.top - 4 - h : below;
+      setPos({ left:Math.max(m, Math.min(a.left, vw - 180 - m)), top });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [anchorRef, tags.length]);
+  if (!tags.length) return null;
+  return ReactDOM.createPortal(
+    <div ref={ref} className="tag-suggest" role="listbox" aria-label="Tag suggestions"
+      style={{ left:pos?.left ?? -9999, top:pos?.top ?? -9999, visibility:pos ? 'visible' : 'hidden' }}>
+      {tags.map(t => (
+        <div key={t} role="option" aria-selected="false" className="tag-suggest-item"
+          onMouseDown={e => { e.preventDefault(); onPick(t); }}>
+          <span style={{ width:7, height:7, borderRadius:99, background:tagColor(t), flexShrink:0, display:'inline-block' }}/>
+          <span>{t}</span>
+        </div>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
 /* ── Due-date shortcuts ──
    Weeks run Monday–Sunday; a "work week" ends on Friday. Shortcuts already in
    the past are dropped (on a Saturday, "end of this work week" has gone, so
@@ -2648,6 +2686,7 @@ function NoteEditor({ note, state, update, isMobile }) {
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [tagInput, setTagInput] = useState('');
   const [tagFocused, setTagFocused] = useState(false);
+  const noteTagRef = useRef(null);
   const [showLinkSearch, setShowLinkSearch] = useState(false);
   const [linkQuery, setLinkQuery] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -3098,7 +3137,7 @@ function NoteEditor({ note, state, update, isMobile }) {
             return (
               <div style={{position:'relative'}}>
                 <form onSubmit={e=>{e.preventDefault();addTag(tagInput);setTagInput('');setShowTagPicker(false);setTagFocused(false);}} style={{display:'flex',gap:4}}>
-                  <input autoFocus value={tagInput}
+                  <input ref={noteTagRef} autoFocus value={tagInput} aria-label="Add a tag"
                     onChange={e=>setTagInput(e.target.value)}
                     onFocus={()=>setTagFocused(true)}
                     onBlur={()=>setTimeout(()=>setTagFocused(false),150)}
@@ -3108,17 +3147,7 @@ function NoteEditor({ note, state, update, isMobile }) {
                   <button type="button" onClick={()=>{setShowTagPicker(false);setTagInput('');}} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',fontSize:15,lineHeight:1}}>×</button>
                 </form>
                 {tagFocused && suggestions.length>0 && (
-                  <div style={{position:'absolute',top:'100%',left:0,marginTop:4,background:'var(--modal-bg)',border:'1px solid var(--glass-border)',borderRadius:8,padding:'4px',zIndex:20,minWidth:140,boxShadow:'var(--shadow-3)'}}>
-                    {suggestions.map(t=>(
-                      <div key={t} onMouseDown={()=>{addTag(t);setTagInput('');setShowTagPicker(false);}}
-                        style={{display:'flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:5,cursor:'pointer',transition:'background 100ms'}}
-                        onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
-                        onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
-                        <span style={{width:7,height:7,borderRadius:99,background:tagColor(t),flexShrink:0,display:'inline-block'}}/>
-                        <span style={{fontSize:12,color:'var(--text-tertiary)'}}>{t}</span>
-                      </div>
-                    ))}
-                  </div>
+                  <TagSuggest anchorRef={noteTagRef} tags={suggestions} onPick={t=>{addTag(t);setTagInput('');setShowTagPicker(false);}}/>
                 )}
               </div>
             );
@@ -6020,6 +6049,7 @@ function TagsView({ state, update, isMobile }) {
 function JournalEntryTags({ tags, onChange, allTags=[] }) {
   const [input, setInput]     = useState('');
   const [focused, setFocused] = useState(false);
+  const boxRef = useRef(null);
   const add = raw => {
     const clean = (raw ?? input).trim().replace(/^#*/,'#');
     if (clean.length > 1 && !tags.includes(clean)) onChange([...tags, clean]);
@@ -6037,25 +6067,13 @@ function JournalEntryTags({ tags, onChange, allTags=[] }) {
         </span>
       ))}
       <div style={{position:'relative'}}>
-        <input value={input} onChange={e=>setInput(e.target.value)}
+        <input ref={boxRef} value={input} onChange={e=>setInput(e.target.value)} aria-label="Add a tag"
           onFocus={()=>setFocused(true)}
           onBlur={()=>setTimeout(()=>setFocused(false),150)}
           onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}}
           placeholder="#tag"
           style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,padding:'2px 8px',color:'var(--text-primary)',fontSize:12,width:80,outline:'none'}}/>
-        {focused && suggestions.length>0 && (
-          <div style={{position:'absolute',top:'100%',left:0,marginTop:4,background:'var(--modal-bg)',border:'1px solid var(--glass-border)',borderRadius:8,padding:'4px',zIndex:20,minWidth:140,boxShadow:'var(--shadow-3)'}}>
-            {suggestions.map(t=>(
-              <div key={t} onMouseDown={()=>add(t)}
-                style={{display:'flex',alignItems:'center',gap:6,padding:'5px 8px',borderRadius:5,cursor:'pointer',transition:'background 100ms'}}
-                onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
-                onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
-                <span style={{width:7,height:7,borderRadius:99,background:tagColor(t),flexShrink:0,display:'inline-block'}}/>
-                <span style={{fontSize:12,color:'var(--text-tertiary)'}}>{t}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        {focused && suggestions.length>0 && <TagSuggest anchorRef={boxRef} tags={suggestions} onPick={t=>add(t)}/>}
       </div>
     </div>
   );
@@ -10899,6 +10917,392 @@ function CourseFiles({ files, onAdd, onRemove, viewer = true }) {
   );
 }
 
+/* ── Handwriting lab (beta) ──
+   A test bench for writing with Apple Pencil beside a YouTube video, before it
+   becomes part of notes. Everything is saved on this device only.
+
+   - Pages are a fixed logical size (A4 ratio, 1000 × 1414 units) scaled to the
+     column, so ink stays where it was written at any screen size; the ruling is
+     an SVG behind the canvas.
+   - Strokes are vectors {pts:[[x,y,pressure]], color, size, tool, t}: `t` is the
+     video time when the stroke began, so writing can jump back to its moment.
+   - Pencil vs finger: with "Pencil only" on, only pointerType 'pen' draws and
+     fingers scroll (stylus touches are kept from scrolling), so a resting palm
+     doesn't draw. Pressure comes from the Pencil; mice get simulated pressure.
+   - Strokes are smoothed with perfect-freehand (vendor/perfect-freehand.min.js). */
+const INK_W = 1000, INK_H = 1414;
+const INK_KEY = 'folio_inklab_v1';
+const INK_TEMPLATES = [
+  { id:'blank',   label:'Blank' },
+  { id:'ruled',   label:'Ruled' },
+  { id:'narrow',  label:'Narrow ruled' },
+  { id:'grid',    label:'Grid' },
+  { id:'dots',    label:'Dots' },
+  { id:'cornell', label:'Cornell' },
+];
+const INK_COLORS = ['#1f2430', '#2456c9', '#c2372d', '#1f8a52'];
+const INK_HL     = ['#ffd84d', '#7ee0a1', '#8ec5ff', '#ff9ccf'];
+const INK_SIZES  = [3, 5, 8];
+/* Cornell layout (logical units): header band, cue column, summary box. */
+const CORNELL = { head:120, cue:300, summary:1170 };
+
+function InkTemplate({ id }) {
+  const line = '#bccbe0', faint = '#d6e0ee', margin = '#e8a3a3';
+  const rows = (from, to, gap, x1 = 0, x2 = INK_W) => {
+    const out = [];
+    for (let y = from; y <= to; y += gap) out.push(<line key={y} x1={x1} y1={y} x2={x2} y2={y} stroke={line} strokeWidth="1.4"/>);
+    return out;
+  };
+  let body = null;
+  if (id === 'ruled' || id === 'narrow') {
+    const gap = id === 'narrow' ? 44 : 58;
+    body = <>{rows(140, INK_H - 40, gap)}<line x1="110" y1="0" x2="110" y2={INK_H} stroke={margin} strokeWidth="1.6"/></>;
+  } else if (id === 'grid') {
+    const g = [];
+    for (let x = 40; x < INK_W; x += 40) g.push(<line key={'x' + x} x1={x} y1="0" x2={x} y2={INK_H} stroke={faint} strokeWidth="1"/>);
+    for (let y = 40; y < INK_H; y += 40) g.push(<line key={'y' + y} x1="0" y1={y} x2={INK_W} y2={y} stroke={faint} strokeWidth="1"/>);
+    body = g;
+  } else if (id === 'dots') {
+    const d = [];
+    for (let y = 40; y < INK_H; y += 40) for (let x = 40; x < INK_W; x += 40) d.push(<circle key={x + '-' + y} cx={x} cy={y} r="2" fill="#b3c1d6"/>);
+    body = d;
+  } else if (id === 'cornell') {
+    body = <>
+      {rows(CORNELL.head + 50, CORNELL.summary - 30, 52, CORNELL.cue, INK_W)}
+      <line x1="0" y1={CORNELL.head} x2={INK_W} y2={CORNELL.head} stroke="#7d93b5" strokeWidth="2.5"/>
+      <line x1={CORNELL.cue} y1={CORNELL.head} x2={CORNELL.cue} y2={CORNELL.summary} stroke="#7d93b5" strokeWidth="2.5"/>
+      <line x1="0" y1={CORNELL.summary} x2={INK_W} y2={CORNELL.summary} stroke="#7d93b5" strokeWidth="2.5"/>
+      <text x="24" y="70" fontSize="26" fill="#93a4bf" fontFamily="Manrope,sans-serif">Topic / date</text>
+      <text x="24" y={CORNELL.head + 44} fontSize="24" fill="#93a4bf" fontFamily="Manrope,sans-serif">Cues · questions</text>
+      <text x={CORNELL.cue + 24} y={CORNELL.head + 44} fontSize="24" fill="#93a4bf" fontFamily="Manrope,sans-serif">Notes</text>
+      <text x="24" y={CORNELL.summary + 44} fontSize="24" fill="#93a4bf" fontFamily="Manrope,sans-serif">Summary</text>
+    </>;
+  }
+  return (
+    <svg className="ink-template" viewBox={`0 0 ${INK_W} ${INK_H}`} preserveAspectRatio="none" aria-hidden="true">
+      <rect width={INK_W} height={INK_H} fill="#fdfaf3"/>
+      {body}
+    </svg>
+  );
+}
+
+/* perfect-freehand outline → canvas path (quadratic curves through midpoints). */
+function inkPath(stroke) {
+  const PF = window.PerfectFreehand;
+  if (!PF) return null;
+  const hl = stroke.tool === 'hl';
+  const outline = PF.getStroke(stroke.pts, {
+    size: hl ? stroke.size * 4 : stroke.size * 1.6,
+    thinning: hl ? 0 : 0.6, smoothing: 0.55, streamline: 0.45,
+    simulatePressure: !stroke.pen, last: true,
+    start: { taper: hl ? 0 : 6, cap: true }, end: { taper: hl ? 0 : 10, cap: true },
+  });
+  if (outline.length < 2) return null;
+  const p = new Path2D();
+  p.moveTo(outline[0][0], outline[0][1]);
+  for (let i = 1; i < outline.length; i++) {
+    const [x0, y0] = outline[i - 1], [x1, y1] = outline[i];
+    p.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+  p.closePath();
+  return p;
+}
+function drawStroke(ctx, stroke) {
+  const path = stroke._path || (stroke._path = inkPath(stroke));
+  if (!path) return;
+  ctx.save();
+  if (stroke.tool === 'hl') { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = 'multiply'; }
+  ctx.fillStyle = stroke.color;
+  ctx.fill(path);
+  ctx.restore();
+}
+const fmtVideoTime = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+/* Saved form: rounded numbers, no cached paths. */
+const inkSave = pages => pages.map(pg => ({ id:pg.id, strokes:pg.strokes.map(({ _path, ...s }) => ({ ...s, pts:s.pts.map(([x, y, p]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round((p ?? .5) * 100) / 100]) })) }));
+const loadInkLab = () => { try { return JSON.parse(localStorage.getItem(INK_KEY) || 'null'); } catch { return null; } };
+
+function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, showTimes, onAdd, onErase, onJump }) {
+  const wrap = useRef(null), canvas = useRef(null), base = useRef(null);
+  const live = useRef(null);          /* stroke being drawn */
+  const scale = useRef(1);
+  const raf = useRef(0);
+  const [w, setW] = useState(0);
+
+  /* size the canvas to the column at device resolution */
+  useLayoutEffect(() => {
+    const el = wrap.current; if (!el) return;
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el); setW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
+  const redrawBase = useCallback(() => {
+    const c = canvas.current; if (!c || !w) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const s = w / INK_W; scale.current = s;
+    const pw = Math.round(w * dpr), ph = Math.round(w * INK_H / INK_W * dpr);
+    if (!base.current) base.current = document.createElement('canvas');
+    const b = base.current; b.width = pw; b.height = ph;
+    const bx = b.getContext('2d');
+    bx.setTransform(s * dpr, 0, 0, s * dpr, 0, 0);
+    page.strokes.forEach(st => drawStroke(bx, st));
+    c.width = pw; c.height = ph;
+    paint();
+  }, [w, page.strokes]);
+  const paint = () => {
+    const c = canvas.current; if (!c || !base.current) return;
+    const cx = c.getContext('2d');
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    cx.clearRect(0, 0, c.width, c.height);
+    cx.drawImage(base.current, 0, 0);
+    if (live.current && live.current.tool !== 'eraser') {
+      const dpr = c.width / (w || 1);
+      cx.setTransform(scale.current * dpr, 0, 0, scale.current * dpr, 0, 0);
+      live.current._path = null;
+      drawStroke(cx, live.current);
+    }
+  };
+  useLayoutEffect(() => { redrawBase(); }, [redrawBase]);
+
+  /* Keep a Pencil touch from scrolling the page while fingers still scroll. */
+  useEffect(() => {
+    const c = canvas.current; if (!c) return;
+    const stop = e => { if ([...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault(); };
+    c.addEventListener('touchstart', stop, { passive:false });
+    c.addEventListener('touchmove', stop, { passive:false });
+    return () => { c.removeEventListener('touchstart', stop); c.removeEventListener('touchmove', stop); };
+  }, []);
+
+  const toLogical = e => {
+    const r = canvas.current.getBoundingClientRect();
+    const s = r.width / INK_W;
+    return [(e.clientX - r.left) / s, (e.clientY - r.top) / s, e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5];
+  };
+  const eraseAt = ([x, y]) => {
+    const R = 14;
+    const hit = page.strokes.filter(st => st.pts.some(([px, py]) => Math.abs(px - x) < R + st.size && Math.abs(py - y) < R + st.size && Math.hypot(px - x, py - y) < R + st.size));
+    if (hit.length) onErase(hit.map(h => h.id));
+  };
+  const allowed = e => !(pencilOnly && e.pointerType === 'touch');
+
+  const onDown = e => {
+    if (!allowed(e)) return;
+    if (e.button > 0) return;
+    if (live.current) return;                 /* a second pointer (palm) while writing */
+    e.preventDefault();
+    try { canvas.current.setPointerCapture(e.pointerId); } catch {}
+    const pt = toLogical(e);
+    if (tool === 'jump') { onJump(pt); return; }
+    if (tool === 'eraser') { live.current = { tool:'eraser', pid:e.pointerId }; eraseAt(pt); return; }
+    live.current = { id:uid() + uid(), tool, color, size, pen:e.pointerType === 'pen', pts:[pt], t:videoTime, at:Date.now(), pid:e.pointerId };
+    paint();
+  };
+  const onMove = e => {
+    const s = live.current;
+    if (!s || e.pointerId !== s.pid) return;
+    e.preventDefault();
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    if (s.tool === 'eraser') { eraseAt(toLogical(e)); return; }
+    for (const ev of (evs.length ? evs : [e])) s.pts.push(toLogical(ev));
+    cancelAnimationFrame(raf.current);
+    raf.current = requestAnimationFrame(paint);
+  };
+  const onUp = e => {
+    const s = live.current;
+    if (!s || e.pointerId !== s.pid) return;
+    live.current = null;
+    if (s.tool !== 'eraser' && s.pts.length) {
+      const { pid, _path, ...stroke } = s;
+      if (stroke.pts.length === 1) stroke.pts.push([stroke.pts[0][0] + .5, stroke.pts[0][1] + .5, stroke.pts[0][2]]);
+      onAdd(stroke);
+    }
+  };
+
+  /* time chips: one per written line, at the earliest time on it */
+  const chips = useMemo(() => {
+    if (!showTimes) return [];
+    const rows = new Map();
+    for (const st of page.strokes) {
+      if (st.t == null || st.tool === 'hl') continue;
+      const y0 = Math.min(...st.pts.map(p => p[1]));
+      const row = Math.round(y0 / 52);
+      const cur = rows.get(row);
+      if (!cur || st.t < cur.t) rows.set(row, { t:st.t, y:y0 });
+    }
+    return [...rows.values()].sort((a, b) => a.y - b.y);
+  }, [page.strokes, showTimes]);
+
+  const h = w * INK_H / INK_W;
+  return (
+    <div ref={wrap} className="ink-page" style={{ height:h || undefined }}>
+      <InkTemplate id={template}/>
+      <canvas ref={canvas} className={`ink-canvas tool-${tool}`} style={{ touchAction:pencilOnly ? 'pan-x pan-y pinch-zoom' : 'none' }}
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onContextMenu={e => e.preventDefault()}/>
+      {chips.map((c, i) => (
+        <button key={i} type="button" className="ink-time" style={{ top:c.y * (w / INK_W) - 4, left:template === 'cornell' ? 6 : 4 }}
+          onClick={() => onJump(null, c.t)} title="Play from here">▶ {fmtVideoTime(c.t)}</button>
+      ))}
+    </div>
+  );
+}
+
+function InkLabView({ state, update, isMobile }) {
+  const saved = useMemo(loadInkLab, []);
+  const [pages, setPages]       = useState(() => saved?.pages?.length ? saved.pages : [{ id:uid(), strokes:[] }]);
+  const [template, setTemplate] = useState(saved?.template || 'cornell');
+  const [videoUrl, setVideoUrl] = useState(saved?.videoUrl || '');
+  const [urlInput, setUrlInput] = useState(saved?.videoUrl || '');
+  const [tool, setTool]   = useState('pen');
+  const [color, setColor] = useState(INK_COLORS[0]);
+  const [hlColor, setHl]  = useState(INK_HL[0]);
+  const [size, setSize]   = useState(INK_SIZES[0]);
+  const [pencilOnly, setPencilOnly] = useState(() => (navigator.maxTouchPoints || 0) > 0);
+  const [showTimes, setShowTimes]   = useState(true);
+  const [videoTime, setVideoTime]   = useState(null);
+  const [seekReq, setSeekReq] = useState(null);
+  const [miniVideo, setMiniVideo] = useState(false);
+  const [landscape, setLandscape] = useState(() => window.innerWidth >= 900 && window.innerWidth > window.innerHeight);
+  const undo = useRef([]), redo = useRef([]);
+  const [, bump] = useState(0);
+  const videoId = parseYouTubeId(videoUrl);
+  const cafeUI = useContext(CafeCtx);
+  const onScene = !!cafeUI?.onScene;
+  const btn = cafeSecondaryCls(cafeUI);
+
+  useEffect(() => {
+    const on = () => setLandscape(window.innerWidth >= 900 && window.innerWidth > window.innerHeight);
+    window.addEventListener('resize', on); return () => window.removeEventListener('resize', on);
+  }, []);
+  /* save on this device (debounced) */
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try { localStorage.setItem(INK_KEY, JSON.stringify({ pages:inkSave(pages), template, videoUrl })); } catch {}
+    }, 400);
+    return () => clearTimeout(t);
+  }, [pages, template, videoUrl]);
+
+  const setPage = (pid, fn) => setPages(ps => ps.map(p => p.id === pid ? { ...p, strokes:fn(p.strokes) } : p));
+  const record = a => { undo.current.push(a); if (undo.current.length > 200) undo.current.shift(); redo.current = []; bump(n => n + 1); };
+  const addStroke = pid => st => { setPage(pid, ss => [...ss, st]); record({ type:'add', pid, strokes:[st] }); };
+  const eraseIds = pid => ids => {
+    const gone = (pages.find(p => p.id === pid)?.strokes || []).filter(s => ids.includes(s.id));
+    if (!gone.length) return;
+    setPage(pid, ss => ss.filter(s => !ids.includes(s.id)));
+    record({ type:'erase', pid, strokes:gone });
+  };
+  const apply = (a, reverse) => {
+    const adding = (a.type === 'add') !== reverse;
+    const ids = a.strokes.map(s => s.id);
+    setPage(a.pid, ss => adding ? [...ss.filter(s => !ids.includes(s.id)), ...a.strokes] : ss.filter(s => !ids.includes(s.id)));
+  };
+  const doUndo = () => { const a = undo.current.pop(); if (!a) return; apply(a, true); redo.current.push(a); bump(n => n + 1); };
+  const doRedo = () => { const a = redo.current.pop(); if (!a) return; apply(a, false); undo.current.push(a); bump(n => n + 1); };
+  const jump = pid => (pt, t) => {
+    if (t == null && pt) {
+      const pg = pages.find(p => p.id === pid);
+      let best = null, bd = 40;
+      for (const st of pg?.strokes || []) for (const [x, y] of st.pts) { const d = Math.hypot(x - pt[0], y - pt[1]); if (d < bd && st.t != null) { bd = d; best = st; } }
+      t = best?.t;
+    }
+    if (t != null) setSeekReq({ t, nonce:Date.now() });
+  };
+  useEffect(() => {
+    const onKey = e => {
+      const tag = e.target?.tagName; if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+    };
+    document.addEventListener('keydown', onKey); return () => document.removeEventListener('keydown', onKey);
+  });
+  const clearPage = pid => {
+    const pg = pages.find(p => p.id === pid);
+    if (!pg?.strokes.length || !confirm('Clear everything on this page?')) return;
+    record({ type:'erase', pid, strokes:pg.strokes }); setPage(pid, () => []);
+  };
+
+  const toolBtn = (id, label, extra) => (
+    <button type="button" className={`ink-tool${tool === id ? ' on' : ''}`} aria-pressed={tool === id} onClick={() => setTool(id)} {...extra}>{label}</button>
+  );
+  const toolbar = (
+    <div className="ink-toolbar">
+      {toolBtn('pen', 'Pen')}
+      {toolBtn('hl', 'Highlight')}
+      {toolBtn('eraser', 'Eraser')}
+      {videoId && toolBtn('jump', '▶ Jump', { title:'Tap your writing to play the video from when you wrote it' })}
+      <span className="ink-sep"/>
+      {(tool === 'hl' ? INK_HL : INK_COLORS).map(c => (
+        <button key={c} type="button" className={`ink-swatch${(tool === 'hl' ? hlColor : color) === c ? ' on' : ''}`} style={{ background:c }}
+          aria-label={`Colour ${c}`} onClick={() => { tool === 'hl' ? setHl(c) : setColor(c); if (tool !== 'hl' && tool !== 'pen') setTool('pen'); }}/>
+      ))}
+      <span className="ink-sep"/>
+      {INK_SIZES.map(s => (
+        <button key={s} type="button" className={`ink-size${size === s ? ' on' : ''}`} aria-label={`Size ${s}`} onClick={() => setSize(s)}>
+          <span style={{ width:s + 3, height:s + 3 }}/>
+        </button>
+      ))}
+      <span className="ink-sep"/>
+      <button type="button" className="ink-tool" onClick={doUndo} disabled={!undo.current.length} aria-label="Undo">↶</button>
+      <button type="button" className="ink-tool" onClick={doRedo} disabled={!redo.current.length} aria-label="Redo">↷</button>
+      <span className="ink-sep"/>
+      <select aria-label="Page style" value={template} onChange={e => setTemplate(e.target.value)} className="ink-select">
+        {INK_TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+      </select>
+      <label className="ink-check"><input type="checkbox" checked={pencilOnly} onChange={e => setPencilOnly(e.target.checked)}/> Pencil only</label>
+      {videoId && <label className="ink-check"><input type="checkbox" checked={showTimes} onChange={e => setShowTimes(e.target.checked)}/> Times</label>}
+    </div>
+  );
+
+  const video = (
+    <div className={`ink-video${miniVideo ? ' mini' : ''}`}>
+      <form className="ink-url" onSubmit={e => { e.preventDefault(); setVideoUrl(urlInput.trim()); }}>
+        <input value={urlInput} onChange={e => setUrlInput(e.target.value)} placeholder="Paste a YouTube link" aria-label="YouTube link"/>
+        <button type="submit" className={btn}>Load</button>
+        {videoId && <button type="button" className={btn} onClick={() => setMiniVideo(v => !v)}>{miniVideo ? 'Bigger' : 'Smaller'}</button>}
+      </form>
+      {videoId
+        ? <YouTubePlayer videoId={videoId} seekReq={seekReq} onTime={setVideoTime}/>
+        : <div className={`ink-video-empty${onScene ? ' cafe-on-scene' : ''}`}>Paste a YouTube link to write alongside it — each stroke remembers the moment in the video.</div>}
+      {videoId && videoTime != null && <div className={`ink-now${onScene ? ' cafe-on-scene' : ''}`}>Writing at {fmtVideoTime(videoTime)}</div>}
+    </div>
+  );
+
+  const pagesCol = (
+    <div className="ink-pages">
+      {pages.map((pg, i) => (
+        <div key={pg.id}>
+          <div className={`ink-page-head${onScene ? ' cafe-on-scene' : ''}`}>
+            <span>Page {i + 1}</span>
+            <button type="button" className="fc-mini" onClick={() => clearPage(pg.id)}>Clear</button>
+            {pages.length > 1 && <button type="button" className="fc-mini" style={{ color:'var(--danger)' }}
+              onClick={() => { if (confirm('Delete this page?')) setPages(ps => ps.filter(p => p.id !== pg.id)); }}>Delete</button>}
+          </div>
+          <InkPage page={pg} template={template} tool={tool} color={tool === 'hl' ? hlColor : color} size={size}
+            pencilOnly={pencilOnly} videoTime={videoId ? videoTime : null} showTimes={showTimes && !!videoId}
+            onAdd={addStroke(pg.id)} onErase={eraseIds(pg.id)} onJump={jump(pg.id)}/>
+        </div>
+      ))}
+      <button type="button" className="cafe-icon-btn" style={{ alignSelf:'center', margin:'6px 0 40px' }}
+        onClick={() => setPages(ps => [...ps, { id:uid(), strokes:[] }])}>+ Add page</button>
+    </div>
+  );
+
+  return (
+    <div className={`ink-lab${landscape ? ' landscape' : ''}`}>
+      <CafeHero isMobile={isMobile} style={{ marginBottom:12 }}
+        title={<>Handwriting lab <span className="ink-beta">beta</span></>}
+        subtitle="Write with Apple Pencil beside a video. Saved on this device only for now."
+        actions={<button type="button" className={btn} onClick={() => update('ui', { ...state.ui, view:'student' })}>Done</button>}/>
+      <div className="ink-lab-body">
+        {video}
+        <div className="ink-right">
+          {toolbar}
+          {pagesCol}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ── StudentView ── */
 function StudentView({ state, update, isMobile, pom, setPom }) {
   const courses = state.courses || [];
@@ -11964,6 +12368,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         subtitle="Pull up a chair — your courses, lessons and deadlines."
         actions={<>
           <AmbienceButton/>
+          <button type="button" className={cafeSecondaryCls(cafeUI)} onClick={() => update('ui', { ...state.ui, view:'ink' })} title="Write with Apple Pencil beside a video (beta)">
+            Handwriting lab
+          </button>
           <button onClick={openAdd} className="btn-primary" style={{ display:'inline-flex', alignItems:'center', gap:6 }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width:13, height:13 }} aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Add course
@@ -12156,7 +12563,7 @@ function App() {
   }, [fullView, state?.ui?.view, state?.ui?.noteId, state?.notes, isMobile]);
 
   /* Respect ?view= from manifest shortcuts */
-  const VALID_VIEWS = ['today','notes','journal','tasks','calendar','tags','folders','admin'];
+  const VALID_VIEWS = ['today','notes','journal','tasks','calendar','tags','folders','admin','ink'];
   const urlView = new URLSearchParams(location.search).get('view');
   const startView = VALID_VIEWS.includes(urlView) ? urlView : null;
 
@@ -12470,7 +12877,7 @@ function App() {
     </div>
   );
 
-  const views = { today:TodayView, notes:NotesView, journal:JournalView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView };
+  const views = { today:TodayView, notes:NotesView, journal:JournalView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView, ink:InkLabView };
   const View  = views[state.ui.view] || TodayView;
   const section = views[state.ui.view] ? state.ui.view : 'today';
   /* The café frame (scene + Ambience) wraps every page in the Study Café theme,
