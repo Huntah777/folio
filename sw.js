@@ -1,6 +1,6 @@
 /* BUILD is written by scripts/stamp.mjs on every `npm run build` — each deploy
    is a new service worker with its own cache. Don't edit it by hand. */
-const BUILD = '760ccadd80';
+const BUILD = 'a945b575a5';
 const CACHE = 'folio-' + BUILD;
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
@@ -62,9 +62,9 @@ const SHELL = [
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
   /* the app, compiled ahead of time — no in-browser Babel any more */
-  '/app.js?v=760ccadd80',
-  '/boot.js?v=760ccadd80',
-  '/tw-config.js?v=760ccadd80',
+  '/app.js?v=a945b575a5',
+  '/boot.js?v=a945b575a5',
+  '/tw-config.js?v=a945b575a5',
   '/vendor/tailwind.min.js',
   '/vendor/prism-tomorrow.min.css',
   '/vendor/prism.min.js',
@@ -81,6 +81,7 @@ const SHELL = [
   '/vendor/prism-jsx.min.js',
   '/vendor/prism-csharp.min.js',
   '/vendor/ts-fsrs.umd.js',
+  '/vendor/perfect-freehand.min.js',
 ];
 
 self.addEventListener('install', (event) => {
