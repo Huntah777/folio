@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=efed73405f"></script>
+<script src="/boot.js?v=2f01e71b8d"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=efed73405f"></script>
+<script src="/tw-config.js?v=2f01e71b8d"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -392,9 +392,15 @@ input:focus,textarea:focus{outline:none}
 @container (max-width:600px){.cafe-stats-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* Spine as an inset edge so it follows the rounded corners — task cards can't
    clip (overflow:hidden) because their tag picker and on-hold popover overflow. */
-.card.cafe-taskcard{position:relative;overflow:visible;padding:0;box-shadow:inset 6px 0 0 var(--spine,transparent),var(--shadow-1),inset 0 1px 0 var(--hairline);transition:box-shadow var(--dur) var(--ease),border-color var(--dur) var(--ease)}
-.card.cafe-taskcard:hover{box-shadow:inset 6px 0 0 var(--spine,transparent),var(--shadow-2);border-color:var(--border-strong)}
+.card.cafe-taskcard{position:relative;overflow:visible;padding:0;box-shadow:inset 10px 0 0 var(--spine,transparent),var(--shadow-1),inset 0 1px 0 var(--hairline);transition:box-shadow var(--dur) var(--ease),border-color var(--dur) var(--ease);isolation:isolate}
+/* colour wash from the stripe, drawn between the card's background and its content (works in every card style) */
+.card.cafe-taskcard::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:linear-gradient(90deg,color-mix(in srgb,var(--spine,transparent) 24%,transparent),transparent 62%)}
+.card.cafe-taskcard:hover{box-shadow:inset 10px 0 0 var(--spine,transparent),var(--shadow-2);border-color:var(--border-strong)}
+/* the tick ring and the priority label carry the colour too, so priority reads at a glance */
+.card.cafe-taskcard .tick:not(.on):not(.task-sel){border-color:var(--spine,var(--border-strong));border-width:2px}
+.prio-chip{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--p);background:color-mix(in srgb,var(--p) 18%,transparent);border:1px solid color-mix(in srgb,var(--p) 55%,transparent);border-radius:99px;padding:1px 8px;white-space:nowrap;flex-shrink:0}
 .card.cafe-taskcard.done{opacity:.8}
+.card.cafe-taskcard.done::before{display:none}
 .card.cafe-taskcard.sel,.study-cafe .card.cafe-taskcard.sel{background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--bg-surface-3);border-color:var(--accent-ring)}
 .cafe-shelf-link{background:none;border:none;color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer;opacity:.9;padding:0}
 .cafe-shelf-link:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
@@ -708,7 +714,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=efed73405f"></script>
+<script src="/app.js?v=2f01e71b8d"></script>
 
 </body>
 </html>

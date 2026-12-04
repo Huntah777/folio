@@ -4323,6 +4323,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     {t.done&&<svg style={{width:10,height:10}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
                   </span>
                   <span style={{fontSize:13.5,color:t.done?'var(--text-muted)':'var(--text-primary)',textDecoration:t.done?'line-through':'none',wordBreak:'break-word',overflowWrap:'anywhere',minWidth:0}}>{t.title}</span>
+                  {!t.done && (t.priority==='high'||t.priority==='medium'||t.priority==='low') && (
+                    <span className="prio-chip" style={{'--p':PRIO_SPINE[t.priority]}}>{t.priority==='high'?'High':t.priority==='medium'?'Medium':'Low'}</span>
+                  )}
                   {t.blocked&&!t.done&&(
                     <span style={{fontSize:10,color:'var(--warning)',fontWeight:600,flexShrink:0,display:'flex',alignItems:'center',gap:3,background:'#f59e0b18',border:'1px solid #f59e0b33',borderRadius:99,padding:'2px 7px'}}>
                       <svg style={{width:9,height:9}} viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15" stroke="currentColor" strokeWidth="2.5"/></svg>
