@@ -4030,6 +4030,36 @@ const getMondayOfWeek = ts => {
 };
 const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 
+/* ── MinutesField ──
+   A labelled minutes box with − / + steppers, replacing bare number inputs
+   (tiny native spinners, no label, unreadable on a phone). Typing keeps digits
+   only; ↑/↓ step; an optional field (clearable) goes back to empty with −
+   at its minimum. `value` is a string or number; onChange gets a string. */
+function MinutesField({ label, value, onChange, min = 1, max = 999, step = 5, start, clearable, placeholder = '—', title, tone }) {
+  const num = value === '' || value == null ? null : Number(value);
+  const clamp = n => Math.max(min, Math.min(max, n));
+  const bump = dir => {
+    if (num == null) { if (dir > 0) onChange(String(clamp(start ?? step))); return; }
+    const next = num + dir * step;
+    if (dir < 0 && next < min) { onChange(clearable ? '' : String(min)); return; }
+    onChange(String(clamp(next)));
+  };
+  return (
+    <div className="minutes-field" title={title} style={tone ? { '--mf':tone } : undefined}>
+      <span className="minutes-label">{label}</span>
+      <div className="minutes-box" role="group" aria-label={label}>
+        <button type="button" aria-label={`Decrease ${label}`} onClick={() => bump(-1)} disabled={num == null || (!clearable && num <= min)}>−</button>
+        <input inputMode="numeric" pattern="[0-9]*" autoComplete="off" aria-label={`${label} in minutes`} value={value ?? ''} placeholder={placeholder}
+          onChange={e => onChange(e.target.value.replace(/\D/g, '').slice(0, 3))}
+          onBlur={() => { if (num != null) { const c = clamp(num); if (c !== num) onChange(String(c)); } }}
+          onKeyDown={e => { if (e.key === 'ArrowUp') { e.preventDefault(); bump(1); } else if (e.key === 'ArrowDown') { e.preventDefault(); bump(-1); } }}/>
+        <button type="button" aria-label={`Increase ${label}`} onClick={() => bump(1)} disabled={num != null && num >= max}>+</button>
+        <span className="minutes-unit">min</span>
+      </div>
+    </div>
+  );
+}
+
 /* A task with subtasks can only be completed once every subtask is. */
 const openSubCount = t => (t.subtasks || []).filter(s => !s.done).length;
 const taskLocked = t => !!t && !t.done && openSubCount(t) > 0;
@@ -4237,15 +4267,14 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                       {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
                     </select>
                     <DateField value={editing.due} onChange={d=>setEditing({...editing,due:d})} placeholder="Due date" presets="due"/>
-                    <input type="number" min="1" value={editing.timeBlock} onChange={e=>setEditing({...editing,timeBlock:e.target.value})}
-                      placeholder="cap (min)" title="Time cap: max total minutes allowed on this task"
-                      style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:78}}/>
-                    <input type="number" min="1" max="120" value={editing.pomWork} onChange={e=>setEditing({...editing,pomWork:e.target.value})}
-                      placeholder="work" title="Pomodoro focus duration (minutes)"
-                      style={{background:'var(--bg-surface)',border:'1px solid #818cf830',borderRadius:6,color:'var(--accent)',fontSize:12,padding:'3px 7px',width:56}}/>
-                    <input type="number" min="1" max="60" value={editing.pomBreak} onChange={e=>setEditing({...editing,pomBreak:e.target.value})}
-                      placeholder="break" title="Pomodoro break duration (minutes)"
-                      style={{background:'var(--bg-surface)',border:'1px solid #10b98130',borderRadius:6,color:'var(--success)',fontSize:12,padding:'3px 7px',width:56}}/>
+                    <div className="timer-fields" role="group" aria-label="Time limits">
+                      <MinutesField label="Time cap" value={editing.timeBlock} clearable start={30} step={5} max={600} placeholder="None" tone="var(--warning)"
+                        title="Time cap: the most total minutes you want to spend on this task" onChange={v=>setEditing({...editing,timeBlock:v})}/>
+                      <MinutesField label="Focus" value={editing.pomWork} step={5} max={120} tone="var(--accent)"
+                        title="Pomodoro focus length" onChange={v=>setEditing({...editing,pomWork:v})}/>
+                      <MinutesField label="Break" value={editing.pomBreak} step={1} max={60} tone="var(--success)"
+                        title="Pomodoro break length" onChange={v=>setEditing({...editing,pomBreak:v})}/>
+                    </div>
                     {/* tag management in edit */}
                     {(editing.tags||[]).map(tg=>(
                       <span key={tg} className="tag" style={{background:`${tagColor(tg)}22`,color:tagColor(tg),fontSize:11,padding:'3px 8px'}}>
@@ -4529,18 +4558,17 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                 {tg}<span onClick={()=>setNewTags(newTags.filter(x=>x!==tg))} style={{cursor:'pointer',marginLeft:3,opacity:.7}}>×</span>
               </span>
             ))}
-            <TagEditor tags={newTags} allTags={taskOnlyTags} compact label="+ Tag"
+            <TagEditor tags={newTags} allTags={taskOnlyTags} compact label="Tag"
               onChange={setNewTags}/>
             <div style={{flex:1}}/>
-            <input type="number" min="1" value={newTimeBlock} onChange={e=>setNewTimeBlock(e.target.value)}
-              placeholder="cap min" title="Time cap: max total minutes allowed"
-              style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:70,fontFamily:'Manrope,sans-serif'}}/>
-            <input type="number" min="1" max="120" value={newPomWork} onChange={e=>setNewPomWork(e.target.value)}
-              placeholder="work" title="Pomodoro focus duration (minutes)"
-              style={{background:'var(--bg-surface)',border:'1px solid #818cf830',borderRadius:6,color:'var(--accent)',fontSize:12,padding:'3px 7px',width:54,fontFamily:'Manrope,sans-serif'}}/>
-            <input type="number" min="1" max="60" value={newPomBreak} onChange={e=>setNewPomBreak(e.target.value)}
-              placeholder="brk" title="Pomodoro break duration (minutes)"
-              style={{background:'var(--bg-surface)',border:'1px solid #10b98130',borderRadius:6,color:'var(--success)',fontSize:12,padding:'3px 7px',width:46,fontFamily:'Manrope,sans-serif'}}/>
+            <div className="timer-fields" role="group" aria-label="Time limits">
+              <MinutesField label="Time cap" value={newTimeBlock} clearable start={30} step={5} max={600} placeholder="None" tone="var(--warning)"
+                title="Time cap: the most total minutes you want to spend on this task" onChange={setNewTimeBlock}/>
+              <MinutesField label="Focus" value={newPomWork} step={5} max={120} tone="var(--accent)"
+                title="Pomodoro focus length" onChange={setNewPomWork}/>
+              <MinutesField label="Break" value={newPomBreak} step={1} max={60} tone="var(--success)"
+                title="Pomodoro break length" onChange={setNewPomBreak}/>
+            </div>
           </div>
         )}
       </form>
