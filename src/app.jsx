@@ -4053,6 +4053,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const [selectedTaskIds, setSelectedTaskIds] = useState(new Set());
   const [ctxMenu, setCtxMenu] = useState(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /* 'list' (grouped by date) or 'columns' (one column per priority); remembered on this device */
+  const [layout, setLayoutRaw] = useState(() => { try { return localStorage.getItem('folio_tasks_layout') === 'columns' ? 'columns' : 'list'; } catch { return 'list'; } });
+  const setLayout = v => { setLayoutRaw(v); try { localStorage.setItem('folio_tasks_layout', v); } catch {} };
   const [tagFilter, setTagFilter] = useState(() => state.ui.filterTag || '');
   const cafeUI = useContext(CafeCtx);
   /* The Tags view navigates here with ui.filterTag set. Consume it into this
@@ -4167,6 +4170,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
 
   const PRIO_ORDER = { high:0, medium:1, low:2, none:3 };
   const byPrio = arr => [...arr].sort((a,b)=>(PRIO_ORDER[a.priority||'none']??3)-(PRIO_ORDER[b.priority||'none']??3));
+  /* nearest date first (overdue on top, undated last), then priority, then oldest */
+  const byDue = arr => [...arr].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')
+    || (PRIO_ORDER[a.priority||'none']??3)-(PRIO_ORDER[b.priority||'none']??3) || (a.created||0)-(b.created||0));
   const taskFilter = t => !tagFilter || (t.tags||[]).includes(tagFilter);
   const taskTagRanked = useMemo(()=>tagCounts(state.tasks), [state.tasks]);
   const taskTagCounts = useMemo(()=>new Map(taskTagRanked), [taskTagRanked]);
@@ -4174,10 +4180,14 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
 
   const groups = [
     { label:'Today',    items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due===todayKey()&&taskFilter(t))) },
-    { label:'Upcoming', items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due!==todayKey()&&taskFilter(t))) },
+    { label:'Upcoming', items: byDue(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due!==todayKey()&&taskFilter(t))) },
     { label:'No date',  items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&!t.due&&taskFilter(t))) },
     { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)) },
   ];
+  const prioCols = [['high','High'],['medium','Medium'],['low','Low'],['none','No priority']].map(([id,label]) => ({
+    id, label,
+    items: byDue(state.tasks.filter(t => !t.archived && !t.done && taskFilter(t) && ((['high','medium','low'].includes(t.priority) ? t.priority : 'none') === id))),
+  }));
   const archivedGroups = useMemo(() => {
     const archived = state.tasks.filter(t => t.archived && (!tagFilter || (t.tags||[]).includes(tagFilter)));
     const map = new Map();
@@ -4204,76 +4214,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     { n:live.filter(t => t.done).length, label:'Done' },
   ];
 
-  return (
-    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px':'32px 36px'}}>
-      <div style={{maxWidth:1120,margin:'0 auto'}}>
-      <CafeHero isMobile={isMobile}
-        eyebrow={<>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>
-          <span>{openCount ? `${openCount} open${overdueCount ? ` · ${overdueCount} overdue` : ''}` : 'All caught up'}</span>
-        </>}
-        title="Tasks"
-        subtitle="Everything on your plate, sorted by when it's due."
-        actions={<>
-          {visibleIds.length>0&&(
-            <button type="button" onClick={toggleSelectAll} className={cafeSecondaryCls(cafeUI)}>{allVisibleSelected?'Deselect all':'Select all'}</button>
-          )}
-          <AmbienceButton/>
-        </>}/>
-      <div className="cafe-stats-row">
-        {taskStats.map(st => (
-          <div key={st.label} className="card cafe-stat">
-            <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:st.label==='Overdue'&&st.n?'var(--danger)':'var(--text-primary)', lineHeight:1.1 }}>{st.n}</span>
-            <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{st.label}</span>
-          </div>
-        ))}
-      </div>
-      {allTaskTags.length>0&&(
-        <div className="card" style={{padding:'8px 12px',marginBottom:14}}>
-          <TagFilterBar tags={allTaskTags} counts={taskTagCounts} value={tagFilter} onChange={setTagFilter}/>
-        </div>
-      )}
-
-      {/* add task */}
-      <form onSubmit={addTask} className="card" style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',marginBottom:26,padding:'9px 10px 9px 16px'}}>
-        <input className="input" value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="New task…" style={{flex:'1 1 160px',minWidth:0,background:'transparent',border:'none',padding:0,fontSize:14}}/>
-        <div style={{display:'flex',gap:8,flexShrink:0,flexWrap:'wrap',...(isMobile?{width:'100%'}:{})}}>
-          <select value={newPrio} onChange={e=>setNewPrio(e.target.value)} style={{background:'var(--fill)',border:'1px solid var(--hairline)',borderRadius:'var(--r-pill)',color:PRIO[newPrio],fontSize:12,fontWeight:600,padding:'6px 10px',cursor:'pointer',outline:'none',fontFamily:'Manrope,sans-serif'}}>
-            {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
-          </select>
-          <DateField value={newDue} onChange={setNewDue} placeholder="Due date" presets="due"/>
-          <button className="btn-primary" type="submit" style={{padding:'7px 18px',fontSize:13,flexShrink:0}}>Add</button>
-          {(newTitle||newDue)&&(
-            <button type="button" onClick={cancelAdd} className="btn-ghost" style={{padding:'7px 14px',fontSize:13,flexShrink:0}}>Cancel</button>
-          )}
-        </div>
-        {newTitle&&(
-          <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',width:'100%',borderTop:'1px solid var(--border)',paddingTop:7,marginTop:1}}>
-            {(newTags||[]).map(tg=>(
-              <span key={tg} className="tag" style={{background:`${tagColor(tg)}22`,color:tagColor(tg),fontSize:11,padding:'3px 8px',borderRadius:99}}>
-                {tg}<span onClick={()=>setNewTags(newTags.filter(x=>x!==tg))} style={{cursor:'pointer',marginLeft:3,opacity:.7}}>×</span>
-              </span>
-            ))}
-            <TagEditor tags={newTags} allTags={taskOnlyTags} compact label="+ Tag"
-              onChange={setNewTags}/>
-            <div style={{flex:1}}/>
-            <input type="number" min="1" value={newTimeBlock} onChange={e=>setNewTimeBlock(e.target.value)}
-              placeholder="cap min" title="Time cap: max total minutes allowed"
-              style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:70,fontFamily:'Manrope,sans-serif'}}/>
-            <input type="number" min="1" max="120" value={newPomWork} onChange={e=>setNewPomWork(e.target.value)}
-              placeholder="work" title="Pomodoro focus duration (minutes)"
-              style={{background:'var(--bg-surface)',border:'1px solid #818cf830',borderRadius:6,color:'var(--accent)',fontSize:12,padding:'3px 7px',width:54,fontFamily:'Manrope,sans-serif'}}/>
-            <input type="number" min="1" max="60" value={newPomBreak} onChange={e=>setNewPomBreak(e.target.value)}
-              placeholder="brk" title="Pomodoro break duration (minutes)"
-              style={{background:'var(--bg-surface)',border:'1px solid #10b98130',borderRadius:6,color:'var(--success)',fontSize:12,padding:'3px 7px',width:46,fontFamily:'Manrope,sans-serif'}}/>
-          </div>
-        )}
-      </form>
-
-      {groups.map(g=>g.items.length===0?null:(
-        <div key={g.label} style={{marginBottom:28}}>
-          <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>
-          {g.items.map(t=>(
+  /* One task card. A plain function (not a component) so inputs inside it keep focus across renders;
+     shared by the list and the columns layout. */
+  const taskCard = t => (
             <div key={t.id} className={`card cafe-taskcard${selectedTaskIds.has(t.id)?' sel':''}${t.done?' done':''}`}
               style={{marginBottom:8,'--spine':t.blocked&&!t.done?'var(--warning)':PRIO_SPINE[t.priority||'none']}}
               onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
@@ -4522,7 +4465,95 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                 </div>
               )}
             </div>
-          ))}
+  );
+
+  return (
+    <div className="scrollbar cafe-scroll" style={{flex:1,overflow:'auto',padding:isMobile?'20px 16px':'32px 36px'}}>
+      <div style={{maxWidth:1120,margin:'0 auto'}}>
+      <CafeHero isMobile={isMobile}
+        eyebrow={<>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>
+          <span>{openCount ? `${openCount} open${overdueCount ? ` · ${overdueCount} overdue` : ''}` : 'All caught up'}</span>
+        </>}
+        title="Tasks"
+        subtitle="Everything on your plate, sorted by when it's due."
+        actions={<>
+          <div className="journal-switch" role="tablist" aria-label="Task layout" style={{marginBottom:0}}>
+            {[['list','List'],['columns','Columns']].map(([v,label])=>(
+              <button key={v} type="button" role="tab" aria-selected={layout===v} className={layout===v?'on':undefined} onClick={()=>setLayout(v)}>{label}</button>
+            ))}
+          </div>
+          {visibleIds.length>0&&(
+            <button type="button" onClick={toggleSelectAll} className={cafeSecondaryCls(cafeUI)}>{allVisibleSelected?'Deselect all':'Select all'}</button>
+          )}
+          <AmbienceButton/>
+        </>}/>
+      <div className="cafe-stats-row">
+        {taskStats.map(st => (
+          <div key={st.label} className="card cafe-stat">
+            <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:st.label==='Overdue'&&st.n?'var(--danger)':'var(--text-primary)', lineHeight:1.1 }}>{st.n}</span>
+            <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{st.label}</span>
+          </div>
+        ))}
+      </div>
+      {allTaskTags.length>0&&(
+        <div className="card" style={{padding:'8px 12px',marginBottom:14}}>
+          <TagFilterBar tags={allTaskTags} counts={taskTagCounts} value={tagFilter} onChange={setTagFilter}/>
+        </div>
+      )}
+
+      {/* add task */}
+      <form onSubmit={addTask} className="card" style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',marginBottom:26,padding:'9px 10px 9px 16px'}}>
+        <input className="input" value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="New task…" style={{flex:'1 1 160px',minWidth:0,background:'transparent',border:'none',padding:0,fontSize:14}}/>
+        <div style={{display:'flex',gap:8,flexShrink:0,flexWrap:'wrap',...(isMobile?{width:'100%'}:{})}}>
+          <select value={newPrio} onChange={e=>setNewPrio(e.target.value)} style={{background:'var(--fill)',border:'1px solid var(--hairline)',borderRadius:'var(--r-pill)',color:PRIO[newPrio],fontSize:12,fontWeight:600,padding:'6px 10px',cursor:'pointer',outline:'none',fontFamily:'Manrope,sans-serif'}}>
+            {Object.keys(PRIO).map(p=><option key={p} value={p}>{p}</option>)}
+          </select>
+          <DateField value={newDue} onChange={setNewDue} placeholder="Due date" presets="due"/>
+          <button className="btn-primary" type="submit" style={{padding:'7px 18px',fontSize:13,flexShrink:0}}>Add</button>
+          {(newTitle||newDue)&&(
+            <button type="button" onClick={cancelAdd} className="btn-ghost" style={{padding:'7px 14px',fontSize:13,flexShrink:0}}>Cancel</button>
+          )}
+        </div>
+        {newTitle&&(
+          <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',width:'100%',borderTop:'1px solid var(--border)',paddingTop:7,marginTop:1}}>
+            {(newTags||[]).map(tg=>(
+              <span key={tg} className="tag" style={{background:`${tagColor(tg)}22`,color:tagColor(tg),fontSize:11,padding:'3px 8px',borderRadius:99}}>
+                {tg}<span onClick={()=>setNewTags(newTags.filter(x=>x!==tg))} style={{cursor:'pointer',marginLeft:3,opacity:.7}}>×</span>
+              </span>
+            ))}
+            <TagEditor tags={newTags} allTags={taskOnlyTags} compact label="+ Tag"
+              onChange={setNewTags}/>
+            <div style={{flex:1}}/>
+            <input type="number" min="1" value={newTimeBlock} onChange={e=>setNewTimeBlock(e.target.value)}
+              placeholder="cap min" title="Time cap: max total minutes allowed"
+              style={{background:'var(--bg-surface)',border:'1px solid var(--border-strong)',borderRadius:6,color:'var(--warning)',fontSize:12,padding:'3px 7px',width:70,fontFamily:'Manrope,sans-serif'}}/>
+            <input type="number" min="1" max="120" value={newPomWork} onChange={e=>setNewPomWork(e.target.value)}
+              placeholder="work" title="Pomodoro focus duration (minutes)"
+              style={{background:'var(--bg-surface)',border:'1px solid #818cf830',borderRadius:6,color:'var(--accent)',fontSize:12,padding:'3px 7px',width:54,fontFamily:'Manrope,sans-serif'}}/>
+            <input type="number" min="1" max="60" value={newPomBreak} onChange={e=>setNewPomBreak(e.target.value)}
+              placeholder="brk" title="Pomodoro break duration (minutes)"
+              style={{background:'var(--bg-surface)',border:'1px solid #10b98130',borderRadius:6,color:'var(--success)',fontSize:12,padding:'3px 7px',width:46,fontFamily:'Manrope,sans-serif'}}/>
+          </div>
+        )}
+      </form>
+
+      {layout==='columns' && (
+        prioCols.every(c=>c.items.length===0) ? null : (
+          <div className="task-board" aria-label="Open tasks by priority">
+            {prioCols.filter(c=>c.id!=='none'||c.items.length>0).map(c=>(
+              <div key={c.id} className="task-col">
+                <div className="task-col-head" style={{'--p':PRIO_SPINE[c.id]}}><span>{c.label}</span><span>{c.items.length}</span></div>
+                {c.items.length===0 ? <div className="task-col-empty">Nothing here</div> : c.items.map(taskCard)}
+              </div>
+            ))}
+          </div>
+        )
+      )}
+      {groups.filter(g=>layout!=='columns'||g.label==='Done').map(g=>g.items.length===0?null:(
+        <div key={g.label} style={{marginBottom:28}}>
+          <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>
+          {g.items.map(taskCard)}
         </div>
       ))}
 
