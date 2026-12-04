@@ -4029,14 +4029,14 @@ const taskLocked = t => !!t && !t.done && openSubCount(t) > 0;
 const lockedNotice = t => { const n = openSubCount(t); return `Finish ${n} subtask${n !== 1 ? 's' : ''} before completing “${t.title}”.`; };
 /* Unticking a subtask of a finished task, or adding one, reopens the task. */
 const reopenTask = t => ({ ...t, done:false, completedAt:null });
+/* Every task carries a subtasks list; imported or very old data may not, and
+   the Tasks page reads its length. Applied whenever state is loaded or merged. */
+const withSubtasks = t => Array.isArray(t?.subtasks) ? t : { ...t, subtasks:[] };
+/* A short message anywhere in the app, shown at the top of the screen whatever
+   the scroll position (the App listens for this event). */
+const folioNotice = text => { try { window.dispatchEvent(new CustomEvent('folio-notice', { detail:text })); } catch {} };
 
 function TasksView({ state, update, isMobile, pom, setPom }) {
-  const [taskNotice, setTaskNotice] = useState(null);
-  useEffect(() => {
-    if (!taskNotice) return;
-    const t = setTimeout(() => setTaskNotice(null), 3500);
-    return () => clearTimeout(t);
-  }, [taskNotice]);
   const [newTitle, setNewTitle] = useState('');
   const [newPrio, setNewPrio] = useState('medium');
   const [newDue, setNewDue] = useState('');
@@ -4067,13 +4067,17 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   /* completedAt: when it was ticked, for the Work log's "tasks you ticked off" */
   const toggleTask = id => {
     const cur = state.tasks.find(t=>t.id===id);
-    if (taskLocked(cur)) { setTaskNotice(lockedNotice(cur)); return; }
+    if (taskLocked(cur)) {
+      folioNotice(lockedNotice(cur));
+      setExpanded(prev => ({ ...prev, [id]:true }));   /* show what's left */
+      return;
+    }
     update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
   };
   const toggleSub = (tid,sid) => update('tasks', state.tasks.map(t => {
     if (t.id!==tid) return t;
-    const subtasks = t.subtasks.map(s=>s.id===sid?{...s,done:!s.done}:s);
-    const unticked = t.subtasks.some(s=>s.id===sid && s.done);
+    const subtasks = (t.subtasks||[]).map(s=>s.id===sid?{...s,done:!s.done}:s);
+    const unticked = (t.subtasks||[]).some(s=>s.id===sid && s.done);
     const base = { ...t, subtasks, updated:Date.now() };
     return unticked && t.done ? reopenTask(base) : base;
   }));
@@ -4126,7 +4130,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const addSub = (tid) => {
     const v = subInput[tid]||'';
     if(!v.trim()) return;
-    update('tasks',state.tasks.map(t=>t.id===tid?{...(t.done?reopenTask(t):t),subtasks:[...t.subtasks,{id:uid(),title:v,done:false}],updated:Date.now()}:t));
+    update('tasks',state.tasks.map(t=>t.id===tid?{...(t.done?reopenTask(t):t),subtasks:[...(t.subtasks||[]),{id:uid(),title:v,done:false}],updated:Date.now()}:t));
     setSubInput({...subInput,[tid]:''});
   };
   const startEdit = t => setEditing({ id:t.id, title:t.title, priority:t.priority||'medium', due:t.due||'', tags:t.tags||[], timeBlock:t.timeBlock??'', pomWork:t.pomWork??25, pomBreak:t.pomBreak??5 });
@@ -4216,9 +4220,6 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
           )}
           <AmbienceButton/>
         </>}/>
-      {taskNotice && (
-        <div role="status" aria-live="polite" className="task-notice">{taskNotice}</div>
-      )}
       <div className="cafe-stats-row">
         {taskStats.map(st => (
           <div key={st.label} className="card cafe-stat">
@@ -5321,7 +5322,8 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
   const revisionToday = revNow.courses.length + revNow.lessons.length + plannedLessons(state, today).length > 0;
 
   const toggleTask = id => {
-    if (taskLocked(state.tasks.find(t=>t.id===id))) return;   /* finish its subtasks first — shown on the Tasks page */
+    const cur = state.tasks.find(t=>t.id===id);
+    if (taskLocked(cur)) { folioNotice(lockedNotice(cur)); return; }
     update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
   };
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
@@ -12837,6 +12839,17 @@ function App() {
   const [installBanner, setInstallBanner] = useState(!!window._installPrompt);
   /* A new deploy has taken over in the background (see boot.js). */
   const [updateReady, setUpdateReady] = useState(!!window._folioUpdateReady);
+  const [notice, setNotice] = useState(null);
+  useEffect(() => {
+    const on = e => setNotice({ text:String(e.detail || ''), id:Date.now() });
+    window.addEventListener('folio-notice', on);
+    return () => window.removeEventListener('folio-notice', on);
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 3800);
+    return () => clearTimeout(t);
+  }, [notice]);
   useEffect(() => {
     const on = () => setUpdateReady(true);
     window.addEventListener('folio-update-ready', on);
@@ -12940,6 +12953,7 @@ function App() {
                offsets: { ...seed.salah.offsets, ...(d?.salah?.offsets || {}) } },
     };
     if (startView) merged.ui = { ...merged.ui, view: startView };
+    if (Array.isArray(merged.tasks)) merged.tasks = merged.tasks.map(withSubtasks);
     /* one-time migration: banners used to live in a device-local key before they synced */
     if (!merged.banners || Object.keys(merged.banners).length === 0) {
       const legacy = LegacyBannerPrefs.get();
@@ -12961,6 +12975,7 @@ function App() {
       merged[key] = items;
       merged[tKey] = tombstones;
     });
+    merged.tasks = (merged.tasks || []).map(withSubtasks);
     const remoteFolderIds = new Set((remote?.folders||[]).map(x => x.id));
     const folderExtras = (local?.folders||[]).filter(x => !remoteFolderIds.has(x.id));
     if (folderExtras.length) merged.folders = [...merged.folders, ...folderExtras];
@@ -13288,6 +13303,7 @@ function App() {
       )}
       {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
       {installBanner && <InstallBanner/>}
+      {notice?.text && <div key={notice.id} className="card folio-toast" role="status" aria-live="polite" onClick={() => setNotice(null)}>{notice.text}</div>}
       {updateReady && (
         <div className="card update-banner" role="status">
           <span style={{ flex:1, minWidth:0 }}>A new version of Folio is ready.</span>
