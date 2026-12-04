@@ -4023,7 +4023,20 @@ const getMondayOfWeek = ts => {
 };
 const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 
+/* A task with subtasks can only be completed once every subtask is. */
+const openSubCount = t => (t.subtasks || []).filter(s => !s.done).length;
+const taskLocked = t => !!t && !t.done && openSubCount(t) > 0;
+const lockedNotice = t => { const n = openSubCount(t); return `Finish ${n} subtask${n !== 1 ? 's' : ''} before completing “${t.title}”.`; };
+/* Unticking a subtask of a finished task, or adding one, reopens the task. */
+const reopenTask = t => ({ ...t, done:false, completedAt:null });
+
 function TasksView({ state, update, isMobile, pom, setPom }) {
+  const [taskNotice, setTaskNotice] = useState(null);
+  useEffect(() => {
+    if (!taskNotice) return;
+    const t = setTimeout(() => setTaskNotice(null), 3500);
+    return () => clearTimeout(t);
+  }, [taskNotice]);
   const [newTitle, setNewTitle] = useState('');
   const [newPrio, setNewPrio] = useState('medium');
   const [newDue, setNewDue] = useState('');
@@ -4052,8 +4065,18 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   }, [state.ui.filterTag]);
 
   /* completedAt: when it was ticked, for the Work log's "tasks you ticked off" */
-  const toggleTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
-  const toggleSub = (tid,sid) => update('tasks', state.tasks.map(t=>t.id===tid?{...t,subtasks:t.subtasks.map(s=>s.id===sid?{...s,done:!s.done}:s),updated:Date.now()}:t));
+  const toggleTask = id => {
+    const cur = state.tasks.find(t=>t.id===id);
+    if (taskLocked(cur)) { setTaskNotice(lockedNotice(cur)); return; }
+    update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
+  };
+  const toggleSub = (tid,sid) => update('tasks', state.tasks.map(t => {
+    if (t.id!==tid) return t;
+    const subtasks = t.subtasks.map(s=>s.id===sid?{...s,done:!s.done}:s);
+    const unticked = t.subtasks.some(s=>s.id===sid && s.done);
+    const base = { ...t, subtasks, updated:Date.now() };
+    return unticked && t.done ? reopenTask(base) : base;
+  }));
   const delTask = id => {
     update('tasks', state.tasks.filter(t=>t.id!==id));
     update('tasksDeleted', [...(state.tasksDeleted||[]), { id, deletedAt: Date.now() }]);
@@ -4103,7 +4126,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const addSub = (tid) => {
     const v = subInput[tid]||'';
     if(!v.trim()) return;
-    update('tasks',state.tasks.map(t=>t.id===tid?{...t,subtasks:[...t.subtasks,{id:uid(),title:v,done:false}],updated:Date.now()}:t));
+    update('tasks',state.tasks.map(t=>t.id===tid?{...(t.done?reopenTask(t):t),subtasks:[...t.subtasks,{id:uid(),title:v,done:false}],updated:Date.now()}:t));
     setSubInput({...subInput,[tid]:''});
   };
   const startEdit = t => setEditing({ id:t.id, title:t.title, priority:t.priority||'medium', due:t.due||'', tags:t.tags||[], timeBlock:t.timeBlock??'', pomWork:t.pomWork??25, pomBreak:t.pomBreak??5 });
@@ -4193,6 +4216,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
           )}
           <AmbienceButton/>
         </>}/>
+      {taskNotice && (
+        <div role="status" aria-live="polite" className="task-notice">{taskNotice}</div>
+      )}
       <div className="cafe-stats-row">
         {taskStats.map(st => (
           <div key={st.label} className="card cafe-stat">
@@ -4290,7 +4316,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     title="Select">
                     {selectedTaskIds.has(t.id)&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
                   </span>
-                  <span className={`tick${t.done?' on':''}`} onClick={()=>toggleTask(t.id)}>
+                  <span className={`tick${t.done?' on':''}`} onClick={()=>toggleTask(t.id)}
+                    role="checkbox" aria-checked={!!t.done} aria-disabled={taskLocked(t) || undefined}
+                    title={taskLocked(t) ? `Finish ${openSubCount(t)} subtask${openSubCount(t)!==1?'s':''} first` : (t.done ? 'Mark not done' : 'Mark done')}
+                    style={taskLocked(t) ? { opacity:.35, cursor:'not-allowed' } : undefined}>
                     {t.done&&<svg style={{width:10,height:10}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
                   </span>
                   <span style={{fontSize:13.5,color:t.done?'var(--text-muted)':'var(--text-primary)',textDecoration:t.done?'line-through':'none',wordBreak:'break-word',overflowWrap:'anywhere',minWidth:0}}>{t.title}</span>
@@ -5288,7 +5317,10 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
   const revNow = revisionDue(state);
   const revisionToday = revNow.courses.length + revNow.lessons.length + plannedLessons(state, today).length > 0;
 
-  const toggleTask = id => update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
+  const toggleTask = id => {
+    if (taskLocked(state.tasks.find(t=>t.id===id))) return;   /* finish its subtasks first — shown on the Tasks page */
+    update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
+  };
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
   const go = (view, extra) => update('ui', { ...state.ui, view, ...extra });
   const openNote = id => go('notes', { noteId:id });
@@ -5381,6 +5413,9 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
             ) : (
               <div key={item.key} className="cafe-board-row" onClick={() => go('tasks')} title="Open tasks">
                 <button type="button" className="cafe-chalk-tick" aria-label={`Mark "${item.t.title}" done`}
+                  aria-disabled={taskLocked(item.t) || undefined}
+                  title={taskLocked(item.t) ? `${openSubCount(item.t)} subtask${openSubCount(item.t)!==1?'s':''} to finish first` : undefined}
+                  style={taskLocked(item.t) ? { opacity:.35, cursor:'not-allowed' } : undefined}
                   onClick={e => { e.stopPropagation(); toggleTask(item.t.id); }}/>
                 <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{item.t.title}</span>
                 <span className="cafe-board-leader"/>
