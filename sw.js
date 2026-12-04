@@ -1,6 +1,6 @@
 /* BUILD is written by scripts/stamp.mjs on every `npm run build` — each deploy
    is a new service worker with its own cache. Don't edit it by hand. */
-const BUILD = '0a23835305';
+const BUILD = '77a0549034';
 const CACHE = 'folio-' + BUILD;
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
@@ -62,9 +62,9 @@ const SHELL = [
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
   /* the app, compiled ahead of time — no in-browser Babel any more */
-  '/app.js?v=0a23835305',
-  '/boot.js?v=0a23835305',
-  '/tw-config.js?v=0a23835305',
+  '/app.js?v=77a0549034',
+  '/boot.js?v=77a0549034',
+  '/tw-config.js?v=77a0549034',
   '/vendor/tailwind.min.js',
   '/vendor/prism-tomorrow.min.css',
   '/vendor/prism.min.js',
