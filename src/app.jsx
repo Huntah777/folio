@@ -67,6 +67,10 @@ const FolderIconSvg = ({color, iconId, size=20}) => {
 const decodeUrlPart = s => { try { return decodeURIComponent(s); } catch { return s; } };
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const DAY_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+/* Weeks start on Monday everywhere. Weekday numbers stay Date.getDay() values
+   (0 = Sunday); WEEK_ORDER is just the order they're shown in. */
+const WEEK_ORDER = [1,2,3,4,5,6,0];
+const monIdx = d => (d + 6) % 7;     /* getDay() → position in a Monday-first week */
 const fmtKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const todayKey = () => fmtKey(new Date());
 const fmtBytes = n => {
@@ -2050,7 +2054,7 @@ function EmojiPicker({ onSelect, onClose }) {
 
 /* ── date + tag popover primitives ── */
 const MCAL_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-const MCAL_DAYS   = ['S','M','T','W','T','F','S'];
+const MCAL_DAYS   = ['M','T','W','T','F','S','S'];
 
 /* ── Popover ───────────────────────────────────────────────────────────────
    Anchored floating panel, rendered through a portal into <body>.
@@ -2101,8 +2105,8 @@ function Popover({ anchorRef, onClose, children, width = 250, align = 'start', g
   return ReactDOM.createPortal(
     <div ref={ref} style={{position:'fixed',zIndex:400,width,left:pos?.left ?? -9999,top:pos?.top ?? -9999,
                            maxHeight:pos?.maxHeight,overflow:'auto',visibility:pos?'visible':'hidden',
-                           background:'var(--vibrancy)',WebkitBackdropFilter:'var(--glass-blur)',backdropFilter:'var(--glass-blur)',
-                           border:'1px solid var(--hairline)',borderRadius:'var(--r-md)',boxShadow:'var(--shadow-3)',
+                           background:'var(--modal-bg)',color:'var(--text-primary)',
+                           border:'1px solid var(--glass-border)',borderRadius:'var(--r-md)',boxShadow:'var(--shadow-3)',
                            padding:8,animation:'popIn 160ms var(--ease) both'}}
       className="scrollbar">
       {children}
@@ -2184,13 +2188,15 @@ const shortDay = k => parseKey(k).toLocaleDateString('en-GB', { weekday:'short',
    nothing to the rest of the app — so it was the one control on the page that
    always looked borrowed. This one shows the date the way the task rows do
    ("Today", "Tomorrow", "Mon 24 Aug") and opens the app's own calendar.    */
-function DateField({ value, onChange, placeholder = 'Add date', allowClear = true, tone, presets }) {
+function DateField({ value, onChange, placeholder = 'Add date', allowClear = true, tone, presets, ariaLabel, min, max }) {
   const btnRef = useRef(null);
   const [open, setOpen] = useState(false);
   const overdue = value && value < todayKey();
   return (
     <>
       <button ref={btnRef} type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        aria-label={ariaLabel ? `${ariaLabel}${value ? ': ' + friendlyDate(value) : ''}` : undefined}
+        data-value={value || ''}
         className="pill" style={{gap:7,color:value ? (tone || (overdue ? 'var(--danger)' : 'var(--text-primary)')) : 'var(--text-secondary)'}}>
         <svg style={{width:12,height:12,flexShrink:0,opacity:.85}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
@@ -2199,7 +2205,7 @@ function DateField({ value, onChange, placeholder = 'Add date', allowClear = tru
       </button>
       {open && (
         <Popover anchorRef={btnRef} onClose={() => setOpen(false)} width={presets === 'due' ? 300 : 252}>
-          <CalendarPanel value={value} allowClear={allowClear} presets={presets}
+          <CalendarPanel value={value} allowClear={allowClear} presets={presets} min={min} max={max}
             onPick={k => { onChange(k); setOpen(false); }}
             onClear={() => { onChange(''); setOpen(false); }}/>
         </Popover>
@@ -2210,11 +2216,11 @@ function DateField({ value, onChange, placeholder = 'Add date', allowClear = tru
 
 /* The calendar grid itself, shared by DateField and the notes date filter, so
    picking a date looks the same everywhere it happens. */
-function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel = 'Clear', presets }) {
+function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel = 'Clear', presets, min, max }) {
   const init = value ? parseKey(value) : new Date();
   const [view, setView] = useState(new Date(init.getFullYear(), init.getMonth(), 1));
   const yr = view.getFullYear(), mo = view.getMonth();
-  const firstDow = new Date(yr, mo, 1).getDay();
+  const firstDow = monIdx(new Date(yr, mo, 1).getDay());
   const days  = new Date(yr, mo + 1, 0).getDate();
   const cells = Array(firstDow).fill(null).concat(Array.from({length:days},(_,i)=>i+1));
   const shift = d => { const x = new Date(); x.setDate(x.getDate()+d); return fmtKey(x); };
@@ -2252,7 +2258,7 @@ function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel =
       </div>
 
       <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2,marginBottom:3}}>
-        {MCAL_DAYS.map((d,i)=><div key={i} style={{textAlign:'center',fontSize:10,color:'var(--text-muted)',fontWeight:700,padding:'2px 0'}}>{d}</div>)}
+        {MCAL_DAYS.map((d,i)=><div key={i} style={{textAlign:'center',fontSize:10,color:'var(--text-secondary)',fontWeight:700,padding:'2px 0'}}>{d}</div>)}
       </div>
       <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2}}>
         {cells.map((d,i)=>{
@@ -2260,8 +2266,9 @@ function CalendarPanel({ value, onPick, onClear, allowClear = true, clearLabel =
           const key = fmtKey(new Date(yr,mo,d));
           const sel = key === value, isToday = key === todayKey();
           return (
-            <button key={i} type="button" onClick={()=>onPick(sel ? '' : key)}
-              style={{background:sel?'var(--accent)':'none',border:'1px solid '+(isToday&&!sel?'var(--accent-ring)':'transparent'),
+            <button key={i} type="button" data-k={key} disabled={(min && key < min) || (max && key > max) || undefined}
+              onClick={()=>onPick(sel && allowClear ? '' : key)}
+              style={{opacity:((min && key < min) || (max && key > max)) ? .3 : 1,background:sel?'var(--accent)':'none',border:'1px solid '+(isToday&&!sel?'var(--accent-ring)':'transparent'),
                       borderRadius:'var(--r-pill)',color:sel?'#fff':isToday?'var(--accent)':'var(--text-tertiary)',
                       fontSize:11.5,padding:'5px 0',cursor:'pointer',transition:'background 100ms var(--ease)',
                       textAlign:'center',lineHeight:1.4,fontFamily:'Manrope,sans-serif',fontWeight:sel||isToday?700:500}}
@@ -2383,7 +2390,7 @@ function JournalDatePicker({ value, onChange, onClose }) {
     onClose();
   };
   const yr = view.getFullYear(), mo = view.getMonth();
-  const firstDow = new Date(yr, mo, 1).getDay();
+  const firstDow = monIdx(new Date(yr, mo, 1).getDay());
   const days     = new Date(yr, mo + 1, 0).getDate();
   const cells    = Array(firstDow).fill(null).concat(Array.from({length:days},(_,i)=>i+1));
   const navBtn = { background:'none', border:'none', color:'var(--text-secondary)', fontSize:15, cursor:'pointer', lineHeight:1, padding:'0 4px', borderRadius:5 };
@@ -2408,7 +2415,7 @@ function JournalDatePicker({ value, onChange, onClose }) {
         </div>
       </div>
       <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2,marginBottom:3}}>
-        {MCAL_DAYS.map((d,i)=><div key={i} style={{textAlign:'center',fontSize:10,color:'var(--text-muted)',fontWeight:700,padding:'2px 0'}}>{d}</div>)}
+        {MCAL_DAYS.map((d,i)=><div key={i} style={{textAlign:'center',fontSize:10,color:'var(--text-secondary)',fontWeight:700,padding:'2px 0'}}>{d}</div>)}
       </div>
       <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:2}}>
         {cells.map((d,i)=>{
@@ -4670,7 +4677,7 @@ function recurLabel(m) {
   if (m.recurrence === 'daily')   return 'Daily';
   if (m.recurrence === 'monthly') return 'Monthly';
   if (m.recurrence === 'weekly') {
-    const names = (m.recurrenceDays||[]).sort().map(i=>DAY_SHORT[i]);
+    const names = [...(m.recurrenceDays||[])].sort((a,b)=>monIdx(a)-monIdx(b)).map(i=>DAY_SHORT[i]);
     return names.length ? names.join(', ') : 'Weekly';
   }
   return null;
@@ -4719,7 +4726,7 @@ function CalendarView({ state, update, isMobile }) {
   const { times: selSalahTimes } = useSalahTimes(selDate, state.salah);
 
   const year = calDate.getFullYear(), month = calDate.getMonth();
-  const firstDay = new Date(year,month,1).getDay();
+  const firstDay = monIdx(new Date(year,month,1).getDay());
   const daysInMonth = new Date(year,month+1,0).getDate();
   const today = todayKey();
   const isToday = selDate === today;
@@ -4948,7 +4955,7 @@ function CalendarView({ state, update, isMobile }) {
           </div>
         )}
         <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4,marginBottom:isMobile?3:6}}>
-          {DAY_SHORT.map(d=><div key={d} style={{fontSize:isMobile?9:11,color:'var(--text-muted)',textAlign:'center',fontWeight:600,padding:'4px 0'}}>{isMobile?d[0]:d}</div>)}
+          {WEEK_ORDER.map(i=>DAY_SHORT[i]).map(d=><div key={d} style={{fontSize:isMobile?9:11,color:'var(--text-muted)',textAlign:'center',fontWeight:600,padding:'4px 0'}}>{isMobile?d[0]:d}</div>)}
         </div>
         <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4}}>
           {cells.map((d,i)=> d===null ? <div key={`e${i}`}/> : (
@@ -5200,7 +5207,7 @@ function CalendarView({ state, update, isMobile }) {
                   <div style={{marginTop:10}}>
                     <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:6}}>Repeats on</div>
                     <div style={{display:'flex',gap:5}}>
-                      {DAY_SHORT.map((day,i)=>{
+                      {WEEK_ORDER.map(i=>{const day=DAY_SHORT[i];
                         const on = (form.recurrenceDays||[]).includes(i);
                         return (
                           <button type="button" key={i} onClick={()=>{
@@ -5223,9 +5230,7 @@ function CalendarView({ state, update, isMobile }) {
                     <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>
                       End date <span style={{color:'var(--text-muted)'}}>(optional)</span>
                     </label>
-                    <input type="date" className="input" value={form.recurrenceEnd}
-                      onChange={e=>setForm({...form,recurrenceEnd:e.target.value})}
-                      min={selDate}/>
+                    <DateField value={form.recurrenceEnd||''} onChange={k=>setForm({...form,recurrenceEnd:k})} min={selDate} placeholder="No end date" ariaLabel="End date"/>
                   </div>
                 )}
               </div>
@@ -5313,7 +5318,7 @@ function CalendarView({ state, update, isMobile }) {
                     <div style={{marginTop:10}}>
                       <div style={{fontSize:11,color:'var(--text-secondary)',marginBottom:6}}>Repeats on</div>
                       <div style={{display:'flex',gap:5}}>
-                        {DAY_SHORT.map((day,i)=>{
+                        {WEEK_ORDER.map(i=>{const day=DAY_SHORT[i];
                           const on=(editForm.recurrenceDays||[]).includes(i);
                           return <button type="button" key={i} onClick={()=>{const ds=on?editForm.recurrenceDays.filter(d=>d!==i):[...(editForm.recurrenceDays||[]),i];setEditForm({...editForm,recurrenceDays:ds});}} style={{...tog(on),flex:1,padding:'5px 0',fontSize:11}}>{day[0]}</button>;
                         })}
@@ -5323,7 +5328,7 @@ function CalendarView({ state, update, isMobile }) {
                   {editForm.recurrence!=='none'&&(
                     <div style={{marginTop:12}}>
                       <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>End date <span style={{color:'var(--text-muted)'}}>(optional)</span></label>
-                      <input type="date" className="input" value={editForm.recurrenceEnd} onChange={e=>setEditForm({...editForm,recurrenceEnd:e.target.value})}/>
+                      <DateField value={editForm.recurrenceEnd||''} onChange={k=>setEditForm({...editForm,recurrenceEnd:k})} placeholder="No end date" ariaLabel="End date"/>
                     </div>
                   )}
                 </div>
@@ -10996,7 +11001,7 @@ function AssignmentModal({ course, assignId, update, onClose }) {
           <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1.4fr) minmax(0,1fr)', gap:10 }}>
             <div>
               <div style={label}>Due date</div>
-              <input type="date" aria-label="Due date" value={form.due} onChange={e => set({ due:e.target.value })} style={inp}/>
+              <DateField value={form.due} onChange={k => set({ due:k })} placeholder="No due date" ariaLabel="Due date"/>
             </div>
             <div>
               <div style={label}>Weight (%)</div>
@@ -11126,8 +11131,8 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
           <div>
             <div style={label}>Scheduled for</div>
             <div className="lesson-when">
-              <input type="date" aria-label="Scheduled date" value={lesson.planDate || ''} style={inp}
-                onChange={e => set({ planDate:e.target.value || '', ...(e.target.value ? {} : { planTime:'' }) })}/>
+              <DateField value={lesson.planDate || ''} placeholder="Pick a day" ariaLabel="Scheduled date"
+                onChange={k => set({ planDate:k || '', ...(k ? {} : { planTime:'' }) })}/>
               <input type="time" aria-label="Scheduled time" value={lesson.planTime || ''} style={inp} disabled={!lesson.planDate}
                 onChange={e => set({ planTime:e.target.value || '' })}/>
               {lesson.planDate && <button type="button" className="fc-mini" onClick={() => set({ planDate:'', planTime:'' })}>Clear</button>}
@@ -11145,8 +11150,8 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
             </label>
             {lesson.done && (
               <div className="lesson-when">
-                <input type="date" aria-label="Completed date" value={msToDate(lesson.doneAt)} max={todayKey()} style={inp}
-                  onChange={e => e.target.value && set({ doneAt:dateTimeToMs(e.target.value, msToTime(lesson.doneAt) || '12:00') })}/>
+                <DateField value={msToDate(lesson.doneAt)} max={todayKey()} allowClear={false} ariaLabel="Completed date" tone="var(--text-primary)"
+                  onChange={k => k && set({ doneAt:dateTimeToMs(k, msToTime(lesson.doneAt) || '12:00') })}/>
                 <input type="time" aria-label="Completed time" value={msToTime(lesson.doneAt)} style={inp}
                   onChange={e => e.target.value && set({ doneAt:dateTimeToMs(msToDate(lesson.doneAt) || todayKey(), e.target.value) })}/>
               </div>
@@ -11990,11 +11995,11 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
             <div>
               <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Start date</div>
-              <input type="date" value={form.startDate||''} onChange={e => setForm(f => ({ ...f, startDate:e.target.value }))} style={inp}/>
+              <DateField value={form.startDate||''} onChange={k => setForm(f => ({ ...f, startDate:k }))} placeholder="No start date" ariaLabel="Start date" tone="var(--text-primary)"/>
             </div>
             <div>
               <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Expected end date</div>
-              <input type="date" value={form.endDate||''} onChange={e => setForm(f => ({ ...f, endDate:e.target.value }))} style={inp}/>
+              <DateField value={form.endDate||''} onChange={k => setForm(f => ({ ...f, endDate:k }))} placeholder="No end date" ariaLabel="Expected end date"/>
             </div>
           </div>
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
@@ -12359,7 +12364,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:10 }}>
                   <div>
                     <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>{(assignForm.repeat || 'none') === 'none' ? 'Due date' : 'First due / starts'}</div>
-                    <input type="date" value={assignForm.due||''} onChange={e => setAssignForm(f => ({ ...f, due:e.target.value }))} style={{ ...inp, fontSize:12 }}/>
+                    <DateField value={assignForm.due||''} onChange={k => setAssignForm(f => ({ ...f, due:k }))} placeholder="Pick a date" ariaLabel="Due date"/>
                   </div>
                   <div>
                     <div style={{ fontSize:10, color:'var(--text-secondary)', marginBottom:3 }}>Weight (%)</div>
