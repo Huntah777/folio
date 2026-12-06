@@ -4049,6 +4049,8 @@ const getMondayOfWeek = ts => {
   d.setHours(0,0,0,0);
   return d;
 };
+/* a usable timestamp: created if it's a real date, else updated, else now */
+const validTs = (...xs) => { for (const x of xs) { const n = Number(x); if (Number.isFinite(n) && n > 0) return n; } return Date.now(); };
 const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 
 /* ── MinutesField ──
@@ -4151,10 +4153,24 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     update('tasksDeleted', [...(state.tasksDeleted||[]), { id, deletedAt: Date.now() }]);
     setSelectedTaskIds(p=>{const s=new Set(p);s.delete(id);return s;});
   };
-  const archiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:true,updated:Date.now()}:t));
+  /* the archive folder a task lands in (week of its creation date) */
+  const archiveKeyOf = t => fmtKey(getMondayOfWeek(validTs(t.created, t.updated)));
+  const announceArchived = list => {
+    if (!list.length) return;
+    setArchiveOpen(true);
+    setArchFolders(prev => ({ ...prev, ...Object.fromEntries(list.map(t => [archiveKeyOf(t), true])) }));
+    folioNotice(list.length === 1
+      ? `Archived “${list[0].title}” — it's in ${archiveWeekLabel(getMondayOfWeek(validTs(list[0].created, list[0].updated)))}.`
+      : `Archived ${list.length} tasks — find them under Archive.`);
+  };
+  const archiveTask = id => {
+    update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:true,updated:Date.now()}:t));
+    announceArchived(state.tasks.filter(t=>t.id===id));
+  };
   const unarchiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:false,updated:Date.now()}:t));
   const archiveSelectedTasks = () => {
     update('tasks', state.tasks.map(t=>selectedTaskIds.has(t.id)?{...t,archived:true,updated:Date.now()}:t));
+    announceArchived(state.tasks.filter(t=>selectedTaskIds.has(t.id)&&!t.archived));
     setSelectedTaskIds(new Set());
   };
   const toggleTaskSel = (e,id) => { e.stopPropagation(); setSelectedTaskIds(p=>{const s=new Set(p);s.has(id)?s.delete(id):s.add(id);return s;}); };
@@ -4254,7 +4270,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     const archived = state.tasks.filter(t => t.archived && (!tagFilter || (t.tags||[]).includes(tagFilter)));
     const map = new Map();
     archived.forEach(t => {
-      const monday = getMondayOfWeek(t.created || Date.now());
+      const monday = getMondayOfWeek(validTs(t.created, t.updated));
       const key = fmtKey(monday);
       const label = archiveWeekLabel(monday);
       if (!map.has(key)) {
@@ -4631,9 +4647,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       {/* archive section */}
       {archivedGroups.length > 0 && (
         <div style={{marginTop:8,marginBottom:8}}>
-          <button onClick={()=>setArchiveOpen(v=>!v)}
+          <button onClick={()=>setArchiveOpen(v=>!v)} aria-expanded={archiveOpen}
             style={{display:'flex',alignItems:'center',gap:6,background:'none',border:'none',cursor:'pointer',
-                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,
+                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:cafeUI?.onScene?undefined:'var(--text-secondary)',opacity:.95,
                     textTransform:'uppercase',padding:'6px 0',marginBottom:archiveOpen?12:0,fontFamily:'Manrope,sans-serif'}}
             className={cafeUI?.onScene?'cafe-on-scene':undefined}>
             <svg style={{width:12,height:12,transform:archiveOpen?'rotate(90deg)':'none',transition:'transform 150ms',flexShrink:0}}
@@ -4652,7 +4668,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
               <>
                 {archivedGroups.length > 1 && !forceOpen && (
                   <div className="archive-tools">
-                    <button type="button" className="lesson-link" onClick={() => setArchFolders(Object.fromEntries(archivedGroups.map(g => [g.key, !allOpen])))}>
+                    <button type="button" className="archive-all-btn" onClick={() => setArchFolders(Object.fromEntries(archivedGroups.map(g => [g.key, !allOpen])))}>
                       {allOpen ? 'Collapse all folders' : 'Open all folders'}
                     </button>
                   </div>
@@ -4664,7 +4680,8 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                   const panelId = `arch-${wg.key}`;
                   return (
                     <div key={wg.key} className={`archive-folder${open ? ' open' : ''}`}>
-                      <button type="button" className="archive-folder-head" aria-expanded={open} aria-controls={panelId}
+                      <button type="button" className="archive-folder-head" aria-expanded={open} aria-controls={open ? panelId : undefined}
+                        aria-disabled={forceOpen || undefined} title={forceOpen ? 'Showing everything that matches the tag filter' : undefined}
                         onClick={() => !forceOpen && setArchFolders(prev => ({ ...prev, [wg.key]: !open }))}>
                         <svg className="archive-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           {open
@@ -4688,10 +4705,12 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                           {wg.items.map(t=>(
                             <div key={t.id} style={{marginBottom:5}}
                               onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
-                              <div className="card cafe-taskcard" style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px 9px 20px',opacity:.82,'--spine':'var(--border-strong)'}}>
-                                <span style={{fontSize:13,color:'var(--text-secondary)',wordBreak:'break-word',flex:1,minWidth:0}}>{t.title}</span>
-                                <TagChips tags={t.tags||[]} max={2} size={10}/>
-                                {t.due&&<span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0,whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
+                              <div className="card cafe-taskcard archive-row" style={{'--spine':'var(--border-strong)'}}>
+                                <span className="archive-row-title">{t.title || '(untitled)'}</span>
+                                <span className="archive-row-meta">
+                                  <TagChips tags={t.tags||[]} max={2} size={10}/>
+                                  {t.due&&<span style={{fontSize:11,color:'var(--text-secondary)',whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
+                                </span>
                                 <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
                                   <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
                                 </button>
@@ -4731,9 +4750,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       {/* right-click context menu */}
       {ctxMenu&&(
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={()=>setCtxMenu(null)} items={[
+          ...(state.tasks.find(t=>t.id===ctxMenu.id)?.archived ? [] : [   /* archived tasks can't be selected: the selection would be invisible */
           {label:'Select', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
             fn:()=>setSelectedTaskIds(p=>{const s=new Set(p);s.add(ctxMenu.id);return s;})},
-          'sep',
+          'sep', ]),
           state.tasks.find(t=>t.id===ctxMenu.id)?.archived
             ? {label:'Restore', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>, fn:()=>unarchiveTask(ctxMenu.id)}
             : {label:'Archive', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/></svg>, fn:()=>archiveTask(ctxMenu.id)},
@@ -10374,7 +10394,11 @@ const fsrsToSrs = c => ({
   state:c.state, last_review:c.last_review ? +c.last_review : null,
 });
 const endOfDayMs = (key = todayKey()) => parseKey(key).getTime() + DAY_MS - 1;
-const cardDueMs = c => c?.srs ? (Number(c.srs.due) || 0) : (Number(c?.created) || 0);
+/* A new card's first review is the day after it was written — you've only
+   just written the answer, so testing it straight away proves little. "Review
+   all" still lets you go over new cards the same day. */
+const newCardFirstDue = created => { const d = new Date(Number(created) || 0); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d.getTime(); };
+const cardDueMs = c => c?.srs ? (Number(c.srs.due) || 0) : newCardFirstDue(c?.created);
 /* "Due today" means due any time before midnight — learning steps of a few
    minutes, and reviews scheduled for later today, all count. */
 const isCardDue = (c, key = todayKey()) => cardDueMs(c) <= endOfDayMs(key);
@@ -10673,8 +10697,12 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
   });
   const dropPending = () => { pending.current.forEach(k => Files.remove(k)); pending.current = new Set(); };
   const closeAll = () => { dropPending(); onClose(); };
+  const [listQuery, setListQuery] = useState('');
+  const [listFilter, setListFilter] = useState('all');   /* all | due | new | basic | cloze */
+  const [listLimit, setListLimit] = useState(12);
+  /* newest first, so a card you've just added is at the top even in a long deck */
   const list = cards.filter(c => c.courseId === course.id && (!lessonId || c.lessonId === lessonId))
-    .sort((a, b) => (a.created || 0) - (b.created || 0));
+    .sort((a, b) => (b.created || 0) - (a.created || 0));
   const dueN = list.filter(c => isCardDue(c)).length;
 
   useEffect(() => {
@@ -10739,7 +10767,7 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
     } else {
       const card = { id:uid() + uid(), courseId:course.id, lessonId:draft.lessonId || '', ...fields, created:now, updated:now, srs:null };
       update('flashcards', prev => [...(prev || []), card]);
-      setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Card added — it\'s due for its first review now.');
+      setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Card added — its first review is tomorrow.');
     }
     setTimeout(() => (draft.type === 'cloze' ? clozeRef : frontRef).current?.focus(), 0);
   };
@@ -10872,7 +10900,35 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
         <div style={{ padding:'0 20px 18px' }}>
           {list.length === 0 ? (
             <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 0' }}>No cards yet. Write questions that make you recall, not just recognise.</div>
-          ) : list.map(c => {
+          ) : (() => {
+            /* long decks: search, filter, and show a page at a time */
+            const q = listQuery.trim().toLowerCase();
+            const counts = { all:list.length, due:list.filter(c => isCardDue(c)).length, new:list.filter(c => !c.srs).length,
+              basic:list.filter(c => c.type !== 'cloze').length, cloze:list.filter(c => c.type === 'cloze').length };
+            const shown = list.filter(c =>
+              (listFilter === 'all' || (listFilter === 'due' && isCardDue(c)) || (listFilter === 'new' && !c.srs)
+                || (listFilter === 'basic' && c.type !== 'cloze') || (listFilter === 'cloze' && c.type === 'cloze'))
+              && (!q || [cardPreview(c), c.back, lessons.find(x => x.id === c.lessonId)?.title].filter(Boolean).join(' ').toLowerCase().includes(q)));
+            const page = shown.slice(0, listLimit);
+            return (
+              <>
+                <div className="fc-list-head">
+                  <span>Cards · {list.length}</span>
+                  {list.length > 6 && (
+                    <input type="search" value={listQuery} onChange={e => { setListQuery(e.target.value); setListLimit(12); }}
+                      placeholder="Search cards…" aria-label="Search cards" className="fc-list-search"/>
+                  )}
+                </div>
+                {list.length > 6 && (
+                  <div className="fc-list-filters" role="group" aria-label="Filter cards">
+                    {[['all','All'],['due','Due'],['new','New'],['basic','Q&A'],['cloze','Blanks']].filter(([id]) => id === 'all' || counts[id] > 0).map(([id, label]) => (
+                      <button key={id} type="button" className={`fc-filter${listFilter === id ? ' on' : ''}`} aria-pressed={listFilter === id}
+                        onClick={() => { setListFilter(id); setListLimit(12); }}>{label} <span>{counts[id]}</span></button>
+                    ))}
+                  </div>
+                )}
+                {shown.length === 0 && <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 0' }}>No cards match.</div>}
+                {page.map(c => {
             const l = !lessonId && c.lessonId ? lessons.find(x => x.id === c.lessonId) : null;
             const due = isCardDue(c);
             return (
@@ -10882,14 +10938,22 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
                   <div style={{ fontSize:11, color:'var(--text-secondary)', marginTop:2 }}>
                     {c.type === 'cloze' ? 'Blanks' : 'Q&A'}
                     {l ? ` · ${l.title}` : ''}
-                    {' · '}{!c.srs ? 'New' : due ? 'Due' : `Next ${new Date(cardDueMs(c)).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}`}
+                    {' · '}{!c.srs ? (due ? 'New · ready' : 'New · first review tomorrow') : due ? 'Due' : `Next ${new Date(cardDueMs(c)).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}`}
                   </div>
                 </div>
                 <button type="button" className="fc-mini" onClick={() => edit(c)}>Edit</button>
                 <button type="button" className="fc-mini" style={{ color:'var(--danger)' }} onClick={() => del(c.id)} aria-label="Delete card">Delete</button>
               </div>
             );
-          })}
+                })}
+                {shown.length > page.length && (
+                  <button type="button" className="fc-more" onClick={() => setListLimit(n => n + 24)}>
+                    Show {Math.min(24, shown.length - page.length)} more <span>({shown.length - page.length} hidden)</span>
+                  </button>
+                )}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>
