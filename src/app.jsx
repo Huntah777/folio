@@ -2690,6 +2690,19 @@ function FolderPickerDropdown({ value, folders, onChange }) {
 }
 
 /* ── NoteEditor ── */
+/* Grow a note's text box to fit its text, so a long paragraph that wraps never
+   gets its own little scrollbar inside the page. The page's scroll position is
+   kept while measuring. */
+function fitTextarea(el) {
+  if (!el) return;
+  let sp = el.parentElement;
+  while (sp && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
+  const top = sp ? sp.scrollTop : 0;
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+  if (sp && sp.scrollTop !== top) sp.scrollTop = top;
+}
+
 function NoteEditor({ note, state, update, isMobile }) {
   const [showCode, setShowCode] = useState(false);
   const [codeLang, setCodeLang] = useState('javascript');
@@ -2712,6 +2725,14 @@ function NoteEditor({ note, state, update, isMobile }) {
   const [pdfBusy, setPdfBusy] = useState(null); /* null | {label, error} */
   const activeTA = useRef(null); /* { el, partIdx, pos } */
   const editorRoot = useRef(null);
+  useLayoutEffect(() => { editorRoot.current?.querySelectorAll('textarea.editor-body').forEach(fitTextarea); });
+  useEffect(() => {
+    const refit = () => editorRoot.current?.querySelectorAll('textarea.editor-body').forEach(fitTextarea);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(refit) : null;   /* width changes re-wrap the text */
+    if (ro && editorRoot.current) ro.observe(editorRoot.current);
+    window.addEventListener('resize', refit);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', refit); };
+  }, []);
   const pasteRef   = useRef(null);  /* latest addImages, for the listener below */
   /* Paste an image (Snipping Tool: Win+Shift+S, then Ctrl+V) anywhere in the
      note — while typing or just reading it. Text pastes are left alone. */
@@ -9418,7 +9439,43 @@ function pomSkip(pom, setPom, tasks, update, task) {
 
 /* `hidden` keeps the widget mounted — it owns the tick and phase-end effects —
    while another view (the Student Hub) shows the timer itself. */
+/* Is an in-page Study timer card (Student Hub, Today, a course) on screen and
+   not covered by a dialog? Then the floating timer would only duplicate it.
+   Anywhere else — another page, scrolled past the card, a lesson-notes window
+   open over it — the floating timer shows. */
+function useTimerCardOnScreen(active) {
+  const [onScreen, setOnScreen] = useState(false);
+  useEffect(() => {
+    if (!active || typeof IntersectionObserver === 'undefined') { setOnScreen(false); return; }
+    const seen = new Map();
+    const recompute = () => setOnScreen([...seen.values()].some(Boolean) && !document.querySelector('.modal-bg'));
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(en => seen.set(en.target, en.isIntersecting && en.intersectionRatio >= 0.5));
+      recompute();
+    }, { threshold:[0, 0.5, 1] });
+    let raf = 0;
+    const scan = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const now = new Set(document.querySelectorAll('[data-timer-card]'));
+        for (const el of [...seen.keys()]) if (!now.has(el)) { io.unobserve(el); seen.delete(el); }
+        now.forEach(el => { if (!seen.has(el)) { seen.set(el, false); io.observe(el); } });
+        recompute();
+      });
+    };
+    const mo = new MutationObserver(scan);
+    mo.observe(document.body, { childList:true, subtree:true });
+    scan();
+    return () => { cancelAnimationFrame(raf); mo.disconnect(); io.disconnect(); };
+  }, [active]);
+  return onScreen;
+}
+const POM_MINI_KEY = 'folio_pom_mini';
+
 function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
+  /* minimised to a small pill (remembered on this device) */
+  const [mini, setMiniRaw] = useState(() => { try { return localStorage.getItem(POM_MINI_KEY) === '1'; } catch { return false; } });
+  const setMini = v => { setMiniRaw(v); try { localStorage.setItem(POM_MINI_KEY, v ? '1' : '0'); } catch {} };
   const task = tasks.find(t => t.id === pom?.taskId);
   const [notifPerm, setNotifPerm] = useState(('Notification' in window) ? Notification.permission : 'denied');
 
@@ -9501,6 +9558,30 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
     : pom.awaitingStart ? (isWork ? 'Focus ready' : (pom.long ? 'Long break ready' : 'Break ready'))
     : (isWork ? 'Focus' : (pom.long ? 'Long break' : 'Break'));
 
+  const running = !pom.paused && !pom.awaitingStart;
+  if (mini) {
+    const rm = 11, cm = 2 * Math.PI * rm;
+    return (
+      <div className="pom-mini" role="timer" aria-live="off" aria-label={`${badgeLabel}: ${fmt(pom.remaining)} left`}
+        style={{ bottom:isMobile ? 'calc(var(--nav-total) + 12px)' : 24, '--pa':accent }}>
+        <button type="button" className="pom-mini-main" onClick={() => setMini(false)} title="Show the full timer">
+          <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+            <circle cx="13" cy="13" r={rm} fill="none" stroke="var(--border)" strokeWidth="3"/>
+            <circle cx="13" cy="13" r={rm} fill="none" stroke={accent} strokeWidth="3" strokeDasharray={cm} strokeDashoffset={cm * (1 - progress)} strokeLinecap="round" transform="rotate(-90 13 13)"/>
+          </svg>
+          <span className="pom-mini-time">{fmt(pom.remaining)}</span>
+          <span className="pom-mini-label">{badgeLabel}</span>
+        </button>
+        {!isCap && (
+          <button type="button" className="pom-mini-btn" onClick={() => pomPlayClick(pom, setPom, task)}
+            aria-label={pom.awaitingStart ? 'Start' : running ? 'Pause' : 'Resume'} title={pom.awaitingStart ? 'Start' : running ? 'Pause' : 'Resume'}>
+            {running ? CAFE_PAUSE : CAFE_PLAY}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div style={{position:'fixed',bottom:isMobile?'calc(var(--nav-total) + 12px)':24,right:16,
       background:'var(--modal-bg)',border:`1px solid ${accent}30`,borderRadius:16,
@@ -9518,8 +9599,12 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
           {Array.from({length:dots},(_,i)=>(
             <span key={i} style={{width:5,height:5,borderRadius:99,background:'var(--accent)'}}/>
           ))}
+          <button type="button" onClick={()=>setMini(true)} aria-label="Minimise timer" title="Minimise"
+            style={{background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:6}}>
+            <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
           <button onClick={()=>pomStop(pom,setPom,tasks,update,task)} style={{background:'none',border:'none',color:'var(--text-muted)',
-            cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:6}}
+            cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:2}}
             onMouseEnter={e=>e.currentTarget.style.color='var(--danger)'}
             onMouseLeave={e=>e.currentTarget.style.color='var(--text-muted)'} title="End session">
             <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -10249,14 +10334,14 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
     </div>
   );
   if (compact) return (
-    <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
+    <div className="card" data-timer-card style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
       {ring}
       <div style={{ flex:1, minWidth:180, display:'flex', flexDirection:'column', gap:8 }}>{header}{controls}{cups}</div>
       {alertHint}
     </div>
   );
   return (
-    <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
+    <div className="card" data-timer-card style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
       {header}
       {ring}
       {controls}
@@ -12968,6 +13053,7 @@ function App() {
     return () => window.removeEventListener('folio-update-ready', on);
   }, []);
   const [pom, setPom] = useState(null);
+  const timerCardOnScreen = useTimerCardOnScreen(!!pom);
   /* Floating media player: any view can ask for it with openMedia(). Device-
      local and never synced; lives here so it survives view changes. */
   const [mediaReq, setMediaReq] = useState(null);
@@ -13431,7 +13517,7 @@ function App() {
       )}
       {mediaReq && <MediaPanel req={mediaReq} state={state} update={update} isMobile={isMobile} onClose={()=>setMediaReq(null)}/>}
       <PomodoroWidget pom={pom} setPom={setPom} tasks={state.tasks} update={update} isMobile={isMobile}
-        hidden={state.ui.view==='student'}/>
+        hidden={timerCardOnScreen}/>
     </div>
   );
 }

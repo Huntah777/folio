@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=c0d08c0b59"></script>
+<script src="/boot.js?v=2236351c06"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=c0d08c0b59"></script>
+<script src="/tw-config.js?v=2236351c06"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -194,7 +194,7 @@ html,body{height:100%;background:var(--bg-app);color:var(--text-primary);font-fa
 
 /* editor */
 .editor-title{background:transparent;border:none;outline:none;font-family:'Fraunces',serif;font-size:30px;font-weight:600;color:var(--text-primary);width:100%;resize:none;line-height:1.25}
-.editor-body{background:transparent;border:none;outline:none;font-family:'Manrope',sans-serif;font-size:14.5px;color:var(--text-quaternary);line-height:1.75;width:100%;resize:none;flex:1}
+.editor-body{overflow-y:hidden;background:transparent;border:none;outline:none;font-family:'Manrope',sans-serif;font-size:14.5px;color:var(--text-quaternary);line-height:1.75;width:100%;resize:none;flex:1}
 textarea::placeholder{color:var(--text-muted)}
 input::placeholder{color:var(--text-muted)}
 input:focus,textarea:focus{outline:none}
@@ -635,6 +635,13 @@ button.tick.on{background:var(--accent)}
 .archive-folder-chev{width:12px;height:12px;flex-shrink:0;color:var(--text-secondary);transition:transform 150ms}
 .archive-folder-body{margin:8px 0 14px 14px;padding-left:12px;border-left:2px dashed var(--border-strong)}
 @media(max-width:600px){.archive-folder-tags{display:none}}
+/* minimised Pomodoro pill */
+.pom-mini{position:fixed;right:16px;z-index:9000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:99px;background:var(--modal-bg);border:1px solid color-mix(in srgb,var(--pa) 45%,transparent);box-shadow:var(--shadow-3);font-family:'Manrope',sans-serif}
+.pom-mini-main{display:flex;align-items:center;gap:8px;background:none;border:none;cursor:pointer;padding:3px 10px 3px 4px;border-radius:99px;color:var(--text-primary)}
+.pom-mini-time{font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.pom-mini-label{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--pa)}
+.pom-mini-btn{width:34px;height:34px;border-radius:99px;border:none;background:color-mix(in srgb,var(--pa) 18%,transparent);color:var(--pa);display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.pom-mini-btn svg{width:14px;height:14px}
 .fc-row{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:var(--fill);margin-bottom:6px}
 .fc-mini{background:none;border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;cursor:pointer;flex-shrink:0}
 .fc-lesson-btn{background:var(--fill);border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:10.5px;font-weight:600;padding:2px 8px;cursor:pointer;flex-shrink:0;white-space:nowrap}
@@ -748,7 +755,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=c0d08c0b59"></script>
+<script src="/app.js?v=2236351c06"></script>
 
 </body>
 </html>
