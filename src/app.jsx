@@ -2690,6 +2690,19 @@ function FolderPickerDropdown({ value, folders, onChange }) {
 }
 
 /* ── NoteEditor ── */
+/* Grow a note's text box to fit its text, so a long paragraph that wraps never
+   gets its own little scrollbar inside the page. The page's scroll position is
+   kept while measuring. */
+function fitTextarea(el) {
+  if (!el) return;
+  let sp = el.parentElement;
+  while (sp && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
+  const top = sp ? sp.scrollTop : 0;
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+  if (sp && sp.scrollTop !== top) sp.scrollTop = top;
+}
+
 function NoteEditor({ note, state, update, isMobile }) {
   const [showCode, setShowCode] = useState(false);
   const [codeLang, setCodeLang] = useState('javascript');
@@ -2712,6 +2725,14 @@ function NoteEditor({ note, state, update, isMobile }) {
   const [pdfBusy, setPdfBusy] = useState(null); /* null | {label, error} */
   const activeTA = useRef(null); /* { el, partIdx, pos } */
   const editorRoot = useRef(null);
+  useLayoutEffect(() => { editorRoot.current?.querySelectorAll('textarea.editor-body').forEach(fitTextarea); });
+  useEffect(() => {
+    const refit = () => editorRoot.current?.querySelectorAll('textarea.editor-body').forEach(fitTextarea);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(refit) : null;   /* width changes re-wrap the text */
+    if (ro && editorRoot.current) ro.observe(editorRoot.current);
+    window.addEventListener('resize', refit);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', refit); };
+  }, []);
   const pasteRef   = useRef(null);  /* latest addImages, for the listener below */
   /* Paste an image (Snipping Tool: Win+Shift+S, then Ctrl+V) anywhere in the
      note — while typing or just reading it. Text pastes are left alone. */
@@ -4028,6 +4049,8 @@ const getMondayOfWeek = ts => {
   d.setHours(0,0,0,0);
   return d;
 };
+/* a usable timestamp: created if it's a real date, else updated, else now */
+const validTs = (...xs) => { for (const x of xs) { const n = Number(x); if (Number.isFinite(n) && n > 0) return n; } return Date.now(); };
 const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 
 /* ── MinutesField ──
@@ -4090,6 +4113,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const [selectedTaskIds, setSelectedTaskIds] = useState(new Set());
   const [ctxMenu, setCtxMenu] = useState(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /* which archive week-folders are open (key → bool); the newest week starts open.
+     Remembered on this device. */
+  const [archFolders, setArchFoldersRaw] = useState(() => { try { return JSON.parse(localStorage.getItem('folio_archive_folders') || '{}') || {}; } catch { return {}; } });
+  const setArchFolders = fn => setArchFoldersRaw(prev => { const next = typeof fn === 'function' ? fn(prev) : fn; try { localStorage.setItem('folio_archive_folders', JSON.stringify(next)); } catch {} return next; });
   /* 'list' (grouped by date) or 'columns' (one column per priority); remembered on this device */
   const [layout, setLayoutRaw] = useState(() => { try { return localStorage.getItem('folio_tasks_layout') === 'columns' ? 'columns' : 'list'; } catch { return 'list'; } });
   const setLayout = v => { setLayoutRaw(v); try { localStorage.setItem('folio_tasks_layout', v); } catch {} };
@@ -4126,10 +4153,24 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     update('tasksDeleted', [...(state.tasksDeleted||[]), { id, deletedAt: Date.now() }]);
     setSelectedTaskIds(p=>{const s=new Set(p);s.delete(id);return s;});
   };
-  const archiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:true,updated:Date.now()}:t));
+  /* the archive folder a task lands in (week of its creation date) */
+  const archiveKeyOf = t => fmtKey(getMondayOfWeek(validTs(t.created, t.updated)));
+  const announceArchived = list => {
+    if (!list.length) return;
+    setArchiveOpen(true);
+    setArchFolders(prev => ({ ...prev, ...Object.fromEntries(list.map(t => [archiveKeyOf(t), true])) }));
+    folioNotice(list.length === 1
+      ? `Archived “${list[0].title}” — it's in ${archiveWeekLabel(getMondayOfWeek(validTs(list[0].created, list[0].updated)))}.`
+      : `Archived ${list.length} tasks — find them under Archive.`);
+  };
+  const archiveTask = id => {
+    update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:true,updated:Date.now()}:t));
+    announceArchived(state.tasks.filter(t=>t.id===id));
+  };
   const unarchiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:false,updated:Date.now()}:t));
   const archiveSelectedTasks = () => {
     update('tasks', state.tasks.map(t=>selectedTaskIds.has(t.id)?{...t,archived:true,updated:Date.now()}:t));
+    announceArchived(state.tasks.filter(t=>selectedTaskIds.has(t.id)&&!t.archived));
     setSelectedTaskIds(new Set());
   };
   const toggleTaskSel = (e,id) => { e.stopPropagation(); setSelectedTaskIds(p=>{const s=new Set(p);s.has(id)?s.delete(id):s.add(id);return s;}); };
@@ -4229,10 +4270,14 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     const archived = state.tasks.filter(t => t.archived && (!tagFilter || (t.tags||[]).includes(tagFilter)));
     const map = new Map();
     archived.forEach(t => {
-      const monday = getMondayOfWeek(t.created || Date.now());
-      const key = monday.toISOString().slice(0,10);
+      const monday = getMondayOfWeek(validTs(t.created, t.updated));
+      const key = fmtKey(monday);
       const label = archiveWeekLabel(monday);
-      if (!map.has(key)) map.set(key, { label, key, items:[] });
+      if (!map.has(key)) {
+        const sunday = new Date(monday); sunday.setDate(sunday.getDate() + 6);
+        const f = d => d.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+        map.set(key, { label, key, range:`${f(monday)} – ${f(sunday)}`, items:[] });
+      }
       map.get(key).items.push(t);
     });
     return [...map.values()].sort((a,b) => b.key.localeCompare(a.key));
@@ -4602,9 +4647,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       {/* archive section */}
       {archivedGroups.length > 0 && (
         <div style={{marginTop:8,marginBottom:8}}>
-          <button onClick={()=>setArchiveOpen(v=>!v)}
+          <button onClick={()=>setArchiveOpen(v=>!v)} aria-expanded={archiveOpen}
             style={{display:'flex',alignItems:'center',gap:6,background:'none',border:'none',cursor:'pointer',
-                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:cafeUI?.onScene?undefined:'var(--text-muted)',opacity:.85,
+                    fontSize:11,fontWeight:700,letterSpacing:'.08em',color:cafeUI?.onScene?undefined:'var(--text-secondary)',opacity:.95,
                     textTransform:'uppercase',padding:'6px 0',marginBottom:archiveOpen?12:0,fontFamily:'Manrope,sans-serif'}}
             className={cafeUI?.onScene?'cafe-on-scene':undefined}>
             <svg style={{width:12,height:12,transform:archiveOpen?'rotate(90deg)':'none',transition:'transform 150ms',flexShrink:0}}
@@ -4615,31 +4660,74 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
             Archive
             <span>· {archivedGroups.reduce((n,g)=>n+g.items.length,0)}</span>
           </button>
-          {archiveOpen && archivedGroups.map(wg => (
-            <div key={wg.key} style={{marginBottom:22}}>
-              <ShelfLabel style={{marginBottom:8}}>{wg.label} · {wg.items.length}</ShelfLabel>
-              {wg.items.map(t=>(
-                <div key={t.id} style={{marginBottom:5}}
-                  onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
-                  <div className="card cafe-taskcard" style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px 9px 20px',opacity:.72,'--spine':'var(--border-strong)'}}>
-                    <svg style={{width:11,height:11,color:'var(--text-muted)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/>
-                    </svg>
-                    <span style={{fontSize:13,color:'var(--text-muted)',wordBreak:'break-word',flex:1,minWidth:0}}>{t.title}</span>
-                    <TagChips tags={t.tags||[]} max={2} size={10}/>
-                    <div style={{flex:1}}/>
-                    {t.due&&<span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0,whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
-                    <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
-                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
-                    </button>
-                    <button onClick={()=>delTask(t.id)} className="icon-btn danger" title="Delete permanently">
-                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          {archiveOpen && (() => {
+            const forceOpen = !!tagFilter;           /* filtering by a tag: show what matched */
+            const isOpen = (g, idx) => forceOpen || (archFolders[g.key] ?? idx === 0);
+            const allOpen = archivedGroups.every((g, i) => isOpen(g, i));
+            return (
+              <>
+                {archivedGroups.length > 1 && !forceOpen && (
+                  <div className="archive-tools">
+                    <button type="button" className="archive-all-btn" onClick={() => setArchFolders(Object.fromEntries(archivedGroups.map(g => [g.key, !allOpen])))}>
+                      {allOpen ? 'Collapse all folders' : 'Open all folders'}
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
-          ))}
+                )}
+                {archivedGroups.map((wg, idx) => {
+                  const open = isOpen(wg, idx);
+                  const tagTop = Object.entries(wg.items.reduce((m, t) => { (t.tags||[]).forEach(x => { m[x] = (m[x]||0) + 1; }); return m; }, {}))
+                    .sort((a, b) => b[1] - a[1]).slice(0, 3);
+                  const panelId = `arch-${wg.key}`;
+                  return (
+                    <div key={wg.key} className={`archive-folder${open ? ' open' : ''}`}>
+                      <button type="button" className="archive-folder-head" aria-expanded={open} aria-controls={open ? panelId : undefined}
+                        aria-disabled={forceOpen || undefined} title={forceOpen ? 'Showing everything that matches the tag filter' : undefined}
+                        onClick={() => !forceOpen && setArchFolders(prev => ({ ...prev, [wg.key]: !open }))}>
+                        <svg className="archive-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          {open
+                            ? <path d="M3 8V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v1M3.4 10h17.7a1 1 0 0 1 1 1.25l-1.6 7A1.5 1.5 0 0 1 19 19.4H5a1.5 1.5 0 0 1-1.5-1.2L2.2 11.3A1 1 0 0 1 3.4 10Z"/>
+                            : <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V6.5Z"/>}
+                        </svg>
+                        <span className="archive-folder-title">
+                          <b>{wg.label}</b>
+                          <span>{wg.range}</span>
+                        </span>
+                        {!open && tagTop.length > 0 && (
+                          <span className="archive-folder-tags">
+                            {tagTop.map(([tg, n]) => <span key={tg} className="tag" style={{ background:`${tagColor(tg)}18`, color:tagColor(tg), fontSize:10 }}>{tg}{n > 1 ? ` ${n}` : ''}</span>)}
+                          </span>
+                        )}
+                        <span className="archive-folder-count" aria-label={`${wg.items.length} tasks`}>{wg.items.length}</span>
+                        <svg className="archive-folder-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true" style={{ transform:open ? 'rotate(90deg)' : 'none' }}><polyline points="9 18 15 12 9 6"/></svg>
+                      </button>
+                      {open && (
+                        <div id={panelId} className="archive-folder-body" role="region" aria-label={wg.label}>
+                          {wg.items.map(t=>(
+                            <div key={t.id} style={{marginBottom:5}}
+                              onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
+                              <div className="card cafe-taskcard archive-row" style={{'--spine':'var(--border-strong)'}}>
+                                <span className="archive-row-title">{t.title || '(untitled)'}</span>
+                                <span className="archive-row-meta">
+                                  <TagChips tags={t.tags||[]} max={2} size={10}/>
+                                  {t.due&&<span style={{fontSize:11,color:'var(--text-secondary)',whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
+                                </span>
+                                <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
+                                  <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
+                                </button>
+                                <button onClick={()=>delTask(t.id)} className="icon-btn danger" title="Delete permanently">
+                                  <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -4662,9 +4750,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       {/* right-click context menu */}
       {ctxMenu&&(
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={()=>setCtxMenu(null)} items={[
+          ...(state.tasks.find(t=>t.id===ctxMenu.id)?.archived ? [] : [   /* archived tasks can't be selected: the selection would be invisible */
           {label:'Select', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
             fn:()=>setSelectedTaskIds(p=>{const s=new Set(p);s.add(ctxMenu.id);return s;})},
-          'sep',
+          'sep', ]),
           state.tasks.find(t=>t.id===ctxMenu.id)?.archived
             ? {label:'Restore', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>, fn:()=>unarchiveTask(ctxMenu.id)}
             : {label:'Archive', icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:13,height:13}}><rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/></svg>, fn:()=>archiveTask(ctxMenu.id)},
@@ -9370,7 +9459,43 @@ function pomSkip(pom, setPom, tasks, update, task) {
 
 /* `hidden` keeps the widget mounted — it owns the tick and phase-end effects —
    while another view (the Student Hub) shows the timer itself. */
+/* Is an in-page Study timer card (Student Hub, Today, a course) on screen and
+   not covered by a dialog? Then the floating timer would only duplicate it.
+   Anywhere else — another page, scrolled past the card, a lesson-notes window
+   open over it — the floating timer shows. */
+function useTimerCardOnScreen(active) {
+  const [onScreen, setOnScreen] = useState(false);
+  useEffect(() => {
+    if (!active || typeof IntersectionObserver === 'undefined') { setOnScreen(false); return; }
+    const seen = new Map();
+    const recompute = () => setOnScreen([...seen.values()].some(Boolean) && !document.querySelector('.modal-bg'));
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(en => seen.set(en.target, en.isIntersecting && en.intersectionRatio >= 0.5));
+      recompute();
+    }, { threshold:[0, 0.5, 1] });
+    let raf = 0;
+    const scan = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const now = new Set(document.querySelectorAll('[data-timer-card]'));
+        for (const el of [...seen.keys()]) if (!now.has(el)) { io.unobserve(el); seen.delete(el); }
+        now.forEach(el => { if (!seen.has(el)) { seen.set(el, false); io.observe(el); } });
+        recompute();
+      });
+    };
+    const mo = new MutationObserver(scan);
+    mo.observe(document.body, { childList:true, subtree:true });
+    scan();
+    return () => { cancelAnimationFrame(raf); mo.disconnect(); io.disconnect(); };
+  }, [active]);
+  return onScreen;
+}
+const POM_MINI_KEY = 'folio_pom_mini';
+
 function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
+  /* minimised to a small pill (remembered on this device) */
+  const [mini, setMiniRaw] = useState(() => { try { return localStorage.getItem(POM_MINI_KEY) === '1'; } catch { return false; } });
+  const setMini = v => { setMiniRaw(v); try { localStorage.setItem(POM_MINI_KEY, v ? '1' : '0'); } catch {} };
   const task = tasks.find(t => t.id === pom?.taskId);
   const [notifPerm, setNotifPerm] = useState(('Notification' in window) ? Notification.permission : 'denied');
 
@@ -9453,6 +9578,30 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
     : pom.awaitingStart ? (isWork ? 'Focus ready' : (pom.long ? 'Long break ready' : 'Break ready'))
     : (isWork ? 'Focus' : (pom.long ? 'Long break' : 'Break'));
 
+  const running = !pom.paused && !pom.awaitingStart;
+  if (mini) {
+    const rm = 11, cm = 2 * Math.PI * rm;
+    return (
+      <div className="pom-mini" role="timer" aria-live="off" aria-label={`${badgeLabel}: ${fmt(pom.remaining)} left`}
+        style={{ bottom:isMobile ? 'calc(var(--nav-total) + 12px)' : 24, '--pa':accent }}>
+        <button type="button" className="pom-mini-main" onClick={() => setMini(false)} title="Show the full timer">
+          <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+            <circle cx="13" cy="13" r={rm} fill="none" stroke="var(--border)" strokeWidth="3"/>
+            <circle cx="13" cy="13" r={rm} fill="none" stroke={accent} strokeWidth="3" strokeDasharray={cm} strokeDashoffset={cm * (1 - progress)} strokeLinecap="round" transform="rotate(-90 13 13)"/>
+          </svg>
+          <span className="pom-mini-time">{fmt(pom.remaining)}</span>
+          <span className="pom-mini-label">{badgeLabel}</span>
+        </button>
+        {!isCap && (
+          <button type="button" className="pom-mini-btn" onClick={() => pomPlayClick(pom, setPom, task)}
+            aria-label={pom.awaitingStart ? 'Start' : running ? 'Pause' : 'Resume'} title={pom.awaitingStart ? 'Start' : running ? 'Pause' : 'Resume'}>
+            {running ? CAFE_PAUSE : CAFE_PLAY}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div style={{position:'fixed',bottom:isMobile?'calc(var(--nav-total) + 12px)':24,right:16,
       background:'var(--modal-bg)',border:`1px solid ${accent}30`,borderRadius:16,
@@ -9470,8 +9619,12 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
           {Array.from({length:dots},(_,i)=>(
             <span key={i} style={{width:5,height:5,borderRadius:99,background:'var(--accent)'}}/>
           ))}
+          <button type="button" onClick={()=>setMini(true)} aria-label="Minimise timer" title="Minimise"
+            style={{background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:6}}>
+            <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
           <button onClick={()=>pomStop(pom,setPom,tasks,update,task)} style={{background:'none',border:'none',color:'var(--text-muted)',
-            cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:6}}
+            cursor:'pointer',padding:'2px',lineHeight:1,marginLeft:2}}
             onMouseEnter={e=>e.currentTarget.style.color='var(--danger)'}
             onMouseLeave={e=>e.currentTarget.style.color='var(--text-muted)'} title="End session">
             <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -10201,14 +10354,14 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
     </div>
   );
   if (compact) return (
-    <div className="card" style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
+    <div className="card" data-timer-card style={{ padding:'14px 18px', display:'flex', alignItems:'center', gap:16, flexWrap:'wrap', marginBottom:24 }}>
       {ring}
       <div style={{ flex:1, minWidth:180, display:'flex', flexDirection:'column', gap:8 }}>{header}{controls}{cups}</div>
       {alertHint}
     </div>
   );
   return (
-    <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
+    <div className="card" data-timer-card style={{ padding:'16px 18px', display:'flex', flexDirection:'column', alignItems:'center', gap:10, textAlign:'center' }}>
       {header}
       {ring}
       {controls}
@@ -10241,7 +10394,11 @@ const fsrsToSrs = c => ({
   state:c.state, last_review:c.last_review ? +c.last_review : null,
 });
 const endOfDayMs = (key = todayKey()) => parseKey(key).getTime() + DAY_MS - 1;
-const cardDueMs = c => c?.srs ? (Number(c.srs.due) || 0) : (Number(c?.created) || 0);
+/* A new card's first review is the day after it was written — you've only
+   just written the answer, so testing it straight away proves little. "Review
+   all" still lets you go over new cards the same day. */
+const newCardFirstDue = created => { const d = new Date(Number(created) || 0); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d.getTime(); };
+const cardDueMs = c => c?.srs ? (Number(c.srs.due) || 0) : newCardFirstDue(c?.created);
 /* "Due today" means due any time before midnight — learning steps of a few
    minutes, and reviews scheduled for later today, all count. */
 const isCardDue = (c, key = todayKey()) => cardDueMs(c) <= endOfDayMs(key);
@@ -10540,8 +10697,12 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
   });
   const dropPending = () => { pending.current.forEach(k => Files.remove(k)); pending.current = new Set(); };
   const closeAll = () => { dropPending(); onClose(); };
+  const [listQuery, setListQuery] = useState('');
+  const [listFilter, setListFilter] = useState('all');   /* all | due | new | basic | cloze */
+  const [listLimit, setListLimit] = useState(12);
+  /* newest first, so a card you've just added is at the top even in a long deck */
   const list = cards.filter(c => c.courseId === course.id && (!lessonId || c.lessonId === lessonId))
-    .sort((a, b) => (a.created || 0) - (b.created || 0));
+    .sort((a, b) => (b.created || 0) - (a.created || 0));
   const dueN = list.filter(c => isCardDue(c)).length;
 
   useEffect(() => {
@@ -10606,7 +10767,7 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
     } else {
       const card = { id:uid() + uid(), courseId:course.id, lessonId:draft.lessonId || '', ...fields, created:now, updated:now, srs:null };
       update('flashcards', prev => [...(prev || []), card]);
-      setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Card added — it\'s due for its first review now.');
+      setDraft({ ...blank, type:draft.type, lessonId:draft.lessonId }); setMsg('Card added — its first review is tomorrow.');
     }
     setTimeout(() => (draft.type === 'cloze' ? clozeRef : frontRef).current?.focus(), 0);
   };
@@ -10739,7 +10900,35 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
         <div style={{ padding:'0 20px 18px' }}>
           {list.length === 0 ? (
             <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 0' }}>No cards yet. Write questions that make you recall, not just recognise.</div>
-          ) : list.map(c => {
+          ) : (() => {
+            /* long decks: search, filter, and show a page at a time */
+            const q = listQuery.trim().toLowerCase();
+            const counts = { all:list.length, due:list.filter(c => isCardDue(c)).length, new:list.filter(c => !c.srs).length,
+              basic:list.filter(c => c.type !== 'cloze').length, cloze:list.filter(c => c.type === 'cloze').length };
+            const shown = list.filter(c =>
+              (listFilter === 'all' || (listFilter === 'due' && isCardDue(c)) || (listFilter === 'new' && !c.srs)
+                || (listFilter === 'basic' && c.type !== 'cloze') || (listFilter === 'cloze' && c.type === 'cloze'))
+              && (!q || [cardPreview(c), c.back, lessons.find(x => x.id === c.lessonId)?.title].filter(Boolean).join(' ').toLowerCase().includes(q)));
+            const page = shown.slice(0, listLimit);
+            return (
+              <>
+                <div className="fc-list-head">
+                  <span>Cards · {list.length}</span>
+                  {list.length > 6 && (
+                    <input type="search" value={listQuery} onChange={e => { setListQuery(e.target.value); setListLimit(12); }}
+                      placeholder="Search cards…" aria-label="Search cards" className="fc-list-search"/>
+                  )}
+                </div>
+                {list.length > 6 && (
+                  <div className="fc-list-filters" role="group" aria-label="Filter cards">
+                    {[['all','All'],['due','Due'],['new','New'],['basic','Q&A'],['cloze','Blanks']].filter(([id]) => id === 'all' || counts[id] > 0).map(([id, label]) => (
+                      <button key={id} type="button" className={`fc-filter${listFilter === id ? ' on' : ''}`} aria-pressed={listFilter === id}
+                        onClick={() => { setListFilter(id); setListLimit(12); }}>{label} <span>{counts[id]}</span></button>
+                    ))}
+                  </div>
+                )}
+                {shown.length === 0 && <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 0' }}>No cards match.</div>}
+                {page.map(c => {
             const l = !lessonId && c.lessonId ? lessons.find(x => x.id === c.lessonId) : null;
             const due = isCardDue(c);
             return (
@@ -10749,14 +10938,22 @@ function FlashcardsModal({ course, lessonId, cards, update, onStudy, onClose }) 
                   <div style={{ fontSize:11, color:'var(--text-secondary)', marginTop:2 }}>
                     {c.type === 'cloze' ? 'Blanks' : 'Q&A'}
                     {l ? ` · ${l.title}` : ''}
-                    {' · '}{!c.srs ? 'New' : due ? 'Due' : `Next ${new Date(cardDueMs(c)).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}`}
+                    {' · '}{!c.srs ? (due ? 'New · ready' : 'New · first review tomorrow') : due ? 'Due' : `Next ${new Date(cardDueMs(c)).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}`}
                   </div>
                 </div>
                 <button type="button" className="fc-mini" onClick={() => edit(c)}>Edit</button>
                 <button type="button" className="fc-mini" style={{ color:'var(--danger)' }} onClick={() => del(c.id)} aria-label="Delete card">Delete</button>
               </div>
             );
-          })}
+                })}
+                {shown.length > page.length && (
+                  <button type="button" className="fc-more" onClick={() => setListLimit(n => n + 24)}>
+                    Show {Math.min(24, shown.length - page.length)} more <span>({shown.length - page.length} hidden)</span>
+                  </button>
+                )}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>
@@ -12920,6 +13117,7 @@ function App() {
     return () => window.removeEventListener('folio-update-ready', on);
   }, []);
   const [pom, setPom] = useState(null);
+  const timerCardOnScreen = useTimerCardOnScreen(!!pom);
   /* Floating media player: any view can ask for it with openMedia(). Device-
      local and never synced; lives here so it survives view changes. */
   const [mediaReq, setMediaReq] = useState(null);
@@ -13383,7 +13581,7 @@ function App() {
       )}
       {mediaReq && <MediaPanel req={mediaReq} state={state} update={update} isMobile={isMobile} onClose={()=>setMediaReq(null)}/>}
       <PomodoroWidget pom={pom} setPom={setPom} tasks={state.tasks} update={update} isMobile={isMobile}
-        hidden={state.ui.view==='student'}/>
+        hidden={timerCardOnScreen}/>
     </div>
   );
 }
