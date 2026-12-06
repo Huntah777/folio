@@ -4090,6 +4090,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const [selectedTaskIds, setSelectedTaskIds] = useState(new Set());
   const [ctxMenu, setCtxMenu] = useState(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /* which archive week-folders are open (key → bool); the newest week starts open.
+     Remembered on this device. */
+  const [archFolders, setArchFoldersRaw] = useState(() => { try { return JSON.parse(localStorage.getItem('folio_archive_folders') || '{}') || {}; } catch { return {}; } });
+  const setArchFolders = fn => setArchFoldersRaw(prev => { const next = typeof fn === 'function' ? fn(prev) : fn; try { localStorage.setItem('folio_archive_folders', JSON.stringify(next)); } catch {} return next; });
   /* 'list' (grouped by date) or 'columns' (one column per priority); remembered on this device */
   const [layout, setLayoutRaw] = useState(() => { try { return localStorage.getItem('folio_tasks_layout') === 'columns' ? 'columns' : 'list'; } catch { return 'list'; } });
   const setLayout = v => { setLayoutRaw(v); try { localStorage.setItem('folio_tasks_layout', v); } catch {} };
@@ -4230,9 +4234,13 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     const map = new Map();
     archived.forEach(t => {
       const monday = getMondayOfWeek(t.created || Date.now());
-      const key = monday.toISOString().slice(0,10);
+      const key = fmtKey(monday);
       const label = archiveWeekLabel(monday);
-      if (!map.has(key)) map.set(key, { label, key, items:[] });
+      if (!map.has(key)) {
+        const sunday = new Date(monday); sunday.setDate(sunday.getDate() + 6);
+        const f = d => d.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+        map.set(key, { label, key, range:`${f(monday)} – ${f(sunday)}`, items:[] });
+      }
       map.get(key).items.push(t);
     });
     return [...map.values()].sort((a,b) => b.key.localeCompare(a.key));
@@ -4615,31 +4623,71 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
             Archive
             <span>· {archivedGroups.reduce((n,g)=>n+g.items.length,0)}</span>
           </button>
-          {archiveOpen && archivedGroups.map(wg => (
-            <div key={wg.key} style={{marginBottom:22}}>
-              <ShelfLabel style={{marginBottom:8}}>{wg.label} · {wg.items.length}</ShelfLabel>
-              {wg.items.map(t=>(
-                <div key={t.id} style={{marginBottom:5}}
-                  onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
-                  <div className="card cafe-taskcard" style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px 9px 20px',opacity:.72,'--spine':'var(--border-strong)'}}>
-                    <svg style={{width:11,height:11,color:'var(--text-muted)',flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="2" y="3" width="20" height="4" rx="1"/><path d="M4 7v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><line x1="10" y1="12" x2="14" y2="12"/>
-                    </svg>
-                    <span style={{fontSize:13,color:'var(--text-muted)',wordBreak:'break-word',flex:1,minWidth:0}}>{t.title}</span>
-                    <TagChips tags={t.tags||[]} max={2} size={10}/>
-                    <div style={{flex:1}}/>
-                    {t.due&&<span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0,whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
-                    <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
-                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
-                    </button>
-                    <button onClick={()=>delTask(t.id)} className="icon-btn danger" title="Delete permanently">
-                      <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          {archiveOpen && (() => {
+            const forceOpen = !!tagFilter;           /* filtering by a tag: show what matched */
+            const isOpen = (g, idx) => forceOpen || (archFolders[g.key] ?? idx === 0);
+            const allOpen = archivedGroups.every((g, i) => isOpen(g, i));
+            return (
+              <>
+                {archivedGroups.length > 1 && !forceOpen && (
+                  <div className="archive-tools">
+                    <button type="button" className="lesson-link" onClick={() => setArchFolders(Object.fromEntries(archivedGroups.map(g => [g.key, !allOpen])))}>
+                      {allOpen ? 'Collapse all folders' : 'Open all folders'}
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
-          ))}
+                )}
+                {archivedGroups.map((wg, idx) => {
+                  const open = isOpen(wg, idx);
+                  const tagTop = Object.entries(wg.items.reduce((m, t) => { (t.tags||[]).forEach(x => { m[x] = (m[x]||0) + 1; }); return m; }, {}))
+                    .sort((a, b) => b[1] - a[1]).slice(0, 3);
+                  const panelId = `arch-${wg.key}`;
+                  return (
+                    <div key={wg.key} className={`archive-folder${open ? ' open' : ''}`}>
+                      <button type="button" className="archive-folder-head" aria-expanded={open} aria-controls={panelId}
+                        onClick={() => !forceOpen && setArchFolders(prev => ({ ...prev, [wg.key]: !open }))}>
+                        <svg className="archive-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          {open
+                            ? <path d="M3 8V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v1M3.4 10h17.7a1 1 0 0 1 1 1.25l-1.6 7A1.5 1.5 0 0 1 19 19.4H5a1.5 1.5 0 0 1-1.5-1.2L2.2 11.3A1 1 0 0 1 3.4 10Z"/>
+                            : <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V6.5Z"/>}
+                        </svg>
+                        <span className="archive-folder-title">
+                          <b>{wg.label}</b>
+                          <span>{wg.range}</span>
+                        </span>
+                        {!open && tagTop.length > 0 && (
+                          <span className="archive-folder-tags">
+                            {tagTop.map(([tg, n]) => <span key={tg} className="tag" style={{ background:`${tagColor(tg)}18`, color:tagColor(tg), fontSize:10 }}>{tg}{n > 1 ? ` ${n}` : ''}</span>)}
+                          </span>
+                        )}
+                        <span className="archive-folder-count" aria-label={`${wg.items.length} tasks`}>{wg.items.length}</span>
+                        <svg className="archive-folder-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true" style={{ transform:open ? 'rotate(90deg)' : 'none' }}><polyline points="9 18 15 12 9 6"/></svg>
+                      </button>
+                      {open && (
+                        <div id={panelId} className="archive-folder-body" role="region" aria-label={wg.label}>
+                          {wg.items.map(t=>(
+                            <div key={t.id} style={{marginBottom:5}}
+                              onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
+                              <div className="card cafe-taskcard" style={{display:'flex',alignItems:'center',gap:9,padding:'9px 13px 9px 20px',opacity:.82,'--spine':'var(--border-strong)'}}>
+                                <span style={{fontSize:13,color:'var(--text-secondary)',wordBreak:'break-word',flex:1,minWidth:0}}>{t.title}</span>
+                                <TagChips tags={t.tags||[]} max={2} size={10}/>
+                                {t.due&&<span style={{fontSize:11,color:'var(--text-muted)',flexShrink:0,whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
+                                <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
+                                  <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
+                                </button>
+                                <button onClick={()=>delTask(t.id)} className="icon-btn danger" title="Delete permanently">
+                                  <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
         </div>
       )}
 

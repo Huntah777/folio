@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=f412854e60"></script>
+<script src="/boot.js?v=c0d08c0b59"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=f412854e60"></script>
+<script src="/tw-config.js?v=c0d08c0b59"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -619,6 +619,22 @@ button.tick.on{background:var(--accent)}
 .minutes-box input::placeholder{color:var(--text-muted);font-weight:500;font-size:12px}
 .minutes-unit{font-size:11px;color:var(--text-muted);padding:0 11px 0 2px;flex-shrink:0}
 @media(max-width:768px){.minutes-box{height:40px}.minutes-box button{width:36px}}
+/* archive folders */
+.archive-tools{display:flex;justify-content:flex-end;margin:-4px 2px 8px}
+.archive-folder{margin-bottom:10px}
+.archive-folder-head{display:flex;align-items:center;gap:11px;width:100%;box-sizing:border-box;text-align:left;cursor:pointer;font-family:'Manrope',sans-serif;color:var(--text-primary);padding:11px 14px;border-radius:14px;
+  background:linear-gradient(160deg,var(--bg-surface-3),var(--bg-surface-2));border:1px solid var(--border);box-shadow:var(--shadow-1),inset 0 1px 0 var(--hairline);transition:border-color var(--dur) var(--ease),transform var(--dur) var(--ease)}
+.archive-folder-head:hover{border-color:var(--border-strong);transform:translateY(-1px)}
+.archive-folder.open .archive-folder-head{border-color:var(--accent-ring);border-bottom-left-radius:6px;border-bottom-right-radius:6px}
+.archive-folder-ico{width:22px;height:22px;flex-shrink:0;color:var(--warning)}
+.archive-folder-title{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.archive-folder-title b{font-family:'Fraunces',serif;font-size:14.5px;font-weight:600;color:var(--text-primary)}
+.archive-folder-title span{font-size:11px;color:var(--text-secondary)}
+.archive-folder-tags{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.archive-folder-count{font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:600;color:var(--text-secondary);background:var(--fill);border-radius:99px;padding:2px 9px;flex-shrink:0}
+.archive-folder-chev{width:12px;height:12px;flex-shrink:0;color:var(--text-secondary);transition:transform 150ms}
+.archive-folder-body{margin:8px 0 14px 14px;padding-left:12px;border-left:2px dashed var(--border-strong)}
+@media(max-width:600px){.archive-folder-tags{display:none}}
 .fc-row{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:var(--fill);margin-bottom:6px}
 .fc-mini{background:none;border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:11px;font-weight:600;padding:4px 10px;cursor:pointer;flex-shrink:0}
 .fc-lesson-btn{background:var(--fill);border:1px solid var(--border);border-radius:99px;color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:10.5px;font-weight:600;padding:2px 8px;cursor:pointer;flex-shrink:0;white-space:nowrap}
@@ -732,7 +748,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=f412854e60"></script>
+<script src="/app.js?v=c0d08c0b59"></script>
 
 </body>
 </html>
