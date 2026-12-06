@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=35c707f336"></script>
+<script src="/boot.js?v=070065ec4b"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=35c707f336"></script>
+<script src="/tw-config.js?v=070065ec4b"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -646,6 +646,13 @@ button.tick.on{background:var(--accent)}
 .archive-folder-count{font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:600;color:var(--text-secondary);background:var(--fill);border-radius:99px;padding:2px 9px;flex-shrink:0}
 .archive-folder-chev{width:12px;height:12px;flex-shrink:0;color:var(--text-secondary);transition:transform 150ms}
 .archive-folder-body{margin:8px 0 14px 14px;padding-left:12px;border-left:2px dashed var(--border-strong)}
+/* year / quarter levels: heavier headers, tighter nesting so weeks keep their width on phones */
+.archive-folder.lvl-year > .archive-folder-head{padding:13px 16px}
+.archive-folder.lvl-year > .archive-folder-head .archive-folder-title b{font-size:17px}
+.archive-folder.lvl-year > .archive-folder-head .archive-folder-ico{color:var(--accent)}
+.archive-folder.lvl-quarter > .archive-folder-head .archive-folder-ico{color:var(--success)}
+.archive-folder.lvl-year > .archive-folder-body,.archive-folder.lvl-quarter > .archive-folder-body{margin-left:8px;padding-left:8px}
+@media(max-width:600px){.archive-folder-body{margin-left:6px;padding-left:7px}}
 @media(max-width:900px){.archive-folder-tags{display:none}}
 /* minimised Pomodoro pill */
 .pom-mini{position:fixed;right:16px;z-index:9000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:99px;background:var(--modal-bg);border:1px solid color-mix(in srgb,var(--pa) 45%,transparent);box-shadow:var(--shadow-3);font-family:'Manrope',sans-serif}
@@ -777,7 +784,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=35c707f336"></script>
+<script src="/app.js?v=070065ec4b"></script>
 
 </body>
 </html>

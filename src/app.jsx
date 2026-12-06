@@ -4158,7 +4158,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const announceArchived = list => {
     if (!list.length) return;
     setArchiveOpen(true);
-    setArchFolders(prev => ({ ...prev, ...Object.fromEntries(list.map(t => [archiveKeyOf(t), true])) }));
+    setArchFolders(prev => ({ ...prev, ...Object.fromEntries(list.flatMap(t => {
+      const k = archiveKeyOf(t), [y, m] = k.split('-').map(Number);
+      return [[`y:${y}`, true], [`q:${y}-${Math.floor((m - 1) / 3) + 1}`, true], [k, true]];
+    })) }));
     folioNotice(list.length === 1
       ? `Archived “${list[0].title}” — it's in ${archiveWeekLabel(getMondayOfWeek(validTs(list[0].created, list[0].updated)))}.`
       : `Archived ${list.length} tasks — find them under Archive.`);
@@ -4661,48 +4664,55 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
             <span>· {archivedGroups.reduce((n,g)=>n+g.items.length,0)}</span>
           </button>
           {archiveOpen && (() => {
-            const forceOpen = !!tagFilter;           /* filtering by a tag: show what matched */
-            const isOpen = (g, idx) => forceOpen || (archFolders[g.key] ?? idx === 0);
-            const allOpen = archivedGroups.every((g, i) => isOpen(g, i));
-            return (
+            /* Year → quarter → week folders. The newest of each level starts open;
+               choices are remembered per device; a tag filter opens everything that matched. */
+            const forceOpen = !!tagFilter;
+            const years = [];
+            for (const wg of archivedGroups) {
+              const [y, m] = wg.key.split('-').map(Number);
+              const q = Math.floor((m - 1) / 3) + 1;
+              let yr = years.find(x => x.y === y);
+              if (!yr) { yr = { y, key:`y:${y}`, quarters:[], count:0 }; years.push(yr); }
+              let qt = yr.quarters.find(x => x.q === q);
+              if (!qt) { qt = { q, key:`q:${y}-${q}`, weeks:[], count:0 }; yr.quarters.push(qt); }
+              qt.weeks.push(wg); qt.count += wg.items.length; yr.count += wg.items.length;
+            }
+            const QNAME = ['', 'Jan – Mar', 'Apr – Jun', 'Jul – Sep', 'Oct – Dec'];
+            const isOpen = (key, byDefault) => forceOpen || (archFolders[key] ?? byDefault);
+            const allKeys = years.flatMap(yr => [yr.key, ...yr.quarters.flatMap(qt => [qt.key, ...qt.weeks.map(w => w.key)])]);
+            const allOpen = years.every((yr, yi) => isOpen(yr.key, yi === 0) && yr.quarters.every((qt, qi) => isOpen(qt.key, yi === 0 && qi === 0)
+              && qt.weeks.every((w, wi) => isOpen(w.key, yi === 0 && qi === 0 && wi === 0))));
+            const topTags = items => Object.entries(items.reduce((m, t) => { (t.tags||[]).forEach(x => { m[x] = (m[x]||0) + 1; }); return m; }, {}))
+              .sort((a, b) => b[1] - a[1]).slice(0, 3);
+            const folder = ({ key, level, title, sub, count, items, open, children }) => {
+              const panelId = `arch-${key.replace(/[^a-z0-9-]/gi, '_')}`;
+              const tagTop = !open && items ? topTags(items) : [];
+              return (
+                <div key={key} className={`archive-folder lvl-${level}${open ? ' open' : ''}`}>
+                  <button type="button" className="archive-folder-head" aria-expanded={open} aria-controls={open ? panelId : undefined}
+                    aria-disabled={forceOpen || undefined} title={forceOpen ? 'Showing everything that matches the tag filter' : undefined}
+                    onClick={() => !forceOpen && setArchFolders(prev => ({ ...prev, [key]: !open }))}>
+                    <svg className="archive-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      {open
+                        ? <path d="M3 8V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v1M3.4 10h17.7a1 1 0 0 1 1 1.25l-1.6 7A1.5 1.5 0 0 1 19 19.4H5a1.5 1.5 0 0 1-1.5-1.2L2.2 11.3A1 1 0 0 1 3.4 10Z"/>
+                        : <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V6.5Z"/>}
+                    </svg>
+                    <span className="archive-folder-title"><b>{title}</b>{sub && <span>{sub}</span>}</span>
+                    {tagTop.length > 0 && (
+                      <span className="archive-folder-tags">
+                        {tagTop.map(([tg, n]) => <span key={tg} className="tag" style={{ background:`${tagColor(tg)}18`, color:tagColor(tg), fontSize:10 }}>{tg}{n > 1 ? ` ${n}` : ''}</span>)}
+                      </span>
+                    )}
+                    <span className="archive-folder-count" aria-label={`${count} task${count !== 1 ? 's' : ''}`}>{count}</span>
+                    <svg className="archive-folder-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true" style={{ transform:open ? 'rotate(90deg)' : 'none' }}><polyline points="9 18 15 12 9 6"/></svg>
+                  </button>
+                  {open && <div id={panelId} className="archive-folder-body" role="region" aria-label={title}>{children}</div>}
+                </div>
+              );
+            };
+            const weekRows = items => (
               <>
-                {archivedGroups.length > 1 && !forceOpen && (
-                  <div className="archive-tools">
-                    <button type="button" className="archive-all-btn" onClick={() => setArchFolders(Object.fromEntries(archivedGroups.map(g => [g.key, !allOpen])))}>
-                      {allOpen ? 'Collapse all folders' : 'Open all folders'}
-                    </button>
-                  </div>
-                )}
-                {archivedGroups.map((wg, idx) => {
-                  const open = isOpen(wg, idx);
-                  const tagTop = Object.entries(wg.items.reduce((m, t) => { (t.tags||[]).forEach(x => { m[x] = (m[x]||0) + 1; }); return m; }, {}))
-                    .sort((a, b) => b[1] - a[1]).slice(0, 3);
-                  const panelId = `arch-${wg.key}`;
-                  return (
-                    <div key={wg.key} className={`archive-folder${open ? ' open' : ''}`}>
-                      <button type="button" className="archive-folder-head" aria-expanded={open} aria-controls={open ? panelId : undefined}
-                        aria-disabled={forceOpen || undefined} title={forceOpen ? 'Showing everything that matches the tag filter' : undefined}
-                        onClick={() => !forceOpen && setArchFolders(prev => ({ ...prev, [wg.key]: !open }))}>
-                        <svg className="archive-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          {open
-                            ? <path d="M3 8V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v1M3.4 10h17.7a1 1 0 0 1 1 1.25l-1.6 7A1.5 1.5 0 0 1 19 19.4H5a1.5 1.5 0 0 1-1.5-1.2L2.2 11.3A1 1 0 0 1 3.4 10Z"/>
-                            : <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V6.5Z"/>}
-                        </svg>
-                        <span className="archive-folder-title">
-                          <b>{wg.label}</b>
-                          <span>{wg.range}</span>
-                        </span>
-                        {!open && tagTop.length > 0 && (
-                          <span className="archive-folder-tags">
-                            {tagTop.map(([tg, n]) => <span key={tg} className="tag" style={{ background:`${tagColor(tg)}18`, color:tagColor(tg), fontSize:10 }}>{tg}{n > 1 ? ` ${n}` : ''}</span>)}
-                          </span>
-                        )}
-                        <span className="archive-folder-count" aria-label={`${wg.items.length} tasks`}>{wg.items.length}</span>
-                        <svg className="archive-folder-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true" style={{ transform:open ? 'rotate(90deg)' : 'none' }}><polyline points="9 18 15 12 9 6"/></svg>
-                      </button>
-                      {open && (
-                        <div id={panelId} className="archive-folder-body" role="region" aria-label={wg.label}>
-                          {wg.items.map(t=>(
+                          {items.map(t=>(
                             <div key={t.id} style={{marginBottom:5}}
                               onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
                               <div className="card cafe-taskcard archive-row" style={{'--spine':'var(--border-strong)'}}>
@@ -4720,10 +4730,28 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                               </div>
                             </div>
                           ))}
-                        </div>
-                      )}
-                    </div>
-                  );
+              </>
+            );
+            return (
+              <>
+                {allKeys.length > 1 && !forceOpen && (
+                  <div className="archive-tools">
+                    <button type="button" className="archive-all-btn" onClick={() => setArchFolders(Object.fromEntries(allKeys.map(k => [k, !allOpen])))}>
+                      {allOpen ? 'Collapse all folders' : 'Open all folders'}
+                    </button>
+                  </div>
+                )}
+                {years.map((yr, yi) => {
+                  const yOpen = isOpen(yr.key, yi === 0);
+                  return folder({ key:yr.key, level:'year', title:String(yr.y), sub:`${yr.quarters.length} quarter${yr.quarters.length !== 1 ? 's' : ''}`, count:yr.count, open:yOpen,
+                    children: yr.quarters.map((qt, qi) => {
+                      const qOpen = isOpen(qt.key, yi === 0 && qi === 0);
+                      return folder({ key:qt.key, level:'quarter', title:`Q${qt.q} ${yr.y}`, sub:QNAME[qt.q], count:qt.count, open:qOpen,
+                        children: qt.weeks.map((wg, wi) => folder({ key:wg.key, level:'week', title:wg.label, sub:wg.range, count:wg.items.length, items:wg.items,
+                          open:isOpen(wg.key, yi === 0 && qi === 0 && wi === 0), children:weekRows(wg.items) })),
+                      });
+                    }),
+                  });
                 })}
               </>
             );
