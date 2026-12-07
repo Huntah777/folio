@@ -1,10 +1,12 @@
 {
   "scripts": {
-    "build": "esbuild src/app.jsx --outfile=app.js --loader:.jsx=jsx --jsx-factory=React.createElement --jsx-fragment=React.Fragment --target=esnext --minify --charset=utf8 --legal-comments=none && node scripts/stamp.mjs"
+    "build": "esbuild src/app.jsx --outfile=app.js --loader:.jsx=jsx --jsx-factory=React.createElement --jsx-fragment=React.Fragment --target=esnext --minify --charset=utf8 --legal-comments=none && node scripts/stamp.mjs",
+    "test": "node tests/run.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.98.0",
-    "esbuild": "0.27.3"
+    "esbuild": "0.27.3",
+    "playwright": "1.63.0"
   },
   "allowScripts": {
     "esbuild@0.27.3": true,

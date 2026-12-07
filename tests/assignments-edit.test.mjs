@@ -1,0 +1,93 @@
+import { pickDate, dateValue } from './lib/datehelp.mjs';
+import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+let fails = 0;
+const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
+const p2 = n => String(n).padStart(2, '0');
+const key = off => { const d = new Date(); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+const S = 'sr1';
+const series = [1, 2, 3, 4].map(n => ({ id: 'w' + n, title: `Weekly refelction · Week ${n}`, due: key(n * 7 - 3), weight: '5', grade: '', done: false, seriesId: S, seriesTitle: 'Weekly refelction', seriesN: n, seriesTotal: 4, repeat: 'weekly' }));
+const seed = { notes: [{ id: 'x', title: 'x', body: 'x', tags: [], updated: 1, created: 1 }], tasks: [], meetings: [], journal: [], folders: [], tags: [], flashcards: [],
+  courses: [{ id: 'c', emoji: '📚', title: 'Course', startDate: key(-5), endDate: key(30), status: 'active', color: 'blue', notes: '', created: 1, updated: 1,
+    modules: [{ id: 'm', title: 'Moduel one', lessons: [{ id: 'l', title: 'Intorduction', done: false }] }],
+    assignments: [...series, { id: 'e', title: 'Esay draft', due: key(3), weight: '20', grade: '', done: false }] }],
+  ui: { view: 'student' } };
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
+const page = await ctx.newPage();
+const errors = []; page.on('pageerror', e => errors.push(e.message));
+await ctx.addInitScript(s => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective)); if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
+await page.goto(BASE + '');
+await page.waitForSelector('.cafe-course');
+const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
+const asg = async id => (await st()).courses[0].assignments.find(a => a.id === id);
+await page.click('.cafe-course:has-text("Course")');
+
+console.log('--- assignments');
+await page.click('button[aria-label="Edit Esay draft"]');
+await page.fill('input[aria-label="Assignment name"]', 'Essay draft');
+await pickDate(page, 'Due date', key(9), '.modal');
+await page.fill('input[aria-label="Weight"]', '25');
+await page.click('.modal button:has-text("Save")');
+let e = await asg('e');
+check('edit name, due date and weight', e.title === 'Essay draft' && e.due === key(9) && e.weight === '25', JSON.stringify(e));
+check('list shows the new name', !!(await page.$('button[aria-label="Edit Essay draft"]')));
+await page.click('button[aria-label="Edit Weekly refelction · Week 1"]');
+check('series edit shows the base name and a preview', await page.inputValue('input[aria-label="Assignment name"]') === 'Weekly refelction' && !!(await page.$('.modal >> text=Shows as')));
+await page.fill('input[aria-label="Assignment name"]', 'Weekly reflection');
+await page.click('.modal button:has-text("Save")');
+let s = await st();
+const titles = s.courses[0].assignments.filter(a => a.seriesId === S).map(a => a.title).join('|');
+check('fixing the name fixes the whole series, keeping Week numbers', titles === 'Weekly reflection · Week 1|Weekly reflection · Week 2|Weekly reflection · Week 3|Weekly reflection · Week 4', titles);
+await page.click('button[aria-label="Edit Weekly reflection · Week 1"]');
+await page.click('.modal label:has-text("Just this one")');
+await page.fill('input[aria-label="Assignment name"]', 'Big reflection');
+await pickDate(page, 'Due date', key(5), '.modal');
+await page.click('.modal button:has-text("Save")');
+s = await st();
+const w = s.courses[0].assignments.filter(a => a.seriesId === S);
+check('"just this one" changes only that occurrence', w[0].title === 'Big reflection · Week 1' && w[0].due === key(5) && w[1].title === 'Weekly reflection · Week 2');
+await page.click('button[aria-label="Edit Essay draft"]');
+await page.check('.modal input[type="checkbox"]');
+await page.fill('input[aria-label="Grade"]', 'A-');
+await page.click('.modal button:has-text("Save")');
+e = await asg('e');
+check('mark done and grade from the editor', e.done && e.grade === 'A-');
+await page.click('button[aria-label="Edit Essay draft"]');
+await page.fill('input[aria-label="Assignment name"]', 'Should not save');
+await page.keyboard.press('Escape');
+check('Escape cancels', (await asg('e')).title === 'Essay draft');
+
+console.log('--- lessons & modules');
+await page.click('.lesson-title:has-text("Intorduction")');
+check('lesson name looks editable (pencil)', !!(await page.$('.modal .rename-field .rename-pencil')));
+await page.fill('input[aria-label="Lesson title"]', 'Introduction');
+await page.keyboard.press('Enter');
+await page.keyboard.press('Escape');
+s = await st();
+check('lesson renamed', s.courses[0].modules[0].lessons[0].title === 'Introduction');
+await page.click('.lesson-title:has-text("Introduction")');
+await page.fill('input[aria-label="Lesson title"]', 'Oops');
+await page.keyboard.press('Escape');
+s = await st();
+check('Escape in the name box undoes the change', s.courses[0].modules[0].lessons[0].title === 'Introduction' && !!(await page.$('.modal')));
+await page.keyboard.press('Escape');
+await page.click('button[aria-label="Rename module Moduel one"]');
+await page.fill('input[aria-label="Module name"]', 'Module one');
+await page.keyboard.press('Enter');
+s = await st();
+check('module renamed', s.courses[0].modules[0].title === 'Module one');
+check('renaming did not collapse/toggle the module', !!(await page.$('.lesson-title:has-text("Introduction")')));
+check('no CSP violations or page errors', (await page.evaluate(() => window.__csp.length)) === 0 && !errors.length, errors.join('|'));
+await ctx.close();
+{
+  const c3 = await b.newContext({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' }); const pg = await c3.newPage();
+  await c3.addInitScript(s => { localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); }, seed);
+  await pg.goto(BASE + ''); await pg.waitForSelector('.cafe-course');
+  await pg.click('.cafe-course:has-text("Course")');
+  await pg.click('button[aria-label="Edit Weekly refelction · Week 1"]');
+  const ok = await pg.evaluate(() => { const m = document.querySelector('.modal').getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth && document.scrollingElement.scrollWidth <= innerWidth; });
+  check('phone: assignment editor fits', ok);
+  await c3.close();
+}
+await b.close();
+console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

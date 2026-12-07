@@ -8709,7 +8709,7 @@ function YouTubePlayer({ videoId, seekReq, onTime, interacting, onBlocked }) {
         <div style={{...cover,color:'#fff',background:'#0b0b0e'}}>
           <div>{error}</div>
           <a className="btn-primary" style={{textDecoration:'none'}} target="_blank" rel="noopener noreferrer"
-            href={`https://www.youtube.com/watch?v=${videoId}`}>Open on YouTube ↗</a>
+            href={`https://www.youtube.com/watch?v=${videoId}`}>Open on YouTube ↗︎</a>
         </div>
       )}
     </div>
@@ -8846,7 +8846,7 @@ function AudioRecordingPlayer({ item, seekReq, onTime }) {
       <div style={{display:'flex',alignItems:'center',gap:10}}>
         <button style={btn} title="Back 15 seconds" aria-label="Back 15 seconds" onClick={()=>skip(-15)}>↺15</button>
         <button style={{...btn,width:48,height:48,background:'var(--accent)',border:'none',color:'#fff',fontSize:16}}
-          aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{loading && !playing ? '…' : playing ? '❚❚' : '▶'}</button>
+          aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>{loading && !playing ? '…' : playing ? '❚❚' : '▶︎'}</button>
         <button style={btn} title="Forward 15 seconds" aria-label="Forward 15 seconds" onClick={()=>skip(15)}>15↻</button>
         <span style={{flex:1}}/>
         <select className="input" aria-label="Playback speed" style={{width:'auto',padding:'6px 8px',fontSize:12}} value={rate} onChange={e=>setRate(+e.target.value)}>
@@ -8956,7 +8956,7 @@ function MediaPanel({ req, state, update, isMobile, onClose }) {
 
   const seekReq = req.seek != null ? { t: req.seek, nonce: req.nonce } : null;
   const seekFromTranscript = t => setLocalSeek({ t, nonce: Date.now() });
-  /* Remember that this video can't be embedded, so its card offers "Open ↗" next time. */
+  /* Remember that this video can't be embedded, so its card offers "Open ↗︎" next time. */
   const markBlocked = () => {
     if (item.embeddable === false || !note) return;
     update('notes', prev => prev.map(n => n.id === note.id
@@ -9102,7 +9102,7 @@ function YouTubeSource({ cta, ctaNoTranscript, onCreate, autoFocus }) {
                   <textarea className="input" rows={6} value={pasted} onChange={e=>setPasted(e.target.value)}
                     placeholder="Paste the transcript here (timestamps are kept so you can click a line to jump to it)…"/>
                   <div style={{display:'flex',alignItems:'center',gap:10,marginTop:6,flexWrap:'wrap'}}>
-                    <a href={`https://www.youtube.com/watch?v=${meta.videoId}`} target="_blank" rel="noopener noreferrer" style={{fontSize:12,color:'var(--accent)'}}>Open on YouTube ↗</a>
+                    <a href={`https://www.youtube.com/watch?v=${meta.videoId}`} target="_blank" rel="noopener noreferrer" style={{fontSize:12,color:'var(--accent)'}}>Open on YouTube ↗︎</a>
                     {pastedLines.length > 0 && <span style={{fontSize:12,color:'var(--text-muted)'}}>{pastedLines.length} lines{stamped ? ' · timestamps found' : ' · no timestamps'}</span>}
                   </div>
                   <BookmarkletLink/>
@@ -9319,7 +9319,7 @@ ${formatTranscript(lines)}`.trim() }));
               </div>
             </div>
             {item.kind === 'youtube' && item.embeddable === false
-              ? <a className="btn-primary" style={{textDecoration:'none',padding:'6px 14px'}} href={`https://www.youtube.com/watch?v=${item.videoId}`} target="_blank" rel="noopener noreferrer">Open ↗</a>
+              ? <a className="btn-primary" style={{textDecoration:'none',padding:'6px 14px'}} href={`https://www.youtube.com/watch?v=${item.videoId}`} target="_blank" rel="noopener noreferrer">Open ↗︎</a>
               : <button className="btn-primary" style={{padding:'6px 14px'}} onClick={()=>openMedia({ noteId:note.id, itemId:item.id })}>Play</button>}
             {item.kind === 'youtube' && !mediaTranscriptFile(note, item) && (
               <button className="btn-ghost" style={{padding:'5px 12px',fontSize:12}} onClick={()=>setTranscriptFor(transcriptFor === item.id ? null : item.id)}>Add transcript</button>
@@ -9344,7 +9344,7 @@ ${formatTranscript(lines)}`.trim() }));
               <YouTubeSource cta="Add video & transcript" ctaNoTranscript="Add video without transcript" onCreate={addVideo} autoFocus/>
               <button className="btn-ghost" style={{marginTop:10,padding:'4px 12px',fontSize:12}} onClick={()=>setAdding(false)}>Cancel</button>
             </div>
-          : <button className="btn-ghost" style={{padding:'5px 12px',fontSize:12}} onClick={()=>setAdding(true)}>▶ Add YouTube video</button>
+          : <button className="btn-ghost" style={{padding:'5px 12px',fontSize:12}} onClick={()=>setAdding(true)}>▶︎ Add YouTube video</button>
       )}
     </div>
   );
@@ -9599,6 +9599,18 @@ function pomSkip(pom, setPom, tasks, update, task) {
    open over it — the floating timer shows. */
 function useTimerCardOnScreen(active) {
   const [onScreen, setOnScreen] = useState(false);
+  /* first answer before the screen is drawn, so starting a timer from a card
+     doesn't flash the floating one for a moment */
+  useLayoutEffect(() => {
+    if (!active) return;
+    const H = window.innerHeight, W = window.innerWidth;
+    const vis = [...document.querySelectorAll('[data-timer-card]')].some(el => {
+      const r = el.getBoundingClientRect(); if (!r.height) return false;
+      const h = Math.max(0, Math.min(r.bottom, H) - Math.max(r.top, 0)), w = Math.max(0, Math.min(r.right, W) - Math.max(r.left, 0));
+      return h >= r.height * 0.5 && w > 0;
+    });
+    setOnScreen(vis && !document.querySelector('.modal-bg'));
+  }, [active]);
   useEffect(() => {
     if (!active || typeof IntersectionObserver === 'undefined') { setOnScreen(false); return; }
     const seen = new Map();
@@ -9824,7 +9836,7 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
           <div style={{display:'flex',justifyContent:'space-between',fontSize:10,
             marginBottom:3,color:overCap?'var(--danger)':'var(--text-secondary)'}}>
             <span>Time cap</span>
-            <span>{Math.round(totalSpentMins)}m / {task.timeBlock}m{overCap&&' ⚠'}</span>
+            <span>{Math.round(totalSpentMins)}m / {task.timeBlock}m{overCap&&' ⚠︎'}</span>
           </div>
           <div style={{height:3,borderRadius:99,background:'var(--border)',overflow:'hidden'}}>
             <div style={{height:'100%',borderRadius:99,
@@ -9865,7 +9877,7 @@ const STUDY_TIMER_PRESETS = [
   { id:'deep',    name:'Deep work', work:50, brk:10, long:30 },
   { id:'quick',   name:'Quick',     work:15, brk:3,  long:10 },
 ];
-/* Soft, round-cornered icons for the timer UI. The ▶ ⏸ ⏭ ⚠ text glyphs aren't in
+/* Soft, round-cornered icons for the timer UI. The ▶︎ ⏸︎ ⏭︎ ⚠︎ text glyphs aren't in
    the app's fonts, so iOS/iPadOS substitute colour emoji (and elsewhere they draw
    as heavy black shapes) — both fight the café look. These are drawn shapes, so
    they look identical on every platform. Sized in em so they follow the label. */
@@ -11899,7 +11911,7 @@ function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, sho
         onContextMenu={e => e.preventDefault()}/>
       {chips.map((c, i) => (
         <button key={i} type="button" className="ink-time" style={{ top:c.y * (w / INK_W) - 4, left:template === 'cornell' ? 6 : 4 }}
-          onClick={() => onJump(null, c.t)} title="Play from here">▶ {fmtVideoTime(c.t)}</button>
+          onClick={() => onJump(null, c.t)} title="Play from here">▶︎ {fmtVideoTime(c.t)}</button>
       ))}
     </div>
   );
@@ -11986,7 +11998,7 @@ function InkLabView({ state, update, isMobile }) {
       {toolBtn('pen', 'Pen')}
       {toolBtn('hl', 'Highlight')}
       {toolBtn('eraser', 'Eraser')}
-      {videoId && toolBtn('jump', '▶ Jump', { title:'Tap your writing to play the video from when you wrote it' })}
+      {videoId && toolBtn('jump', '▶︎ Jump', { title:'Tap your writing to play the video from when you wrote it' })}
       <span className="ink-sep"/>
       {(tool === 'hl' ? INK_HL : INK_COLORS).map(c => (
         <button key={c} type="button" className={`ink-swatch${(tool === 'hl' ? hlColor : color) === c ? ' on' : ''}`} style={{ background:c }}
@@ -12087,6 +12099,10 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [showDoneIn, setShowDoneIn]   = useState(() => new Set());  /* modules showing their completed lessons */
   const [showAllIn, setShowAllIn]     = useState(() => new Set());  /* modules showing past the cap */
   const [showFinishedMods, setShowFinishedMods] = useState(false);
+  /* The course list and a course's page share one scroll area: opening (or
+     leaving) a course starts at the top, not wherever the list was scrolled to. */
+  const scrollRef = useRef(null);
+  useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [selectedId]);
   const flashcards = state.flashcards || [];
 
   const cafe    = studyCafePrefs(state);
@@ -12398,7 +12414,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
      The scene, Ambience panel and photo credit come from the app-level CafeFrame. */
   const shell = content => (
     <>
-      <div className="scrollbar cafe-scroll" style={{ position:'relative', flex:1, overflowY:'auto', overflowX:'hidden', padding:pad }}>
+      <div ref={scrollRef} className="scrollbar cafe-scroll" style={{ position:'relative', flex:1, overflowY:'auto', overflowX:'hidden', padding:pad }}>
         {content}
       </div>
       {courseModalJsx}
