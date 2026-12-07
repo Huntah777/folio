@@ -35,6 +35,26 @@ Babel needed both, so it had to go (it was also 3 MB to download and run on
 every launch). Don't add inline `<script>` blocks or `onclick="…"` attributes
 to `index.html`; put code in `src/app.jsx` or a file like `boot.js`.
 
+### Tests
+
+Browser tests for every part of the app live in `tests/` (one `*.test.mjs`
+per area). They run the real built app under the production
+Content-Security-Policy in headless Chromium:
+
+```
+npm install                        # once (Playwright is a dev dependency)
+npx playwright install chromium    # once
+npm run build                      # tests use the built app.js
+npm test                           # everything (~6 minutes)
+npm test -- archive tags           # only files whose names contain these words
+```
+
+`tests/run.mjs` starts a local server (`tests/lib/server.mjs`, which applies
+`_headers` like Cloudflare does) and prints a pass/fail line per file;
+screenshots go to `tests/.output/` (git-ignored). Shared bits are in
+`tests/lib/` — `env.mjs` (paths, server address, Playwright), `pdf.mjs`,
+`datehelp.mjs` (drives the app's date picker). Run the tests before merging.
+
 ---
 
 ## 1. D1 — app state

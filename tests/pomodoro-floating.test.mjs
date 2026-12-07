@@ -1,0 +1,86 @@
+import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+let fails = 0;
+const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
+const p2 = n => String(n).padStart(2, '0');
+const key = off => { const d = new Date(); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+const long = 'For example, in a sorted list like [1, 5, 4, 7, 9], if you want a sum of 11, you can check 1 and 9 first. Their sum is 10, so the left side must increase to make a larger sum. Then check 5 and 9: 14, so the right side must decrease. This back-and-forth continues until you either find the match or the pointers cross. Want to see how this works on an unsorted list? '.repeat(2);
+const seed = { notes: [{ id: 'n1', emoji: '📝', title: 'Introduction to Two Pointers', body: 'trying every pair.\n\n' + long, tags: [], links: [], images: [], files: [], created: 1, updated: 1, courseId: 'c', lessonId: 'l' }],
+  journal: [], folders: [], tags: [], meetings: [], tasks: [],
+  courses: [{ id: 'c', emoji: '📚', title: 'Grokking Coding Patterns', startDate: key(-5), endDate: key(30), status: 'active', color: 'blue', notes: '', created: 1, updated: 1, assignments: [],
+    modules: [{ id: 'm', title: 'Two pointers', lessons: [{ id: 'l', title: 'Introduction to Two Pointers', done: false }] }] }],
+  ui: { view: 'student' } };
+for (let i = 0; i < 10; i++) seed.courses.push({ id: 'k' + i, emoji: '📚', title: 'Filler course ' + i, startDate: key(5 + i), endDate: key(60), status: 'active', color: 'green', notes: '', created: 1, updated: 1, assignments: [], modules: [] });
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
+const page = await ctx.newPage();
+const errors = []; page.on('pageerror', e => errors.push(e.message));
+await ctx.addInitScript(s => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective)); if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
+await page.goto(BASE + ''); await page.waitForSelector('.cafe-course');
+const widget = () => page.evaluate(() => !!document.querySelector('[style*="z-index: 9000"], .pom-mini'));
+
+console.log('--- lesson notes: no scrollbar inside the text');
+await page.click('.cafe-course:has-text("Grokking")');
+await page.click('button[aria-label="Notes for Introduction to Two Pointers"]');
+await page.waitForSelector('.lesson-note-modal');
+await page.click('.lesson-note-modal button:has-text("Edit")').catch(() => {});
+await page.waitForSelector('.lesson-note-modal textarea.editor-body');
+const fit = () => page.$$eval('.lesson-note-modal textarea.editor-body', els => els.map(e => ({ sh: e.scrollHeight, ch: e.clientHeight })));
+let f = await fit();
+check('every text box is as tall as its text (no inner scrollbar)', f.length > 0 && f.every(x => x.sh <= x.ch + 1), JSON.stringify(f));
+await page.click('.lesson-note-modal textarea.editor-body >> nth=-1');
+await page.keyboard.press('End'); await page.keyboard.type(' More text that keeps going and wraps onto another line in the box, and then some more words to be sure it wraps again.');
+f = await fit();
+check('…and grows while typing', f.every(x => x.sh <= x.ch + 1), JSON.stringify(f));
+await page.setViewportSize({ width: 800, height: 900 }); await page.waitForTimeout(300);
+f = await fit();
+check('…and refits when the window gets narrower', f.every(x => x.sh <= x.ch + 1), JSON.stringify(f));
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.click('.lesson-note-modal button:has-text("Done")');
+
+console.log('--- floating timer');
+await page.click('button:has-text("Courses")').catch(() => {});
+await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('folio_v1')); s.ui = { view: 'student' }; localStorage.setItem('folio_v1', JSON.stringify(s)); });
+await page.reload(); await page.waitForSelector('[data-timer-card], button:has-text("Start")');
+await page.locator('button:has-text("focus")').first().click();
+await page.waitForTimeout(600);
+check('Student Hub with its timer card in view: no duplicate floating timer', !(await widget()));
+await page.click('.cafe-course:has-text("Grokking")');
+await page.click('button[aria-label="Notes for Introduction to Two Pointers"]');
+await page.waitForSelector('.lesson-note-modal'); await page.waitForTimeout(500);
+check('lesson notes open over it: the floating timer shows', await widget());
+await page.click('.lesson-note-modal button:has-text("Done")'); await page.waitForTimeout(400);
+await page.click('.sidebar .nav-item:has-text("Tasks")'); await page.waitForTimeout(500);
+check('on another page (Tasks): the floating timer shows', await widget());
+await page.click('.sidebar .nav-item:has-text("Notes")'); await page.waitForTimeout(400);
+check('on Notes: shows', await widget());
+await page.click('.sidebar .nav-item:has-text("Student")'); await page.waitForTimeout(500);
+const canScroll = await page.evaluate(() => { const s = document.querySelector('.cafe-scroll'); return s.scrollHeight > s.clientHeight + 400; });
+check('(test setup) the Student Hub is long enough to scroll', canScroll);
+await page.evaluate(() => document.querySelector('.cafe-scroll').scrollTo(0, 99999)); await page.waitForTimeout(500);
+check('Student Hub scrolled past the timer card: shows', await widget());
+await page.evaluate(() => document.querySelector('.cafe-scroll').scrollTo(0, 0)); await page.waitForTimeout(500);
+check('scrolled back to the card: hidden again', !(await widget()));
+console.log('--- minimise');
+await page.click('.sidebar .nav-item:has-text("Tasks")'); await page.waitForTimeout(400);
+await page.click('button[aria-label="Minimise timer"]');
+check('minimised to a pill with the time left', !!(await page.$('.pom-mini')) && /\d\d:\d\d/.test(await page.textContent('.pom-mini-time')));
+const t1 = await page.textContent('.pom-mini-time'); await page.waitForTimeout(2200); const t2 = await page.textContent('.pom-mini-time');
+check('the pill counts down', t1 !== t2, `${t1} → ${t2}`);
+await page.click('.pom-mini-btn[aria-label="Pause"]');
+const p1 = await page.textContent('.pom-mini-time'); await page.waitForTimeout(1500);
+check('pause from the pill stops the clock', p1 === await page.textContent('.pom-mini-time') && !!(await page.$('.pom-mini-btn[aria-label="Resume"]')));
+await page.reload(); await page.waitForSelector('.main');
+check('minimised choice remembered (pill state persists on this device)', await page.evaluate(() => localStorage.getItem('folio_pom_mini')) === '1');
+check('no CSP violations or page errors', (await page.evaluate(() => window.__csp.length)) === 0 && !errors.length, errors.join('|'));
+await ctx.close();
+{ const c3 = await b.newContext({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' }); const pg = await c3.newPage();
+  await c3.addInitScript(s => { localStorage.setItem('folio_v1', JSON.stringify({ ...s, ui: { view: 'student' } })); localStorage.setItem('folio_theme_cafe_intro', '1'); localStorage.setItem('folio_pom_mini', '1'); }, seed);
+  await pg.goto(BASE + ''); await pg.waitForSelector('.cafe-course');
+  await pg.locator('button:has-text("focus")').first().click(); await pg.waitForTimeout(300);
+  await pg.locator('.mobile-nav button:has-text("Tasks")').click(); await pg.waitForTimeout(500);
+  const r = await pg.evaluate(() => { const e = document.querySelector('.pom-mini'); if (!e) return null; const b = e.getBoundingClientRect(); const nav = document.querySelector('.mobile-nav').getBoundingClientRect(); return { right: b.right, w: innerWidth, bottom: b.bottom, navTop: nav.top }; });
+  check('phone: the pill sits above the tab bar, on screen', !!r && r.right <= r.w && r.bottom <= r.navTop, JSON.stringify(r));
+  await pg.screenshot({ path: OUTDIR + '/pom-pill-phone.png' });
+  await c3.close(); }
+await b.close();
+console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);
