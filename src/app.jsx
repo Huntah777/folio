@@ -4160,7 +4160,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     setArchiveOpen(true);
     setArchFolders(prev => ({ ...prev, ...Object.fromEntries(list.flatMap(t => {
       const k = archiveKeyOf(t), [y, m] = k.split('-').map(Number);
-      return [[`y:${y}`, true], [`q:${y}-${Math.floor((m - 1) / 3) + 1}`, true], [k, true]];
+      return [[`y:${y}`, true], [`q:${y}-${Math.floor((m - 1) / 3) + 1}`, true], [`m:${y}-${m}`, true], [k, true]];
     })) }));
     folioNotice(list.length === 1
       ? `Archived “${list[0].title}” — it's in ${archiveWeekLabel(getMondayOfWeek(validTs(list[0].created, list[0].updated)))}.`
@@ -4664,8 +4664,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
             <span>· {archivedGroups.reduce((n,g)=>n+g.items.length,0)}</span>
           </button>
           {archiveOpen && (() => {
-            /* Year → quarter → week folders. The newest of each level starts open;
-               choices are remembered per device; a tag filter opens everything that matched. */
+            /* Year → quarter → month → week folders. The newest of each level starts
+               open; choices are remembered per device; a tag filter opens everything
+               that matched. A week belongs to the month (and so quarter/year) of its Monday. */
             const forceOpen = !!tagFilter;
             const years = [];
             for (const wg of archivedGroups) {
@@ -4674,14 +4675,18 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
               let yr = years.find(x => x.y === y);
               if (!yr) { yr = { y, key:`y:${y}`, quarters:[], count:0 }; years.push(yr); }
               let qt = yr.quarters.find(x => x.q === q);
-              if (!qt) { qt = { q, key:`q:${y}-${q}`, weeks:[], count:0 }; yr.quarters.push(qt); }
-              qt.weeks.push(wg); qt.count += wg.items.length; yr.count += wg.items.length;
+              if (!qt) { qt = { q, key:`q:${y}-${q}`, months:[], count:0 }; yr.quarters.push(qt); }
+              let mo = qt.months.find(x => x.m === m);
+              if (!mo) { mo = { m, key:`m:${y}-${m}`, weeks:[], count:0 }; qt.months.push(mo); }
+              mo.weeks.push(wg); mo.count += wg.items.length; qt.count += wg.items.length; yr.count += wg.items.length;
             }
+            const MONTH_NAME = m => new Date(2000, m - 1, 1).toLocaleDateString('en-GB', { month:'long' });
             const QNAME = ['', 'Jan – Mar', 'Apr – Jun', 'Jul – Sep', 'Oct – Dec'];
             const isOpen = (key, byDefault) => forceOpen || (archFolders[key] ?? byDefault);
-            const allKeys = years.flatMap(yr => [yr.key, ...yr.quarters.flatMap(qt => [qt.key, ...qt.weeks.map(w => w.key)])]);
+            const allKeys = years.flatMap(yr => [yr.key, ...yr.quarters.flatMap(qt => [qt.key, ...qt.months.flatMap(mo => [mo.key, ...mo.weeks.map(w => w.key)])])]);
             const allOpen = years.every((yr, yi) => isOpen(yr.key, yi === 0) && yr.quarters.every((qt, qi) => isOpen(qt.key, yi === 0 && qi === 0)
-              && qt.weeks.every((w, wi) => isOpen(w.key, yi === 0 && qi === 0 && wi === 0))));
+              && qt.months.every((mo, mi) => isOpen(mo.key, yi === 0 && qi === 0 && mi === 0)
+                && mo.weeks.every((w, wi) => isOpen(w.key, yi === 0 && qi === 0 && mi === 0 && wi === 0)))));
             const topTags = items => Object.entries(items.reduce((m, t) => { (t.tags||[]).forEach(x => { m[x] = (m[x]||0) + 1; }); return m; }, {}))
               .sort((a, b) => b[1] - a[1]).slice(0, 3);
             const folder = ({ key, level, title, sub, count, items, open, children }) => {
@@ -4747,8 +4752,11 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     children: yr.quarters.map((qt, qi) => {
                       const qOpen = isOpen(qt.key, yi === 0 && qi === 0);
                       return folder({ key:qt.key, level:'quarter', title:`Q${qt.q} ${yr.y}`, sub:QNAME[qt.q], count:qt.count, open:qOpen,
-                        children: qt.weeks.map((wg, wi) => folder({ key:wg.key, level:'week', title:wg.label, sub:wg.range, count:wg.items.length, items:wg.items,
-                          open:isOpen(wg.key, yi === 0 && qi === 0 && wi === 0), children:weekRows(wg.items) })),
+                        children: qt.months.map((mo, mi) => folder({ key:mo.key, level:'month', title:`${MONTH_NAME(mo.m)} ${yr.y}`,
+                          sub:`${mo.weeks.length} week${mo.weeks.length !== 1 ? 's' : ''}`, count:mo.count, items:mo.weeks.flatMap(w => w.items),
+                          open:isOpen(mo.key, yi === 0 && qi === 0 && mi === 0),
+                          children: mo.weeks.map((wg, wi) => folder({ key:wg.key, level:'week', title:wg.label, sub:wg.range, count:wg.items.length, items:wg.items,
+                            open:isOpen(wg.key, yi === 0 && qi === 0 && mi === 0 && wi === 0), children:weekRows(wg.items) })) })),
                       });
                     }),
                   });
