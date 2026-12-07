@@ -5655,6 +5655,62 @@ const TAG_SOURCES = [
 const plural = (n, noun) => n === 1 ? noun : noun === 'entry' ? 'entries' : noun + 's';
 
 /* ── FoldersView — full-page folder management ── */
+/* ── Move a folder ──
+   Pick where it goes: the top level, or any folder that isn't itself or one
+   of its own subfolders (that would make a loop). Or make a new folder where
+   it is now and move it in — the usual "group into a new folder". */
+function MoveFolderModal({ folder, folders, onMove, onCreateAndMove, onClose }) {
+  const [q, setQ] = useState('');
+  const [newName, setNewName] = useState('');
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const blocked = new Set(getFolderDescIds(folder.id, folders));
+  const pathOf = f => { const p = []; let cur = f; while (cur) { p.unshift(cur.name); cur = cur.parentId ? folders.find(x => x.id === cur.parentId) : null; } return p.join(' / '); };
+  const options = flattenFolderTree(buildFolderTree(folders))
+    .filter(o => !blocked.has(o.id))
+    .filter(o => !q.trim() || pathOf(folders.find(f => f.id === o.id)).toLowerCase().includes(q.trim().toLowerCase()));
+  const here = folder.parentId || null;
+  const row = (id, label, depth, color, icon) => (
+    <button key={id || 'top'} type="button" className={`move-dest${here === id ? ' here' : ''}`} disabled={here === id}
+      style={{ paddingLeft:12 + (q.trim() ? 0 : depth * 18) }} onClick={() => onMove(id)}>
+      {id ? <FolderIconSvg color={color || 'slate'} iconId={icon} size={20}/> : <span className="move-top-ico" aria-hidden="true">⌂</span>}
+      <span className="move-dest-name">{label}</span>
+      {here === id && <span className="move-dest-here">Here now</span>}
+    </button>
+  );
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp" role="dialog" aria-label={`Move ${folder.name}`} style={{ width:460 }}>
+        <div style={{ padding:'16px 20px', borderBottom:'1px solid var(--border)', display:'flex', alignItems:'center', gap:10 }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600 }}>Move “{folder.name}”</div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)' }}>Its notes and subfolders move with it.</div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:22, lineHeight:1 }}>×</button>
+        </div>
+        <div style={{ padding:'14px 20px 18px', display:'flex', flexDirection:'column', gap:10 }}>
+          <form className="move-new" onSubmit={e => { e.preventDefault(); const n = newName.trim(); if (n) onCreateAndMove(n); }}>
+            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="New folder name" aria-label="New folder name"/>
+            <button type="submit" className="btn-primary" disabled={!newName.trim()} style={{ opacity:newName.trim() ? 1 : .5, padding:'7px 14px', fontSize:12.5 }}>New folder &amp; move in</button>
+          </form>
+          <div style={{ fontSize:11, color:'var(--text-muted)', marginTop:-4 }}>The new folder is made where “{folder.name}” is now.</div>
+          {folders.length > 8 && (
+            <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a folder…" aria-label="Find a folder" className="lesson-search" style={{ marginBottom:0 }}/>
+          )}
+          <div className="move-list" role="list">
+            {!q.trim() && row(null, 'Top level', 0)}
+            {options.map(o => row(o.id, q.trim() ? pathOf(folders.find(f => f.id === o.id)) : o.name, o.depth, o.color, o.icon))}
+            {options.length === 0 && q.trim() && <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 4px' }}>No folders match.</div>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FoldersView({ state, update, isMobile }) {
   const cafeUI = useContext(CafeCtx);
   const folders = state.folders || [];
@@ -5667,8 +5723,37 @@ function FoldersView({ state, update, isMobile }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [notesOpenIds, setNotesOpenIds] = useState(() => new Set());
   const [collapsedGroupKeys, setCollapsedGroupKeys] = useState(() => new Set());
+  const [movingId, setMovingId] = useState(null);
+  const dragFolder = useRef(null);            /* id being dragged (desktop) */
+  const [dragging, setDragging] = useState(false);
 
   const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  /* Move a folder under another (or to the top level with null). Refuses loops,
+     and opens the destination's chain so the folder stays in view. */
+  const moveFolder = (fid, parentId) => {
+    if (!fid || fid === parentId) return;
+    if (parentId && getFolderDescIds(fid, folders).includes(parentId)) return;
+    const cur = folders.find(f => f.id === fid);
+    if (!cur || (cur.parentId || null) === (parentId || null)) return;
+    update('folders', folders.map(f => f.id === fid ? { ...f, parentId:parentId || null } : f));
+    if (parentId) {
+      const open = new Set(expandedFolders);
+      let p = folders.find(f => f.id === parentId);
+      while (p) { open.add(p.id); p = p.parentId ? folders.find(f => f.id === p.parentId) : null; }
+      setExpandedFolders(open);
+    }
+    const dest = parentId ? folders.find(f => f.id === parentId)?.name : 'the top level';
+    folioNotice(`Moved “${cur.name}” to ${parentId ? `“${dest}”` : dest}.`);
+  };
+  const createAndMove = (fid, name) => {
+    const cur = folders.find(f => f.id === fid);
+    if (!cur) return;
+    const nf = { id:uid(), name, parentId:cur.parentId || null };
+    update('folders', [...folders.map(f => f.id === fid ? { ...f, parentId:nf.id } : f), nf]);
+    setExpandedFolders(prev => new Set([...prev, nf.id]));
+    folioNotice(`Made “${name}” and moved “${cur.name}” into it.`);
+  };
 
   const noteCounts = useMemo(() => {
     const c = {};
@@ -5769,7 +5854,14 @@ function FoldersView({ state, update, isMobile }) {
     return (
       <div>
         {/* main row */}
-        <div style={{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',
+        <div className="folder-row-card" data-folder={node.id}
+          draggable={!isMobile && !isRenaming}
+          onDragStart={e=>{ dragFolder.current=node.id; e.dataTransfer.setData('text/x-folder',node.id); e.dataTransfer.effectAllowed='move'; setTimeout(()=>setDragging(true),0); }}
+          onDragEnd={()=>{ dragFolder.current=null; setDragging(false); }}
+          onDragOver={e=>{ const id=dragFolder.current; if(!id||id===node.id||getFolderDescIds(id,folders).includes(node.id)) return; e.preventDefault(); e.currentTarget.classList.add('drop-into'); }}
+          onDragLeave={e=>e.currentTarget.classList.remove('drop-into')}
+          onDrop={e=>{ e.currentTarget.classList.remove('drop-into'); const id=dragFolder.current; if(!id) return; e.preventDefault(); moveFolder(id,node.id); setDragging(false); }}
+          style={{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',
           paddingLeft:12+indent,borderRadius:10,background:'var(--bg-surface-2)',color:'var(--text-primary)',
           border:'1px solid var(--border)',marginBottom:4,minHeight:50,flexWrap:'wrap',boxShadow:'var(--shadow-1)'}}>
           {/* chevron */}
@@ -5818,6 +5910,7 @@ function FoldersView({ state, update, isMobile }) {
                   <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
                 </svg>
               </button>
+              <button type="button" onClick={()=>{setMovingId(node.id);setPickerOpenId(null);}} style={btnSm()} aria-label={`Move ${node.name}`} title="Move to another folder">Move</button>
               <button onClick={()=>{setRenamingId(node.id);setPickerOpenId(null);}} style={btnSm({fontSize:14,padding:'1px 7px'})}>&#9998;</button>
               <button onClick={()=>setConfirmDeleteId(node.id)} style={btnSm({color:'var(--danger)',opacity:0.8})}>&#10005;</button>
             </div>
@@ -6018,9 +6111,22 @@ function FoldersView({ state, update, isMobile }) {
         </div>
       )}
 
+      {movingId && folders.find(f => f.id === movingId) && (
+        <MoveFolderModal folder={folders.find(f => f.id === movingId)} folders={folders} onClose={() => setMovingId(null)}
+          onMove={pid => { moveFolder(movingId, pid); setMovingId(null); }}
+          onCreateAndMove={name => { createAndMove(movingId, name); setMovingId(null); }}/>
+      )}
       {/* folder tree */}
       {(folders.length > 0 || addingRootFolder) && (
-        <div style={{display:'flex',flexDirection:'column'}}>
+        <div style={{display:'flex',flexDirection:'column',position:'relative'}}>
+          {/* floats over the space above the list, so starting a drag doesn't shift the folders */}
+          {dragging && (
+            <div className="folder-top-drop" onDragOver={e=>{ if(dragFolder.current){ e.preventDefault(); e.currentTarget.classList.add('drop-into'); } }}
+              onDragLeave={e=>e.currentTarget.classList.remove('drop-into')}
+              onDrop={e=>{ e.currentTarget.classList.remove('drop-into'); const id=dragFolder.current; if(!id) return; e.preventDefault(); moveFolder(id,null); setDragging(false); }}>
+              Drop here to move to the top level
+            </div>
+          )}
           {folderTree.map(node => <FolderCard key={node.id} node={node} depth={0}/>)}
           {/* root create form */}
           {addingRootFolder && (
