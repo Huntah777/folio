@@ -19,12 +19,15 @@ await page.click('button:has-text("Archive")'); await page.waitForSelector('.arc
 const lv = (level) => page.$$eval(`.lvl-${level} > .archive-folder-head`, hs => hs.map(h => `${h.querySelector('b').textContent}=${h.querySelector('.archive-folder-count').textContent}${h.getAttribute('aria-expanded') === 'true' ? '+' : ''}`));
 check('year folders, newest first, with totals (only the newest open)', (await lv('year')).join() === '2026=6+,2025=2', (await lv('year')).join());
 check('inside 2026: quarter folders newest first, latest open', (await lv('quarter')).join() === 'Q4 2026=3+,Q3 2026=2,Q1 2026=1', (await lv('quarter')).join());
-check('inside Q4: week folders, latest week open', (await lv('week')).map(x => x.split('=')[1]).join() === '1+,1,1', (await lv('week')).join());
+check('inside Q4: month folders, newest first, latest open (a week of 30 Nov counts as November)', (await lv('month')).join() === 'November 2026=2+,October 2026=1', (await lv('month')).join());
+check('month header says how many weeks', /2 weeks/.test(await page.textContent('.lvl-month >> nth=0')));
+check('inside November: week folders, latest week open', (await lv('week')).map(x => x.split('=')[1]).join() === '1+,1', (await lv('week')).join());
 check('quarter header names its months', /Oct – Dec/.test(await page.textContent('.lvl-quarter >> nth=0')));
 await page.click('.lvl-year > .archive-folder-head:has-text("2025")');
 check('open 2025: its quarters appear (Q4 2025 holds the week of 29 Dec)', (await lv('quarter')).some(x => x.startsWith('Q4 2025=1')) && (await lv('quarter')).some(x => x.startsWith('Q2 2025=1')), (await lv('quarter')).join());
 await page.click('.lvl-quarter > .archive-folder-head:has-text("Q3 2026")');
-check('open Q3 2026: one week holding both August tasks', (await lv('week')).some(x => /=2/.test(x)));
+await page.click('.lvl-month > .archive-folder-head:has-text("August 2026")');
+check('open Q3 2026 › August: one week holding both August tasks', (await lv('week')).some(x => /=2/.test(x)));
 await page.click('button:has-text("Open all folders")');
 check('Open all opens every level', (await page.$$eval('.archive-folder-head', hs => hs.every(h => h.getAttribute('aria-expanded') === 'true'))) && (await page.$$('.archive-row')).length === 8);
 await page.click('button:has-text("Collapse all folders")');
@@ -34,7 +37,7 @@ check('state remembered after reload', (await page.$$('.archive-folder-head')).l
 // archiving opens its year, quarter and week
 await page.click('.task-row:has-text("Live task") button[title*="rchive"]');
 await page.waitForTimeout(300);
-check('archiving a task opens its year, quarter and week to show it', !!(await page.$('.lvl-week.open .archive-row:has-text("Live task")')));
+check('archiving a task opens its year, quarter, month and week to show it', !!(await page.$('.lvl-week.open .archive-row:has-text("Live task")')));
 check('no page errors', !errors.length, errors.join('|'));
 await ctx.close();
 { const c3 = await b.newContext({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' }); const pg = await c3.newPage();
@@ -42,7 +45,9 @@ await ctx.close();
   await pg.goto(BASE + ''); await pg.waitForSelector('.main'); await pg.click('button:has-text("Archive")'); await pg.waitForSelector('.archive-folder');
   await pg.click('button:has-text("Open all folders")');
   const r = await pg.evaluate(() => ({ sw: document.scrollingElement.scrollWidth, w: innerWidth, rowW: Math.min(...[...document.querySelectorAll('.archive-row-title')].map(e => e.getBoundingClientRect().width)), over: [...document.querySelectorAll('.archive-folder *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length }));
-  check('phone: three levels deep, task titles still readable, nothing off-screen', r.sw <= r.w && r.over === 0 && r.rowW >= 150, JSON.stringify(r));
+  const pad = await pg.$eval('.archive-row', e => parseFloat(getComputedStyle(e).paddingLeft));
+  check('archived task text sits clear of the card stripe', pad >= 20, String(pad));
+  check('phone: four levels deep, task titles still readable, nothing off-screen', r.sw <= r.w && r.over === 0 && r.rowW >= 150, JSON.stringify(r));
   await pg.locator('.lvl-year').first().scrollIntoViewIfNeeded();
   await pg.screenshot({ path: OUTDIR + '/archive-tree-phone.png' });
   await c3.close(); }

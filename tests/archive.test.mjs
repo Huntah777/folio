@@ -20,9 +20,18 @@ const errors = []; page.on('pageerror', e => errors.push(e.message));
 await ctx.addInitScript(s => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective)); if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
 await page.goto(BASE + ''); await page.waitForSelector('.main');
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
+/* weeks can fall in different months, quarters or years depending on today's
+   date: open every closed parent folder (not the weeks) before checking weeks */
+const openParents = async () => {
+  for (let i = 0; i < 12; i++) {
+    const closed = await page.$('.archive-folder:is(.lvl-year,.lvl-quarter,.lvl-month):not(.open) > .archive-folder-head');
+    if (!closed) return; await closed.click();
+  }
+};
 const heads = () => page.$$eval('.lvl-week > .archive-folder-head', hs => hs.map(h => ({ title: h.querySelector('b').textContent, open: h.getAttribute('aria-expanded') === 'true', count: h.querySelector('.archive-folder-count').textContent })));
 await page.click('button:has-text("Archive")');
 await page.waitForSelector('.archive-folder');
+await openParents();
 let h = await heads();
 check('three week folders: counts 5, 3, 2', h.map(x => x.count).join() === '5,3,2', JSON.stringify(h));
 check('newest week open, older ones closed', h[0].open && !h[1].open && !h[2].open);
@@ -39,7 +48,7 @@ await page.click('button:has-text("Open all folders")');
 check('Open all folders', (await heads()).every(x => x.open) && !!(await page.$('button:has-text("Collapse all folders")')));
 await page.click('button:has-text("Collapse all folders")');
 check('Collapse all folders', (await page.$$eval('.archive-folder-head', hs => hs.every(h => h.getAttribute('aria-expanded') === 'false'))));
-await page.click('.lvl-year > .archive-folder-head'); await page.click('.lvl-quarter > .archive-folder-head');   // back down to the weeks
+await openParents();   // back down to the weeks
 // restore and delete from inside a folder
 await page.click('.lvl-week > .archive-folder-head >> nth=0');
 await page.click('.archive-folder-body .cafe-taskcard:has-text("Do payments") button[title="Restore from archive"]');
