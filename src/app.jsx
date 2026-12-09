@@ -9457,17 +9457,87 @@ function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, g
 
 /* ── Pomodoro ─────────────────────────────────────────────────────────────── */
 
-function beep(freq = 880, dur = 0.4) {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const o = ctx.createOscillator(); const g = ctx.createGain();
-    o.connect(g); g.connect(ctx.destination);
-    o.type = 'sine'; o.frequency.value = freq;
-    g.gain.setValueAtTime(0.25, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    o.start(ctx.currentTime); o.stop(ctx.currentTime + dur);
-  } catch(e) {}
+/* ── Timer chime ──
+   One shared AudioContext, woken by the first tap or key press (browsers keep
+   audio muted until the page has been touched — a context made later, outside
+   a tap, often stays silent). The end-of-phase chime is booked ahead on the
+   audio clock the moment a phase starts, so it rings on time even while the
+   tab is in the background and its JavaScript timers are throttled. */
+let _actx = null, _chime = null;
+function audioCtx() {
+  if (_actx) return _actx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { _actx = new AC(); } catch { return null; }
+  /* suspended (iOS lock, etc.) — the booked notes would ring late, so drop them
+     and book again once it's running */
+  _actx.onstatechange = () => {
+    if (!_chime) return;
+    if (_actx.state === 'running') { if (!_chime.booked) bookChime(_chime.kind, _chime.at); }
+    else { _chime.nodes.forEach(n => { try { n.stop(); } catch {} }); _chime.nodes = []; _chime.booked = false; }
+  };
+  return _actx;
 }
+function unlockAudio() {
+  try {
+    const c = audioCtx(); if (!c || c.state === 'running') return;
+    c.resume().catch(() => {});
+    /* iOS only unlocks once something has actually played inside the tap */
+    const src = c.createBufferSource(); src.buffer = c.createBuffer(1, 1, 22050); src.connect(c.destination); src.start(0);
+  } catch {}
+}
+if (typeof window !== 'undefined') ['pointerdown', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, unlockAudio, { capture:true, passive:true }));
+
+/* focus done: a rising chime (time to rest) · break over: two bright dings ·
+   time cap: three level tones. Each rung twice so it's hard to miss. */
+const CHIMES = {
+  focus: [[784, 0], [988, .16], [1175, .32], [1568, .5]],
+  break: [[1319, 0], [1319, .28]],
+  cap:   [[659, 0], [659, .32], [659, .64]],
+  click: [[880, 0]],
+};
+function chimeNodes(c, kind, at) {
+  const notes = CHIMES[kind] || CHIMES.focus, nodes = [];
+  const master = c.createGain(); master.gain.value = 0.55; master.connect(c.destination);
+  const rounds = kind === 'click' ? 1 : 2;
+  for (let r = 0; r < rounds; r++) for (const [f, off] of notes) {
+    const t = at + off + r * 1.5;
+    /* a soft bell: the note plus a quieter octave, quick attack, long fade */
+    [[f, 1], [f * 2, 0.25]].forEach(([freq, vol]) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'click' ? 0.25 : 1.1));
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 1.2);
+      nodes.push(o);
+    });
+  }
+  return nodes;
+}
+function cancelChime() {
+  if (_chime) _chime.nodes.forEach(n => { try { n.stop(); } catch {} });
+  _chime = null;
+}
+function bookChime(kind, at) {
+  cancelChime();
+  if (!at) return;
+  const delay = (at - Date.now()) / 1000;
+  if (delay < 0 || delay > 4 * 3600) return;
+  const c = audioCtx(); if (!c) return;
+  _chime = { kind, at, nodes:[], booked:false };
+  if (c.state === 'running') { _chime.nodes = chimeNodes(c, kind, c.currentTime + delay); _chime.booked = true; }
+}
+/* The phase has ended: ring now — unless the booked chime already rang on the audio clock */
+function ringChime(kind) {
+  const ch = _chime; _chime = null;
+  const c = audioCtx(); if (!c) return;
+  if (ch && ch.booked && c.state === 'running' && Date.now() >= ch.at - 1500) return;
+  if (ch) ch.nodes.forEach(n => { try { n.stop(); } catch {} });
+  try { if (c.state !== 'running') c.resume().catch(() => {}); chimeNodes(c, kind, c.currentTime + 0.05); } catch {}
+}
+const playChime = kind => { const c = audioCtx(); if (!c) return; try { if (c.state !== 'running') c.resume().catch(() => {}); chimeNodes(c, kind, c.currentTime + 0.05); } catch {} };
 
 /* ── background-capable pomodoro notification ──
    Scheduled the moment a phase starts (not fired live), so it reaches the
@@ -9495,7 +9565,8 @@ function buildPomNotif(pom, task) {
     : pom.phase === 'work'
       ? `Time for a ${Math.round(upcoming.secs / 60)}m ${upcoming.isLong ? 'long break' : 'break'} — ${name || 'your task'}`
       : `Back to focus on ${name || 'your task'}`;
-  return { id: 'pomodoro', title, body, fireAt: pom.endsAt, type: 'pomodoro' };
+  return { id: 'pomodoro', title, body, fireAt: pom.endsAt, type: 'pomodoro',
+    chime: pom.mode === 'cap' ? 'cap' : pom.phase === 'work' ? 'focus' : 'break' };
 }
 
 /* Student Hub sessions (pom.study) bank focus time per day in state.studyLog:
@@ -9547,12 +9618,30 @@ async function syncPomodoroPush(notification) {
   } catch { return false; }
 }
 
-function schedulePomodoroNotification(notification) {
+function schedulePomodoroNotification(full) {
+  /* the chime is booked whether or not notifications are allowed */
+  if (full) bookChime(full.chime, full.fireAt); else cancelChime();
+  const notification = full ? (({ chime, ...rest }) => rest)(full) : null;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (navigator.serviceWorker?.controller) {
     navigator.serviceWorker.controller.postMessage({ type: 'SCHEDULE_POMODORO', notification });
   }
   syncPomodoroPush(notification);
+}
+
+/* The page itself shows the "time's up" notification when the phase ends while
+   you're in another window or tab — the service worker's own 25-minute timer
+   rarely survives (browsers stop idle workers within a minute), and push needs
+   sync. Same tag as the worker's and the push one, so they collapse into one. */
+function showPomodoroEndedHere(n) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (document.visibilityState === 'visible' && document.hasFocus()) return;
+    navigator.serviceWorker?.ready.then(reg => reg.showNotification(n.title, {
+      body:n.body, tag:'pomodoro', renotify:false, icon:'/icons/icon-192.png', badge:'/icons/icon-192.png',
+      vibrate:[200, 100, 200], data:{ url:'/' },
+    })).catch(() => {});
+  } catch {}
 }
 
 /* play/pause/resume/start-next share one transition so the task-row button
@@ -9590,7 +9679,6 @@ function pomSkip(pom, setPom, tasks, update, task) {
       ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + partial } : t));
     logStudy(pom, update, partial, true);
   }
-  beep(880, 0.3);
   const finishingWork = pom.phase === 'work';
   const sessionsDone  = finishingWork ? pom.sessionsDone + 1 : pom.sessionsDone;
   const brk       = finishingWork ? pomBreakAfter(pom, sessionsDone) : null;
@@ -9667,8 +9755,11 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
       return rem === prev.remaining ? prev : { ...prev, remaining: rem };
     });
     const id = setInterval(recompute, 1000);
+    /* a single timeout for the very end: background tabs throttle the 1s
+       interval to once a minute, a lone timeout far less */
+    const end = setTimeout(recompute, Math.max(0, pom.endsAt - Date.now()) + 60);
     document.addEventListener('visibilitychange', recompute);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', recompute); };
+    return () => { clearInterval(id); clearTimeout(end); document.removeEventListener('visibilitychange', recompute); };
   }, [pom?.paused, pom?.awaitingStart, pom?.endsAt]);
 
   /* phase ends — don't auto-continue, just bank progress and wait for the user.
@@ -9676,16 +9767,15 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
      started, so it fires on time even if this tab never wakes up again. */
   useEffect(() => {
     if (!pom || pom.paused || pom.awaitingStart || pom.remaining !== 0) return;
+    ringChime(pom.mode === 'cap' ? 'cap' : pom.phase === 'work' ? 'focus' : 'break');
+    showPomodoroEndedHere(buildPomNotif(pom, task));
     if (pom.mode === 'cap') {
-      beep(440, 0.8);
-      setTimeout(() => beep(440, 0.8), 500);
       if (task) update('tasks', tasks.map(t => t.id === task.id
         ? { ...t, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
       setPom(null);
       return;
     }
     const finishedWork = pom.phase === 'work';
-    beep(finishedWork ? 880 : 660, finishedWork ? 0.4 : 0.3);
     if (finishedWork && task) {
       update('tasks', tasks.map(t => t.id === task.id
         ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
@@ -10469,8 +10559,9 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId, fo
           </span>
         )}
         {presets}
-        <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6 }}>
-          Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions
+        <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6, display:'flex', justifyContent:'space-between', gap:8, flexWrap:'wrap' }}>
+          <span>Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions</span>
+          <button type="button" className="cafe-shelf-link" style={{ fontSize:11.5 }} onClick={() => playChime('focus')} title="Play the sound the timer makes when a focus session ends">Test chime</button>
         </span>
         {startBtn}
         {alertHint}
