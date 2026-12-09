@@ -26,7 +26,9 @@ const titles = sel => page.$$eval(sel, els => els.map(e => e.querySelector('.tas
 const groupTitles = async label => page.evaluate(label => { const lab = [...document.querySelectorAll('span')].find(s => s.textContent.startsWith(label + ' ·')); const wrap = lab.parentElement.parentElement; return [...wrap.querySelectorAll('.cafe-taskcard .task-row span[style*="13.5px"]')].map(e => e.textContent); }, label);
 console.log('--- list view: nearest date first');
 const up = await groupTitles('Upcoming');
-check('Upcoming: overdue first, then by date (the 3rd before the 7th, before the 10th)', up.join('|') === ['Overdue low thing', 'Edit deploy settings', 'No priority errand', 'Ensure PCI/Pal set up', 'Arrange meeting over CI/CD', 'Late high thing'].join('|'), up.join('|'));
+check('Upcoming: by date (the 3rd before the 7th, before the 10th), no overdue mixed in', up.join('|') === ['Edit deploy settings', 'No priority errand', 'Ensure PCI/Pal set up', 'Arrange meeting over CI/CD', 'Late high thing'].join('|'), up.join('|'));
+const od = await page.evaluate(() => { const h = document.querySelector('.task-overdue-head'); return h ? [...h.parentElement.querySelectorAll('.cafe-taskcard .task-row span[style*="13.5px"]')].map(e => e.textContent) : null; });
+check('overdue tasks have their own Overdue group above Today', JSON.stringify(od) === '["Overdue low thing"]' && await page.evaluate(() => { const o = document.querySelector('.task-overdue-head'), t = [...document.querySelectorAll('span')].find(s => s.textContent.startsWith('Today ·')); return o && t && (o.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING); }), JSON.stringify(od));
 check('same date: higher priority first (high before medium on the 7th)', up.indexOf('Ensure PCI/Pal set up') < up.indexOf('Arrange meeting over CI/CD'));
 const nd = await groupTitles('No date');
 check('No date group still by priority', nd.join('|') === 'Environmentalise sms|Look into rollbacks', nd.join('|'));

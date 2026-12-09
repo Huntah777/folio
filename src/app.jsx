@@ -4260,8 +4260,10 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const allTaskTags   = useMemo(()=>taskTagRanked.map(([t])=>t), [taskTagRanked]);
 
   const groups = [
+    /* overdue first, oldest at the top, so nothing late hides among future tasks */
+    { label:'Overdue',  items: byDue(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due<todayKey()&&taskFilter(t))) },
     { label:'Today',    items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due===todayKey()&&taskFilter(t))) },
-    { label:'Upcoming', items: byDue(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due!==todayKey()&&taskFilter(t))) },
+    { label:'Upcoming', items: byDue(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due>todayKey()&&taskFilter(t))) },
     { label:'No date',  items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&!t.due&&taskFilter(t))) },
     { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)) },
   ];
@@ -4635,7 +4637,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       )}
       {groups.filter(g=>layout!=='columns'||g.label==='Done').map(g=>g.items.length===0?null:(
         <div key={g.label} style={{marginBottom:28}}>
-          <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>
+          {g.label==='Overdue'
+            ? <div className="task-overdue-head"><span>Overdue · {g.items.length}</span></div>
+            : <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>}
           {g.items.map(taskCard)}
         </div>
       ))}
