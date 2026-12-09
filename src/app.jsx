@@ -5630,7 +5630,7 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
             </div>
           </div>
 
-          <StudyTimerCard state={state} update={update} pom={pom} setPom={setPom}/>
+          <StudyTimerCard state={state} update={update} pom={pom} setPom={setPom} focus/>
         </div>
 
         {prayer}
@@ -10341,7 +10341,10 @@ const dueStamp = (key, doneLabel) => {
 
 /* The study timer card (Student Hub, Today, and compact on a course page).
    Drives the app-wide pom, so alerts and Web Push keep working. */
-function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) {
+/* `focus` (Today): a general focus timer rather than a study one — starts as
+   "Just focus", and can be pointed at a task (its time and sessions land on
+   the task) or an underway course. Breaks follow the same presets either way. */
+function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId, focus }) {
   const [timerCourse, setTimerCourse] = useState('');
   const [notifPerm, setNotifPerm]     = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
   const courses     = state.courses || [];
@@ -10354,20 +10357,31 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
   /* A previously picked course can drop out of the list (dates edited, paused,
      midnight rollover) — fall back to General study rather than keep a stale id. */
   const timerCourseId = studyable.some(c => c.id === timerCourse) ? timerCourse : '';
+  /* Today's picker: open tasks, nearest due first (overdue and today on top), then courses */
+  const focusTasks = focus ? (state.tasks || []).filter(t => !t.done && !t.archived)
+    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (b.updated || 0) - (a.updated || 0)).slice(0, 30) : [];
+  const [focusPick, setFocusPick] = useState('');
+  const pickValid = !focusPick
+    || (focusPick.startsWith('t:') && focusTasks.some(t => 't:' + t.id === focusPick))
+    || (focusPick.startsWith('c:') && studyable.some(c => 'c:' + c.id === focusPick));
+  const focusVal = pickValid ? focusPick : '';
+  const taskDueTag = t => !t.due ? '' : t.due < todayKey() ? ' · overdue' : t.due === todayKey() ? ' · today' : ` · ${parseKey(t.due).toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' })}`;
 
-  const startStudy = courseId => {
+  const startStudy = (courseId, taskId) => {
     if (pom) pomStop(pom, setPom, state.tasks, update, pomTask);
     const course   = courses.find(c => c.id === courseId);
+    const task     = taskId ? (state.tasks || []).find(t => t.id === taskId) : null;
     const workSecs = timerPreset.work * 60;
     const next = {
-      study:true, courseId:course?.id || null, label:course ? course.title : 'Study session',
+      study:true, courseId:course?.id || null, taskId:task?.id || null,
+      label:course ? course.title : task ? task.title : focus ? 'Focus' : 'Study session',
       mode:'pomodoro', phase:'work', remaining:workSecs, endsAt:Date.now() + workSecs * 1000,
       sessionsDone:0, workSecs, breakSecs:timerPreset.brk * 60,
       longBreakSecs:timerPreset.long * 60, longEvery:STUDY_LONG_EVERY, long:false,
       paused:false, awaitingStart:false,
     };
     setPom(next);
-    schedulePomodoroNotification(buildPomNotif(next, null));
+    schedulePomodoroNotification(buildPomNotif(next, task));
   };
   const enableTimerAlerts = async () => {
     if (!('Notification' in window)) return;
@@ -10397,7 +10411,7 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
     const title = (
       <div style={{ display:'flex', alignItems:'center', gap:8 }}>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/></svg>
-        <span style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>{compact ? 'Study this course' : 'Study timer'}</span>
+        <span style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600, color:'var(--text-primary)' }}>{compact ? 'Study this course' : focus ? 'Focus timer' : 'Study timer'}</span>
       </div>
     );
     const presets = (
@@ -10411,7 +10425,9 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
       </div>
     );
     const startBtn = (
-      <button type="button" className="btn-primary cafe-btn-ico" onClick={() => startStudy(fixedCourseId ?? timerCourseId)}>
+      <button type="button" className="btn-primary cafe-btn-ico" onClick={() => focus
+        ? startStudy(focusVal.startsWith('c:') ? focusVal.slice(2) : '', focusVal.startsWith('t:') ? focusVal.slice(2) : null)
+        : startStudy(fixedCourseId ?? timerCourseId)}>
         {CAFE_PLAY}Start {timerPreset.work}m focus
       </button>
     );
@@ -10425,13 +10441,29 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId }) 
     return (
       <div className="card" style={{ padding:'16px 18px', display:'flex', flexDirection:'column', gap:12 }}>
         <div style={{ display:'flex', flexDirection:'column', gap:3 }}>{title}{studyLine}</div>
-        <select value={timerCourseId} onChange={e => setTimerCourse(e.target.value)} className="input" aria-label="What are you studying?">
-          <option value="">General study</option>
-          {studyable.map(c => (
-            <option key={c.id} value={c.id}>{c.emoji || '📚'} {c.title}</option>
-          ))}
-        </select>
-        {studyable.length === 0 && courses.some(c => c.status !== 'completed') && (
+        {focus ? (
+          <select value={focusVal} onChange={e => setFocusPick(e.target.value)} className="input" aria-label="What are you focusing on?">
+            <option value="">Just focus</option>
+            {focusTasks.length > 0 && (
+              <optgroup label="A task">
+                {focusTasks.map(t => <option key={t.id} value={'t:' + t.id}>{t.title}{taskDueTag(t)}</option>)}
+              </optgroup>
+            )}
+            {studyable.length > 0 && (
+              <optgroup label="A course">
+                {studyable.map(c => <option key={c.id} value={'c:' + c.id}>{c.emoji || '📚'} {c.title}</option>)}
+              </optgroup>
+            )}
+          </select>
+        ) : (
+          <select value={timerCourseId} onChange={e => setTimerCourse(e.target.value)} className="input" aria-label="What are you studying?">
+            <option value="">General study</option>
+            {studyable.map(c => (
+              <option key={c.id} value={c.id}>{c.emoji || '📚'} {c.title}</option>
+            ))}
+          </select>
+        )}
+        {!focus && studyable.length === 0 && courses.some(c => c.status !== 'completed') && (
           <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-4 }}>
             No courses underway right now — only active courses within their dates can be picked.
           </span>
