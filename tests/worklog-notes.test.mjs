@@ -13,9 +13,10 @@ const other = fk(monday) !== today ? fk(monday) : (() => { const d = new Date(mo
 const E = (date, extra) => ({ id: 'w-' + date, date, done: [], happened: '', convos: [], decisions: '', blockers: '', followups: [], tags: [], created: 1, updated: 1, ...extra });
 const seed = { notes: [{ id: 'kb', emoji: '📘', title: 'Payments KB', body: 'Existing knowledge.', tags: ['#payments'], links: [], images: [], files: [], folderId: null, created: 1, updated: 5 }],
   journal: [], folders: [{ id: 'f1', name: 'Work', parentId: null }], tags: ['#work'], meetings: [], courses: [],
-  tasks: [{ id: 't1', title: 'Chase Sharma', done: true, tags: [], subtasks: [], created: 1, updated: 1 }],
+  tasks: [{ id: 't1', title: 'Chase Sharma', done: true, tags: [], subtasks: [], created: 1, updated: 1 },
+    { id: 't2', title: 'RS-182 Sort out payments', done: true, completedAt: Date.now(), tags: [], subtasks: [], created: 1, updated: Date.now() }],
   worklog: [
-    E(today, { done: [{ id: 'd1', text: 'RS-182 Sort out payments' }], happened: 'Busy day on payments.\nRelease went out.',
+    E(today, { done: [{ id: 'd1', text: 'RS-182 Sort out payments', taskId: 't2' }], happened: 'Busy day on payments.\nRelease went out.',
       convos: [{ id: 'c1', who: 'StandUp', said: 'Payments retry is flaky\nDave will look' }, { id: 'c2', who: 'Sharma', said: 'Wants the ticket closed' }],
       decisions: 'Retry 3 times\n- Alert after 5 min', blockers: 'Waiting on infra access',
       followups: [{ id: 'f1', text: 'Chase Sharma', taskId: 't1' }, { id: 'f2', text: 'Write runbook' }], tags: ['#payments'] }),
@@ -56,21 +57,32 @@ check('left-out parts are not in it', n && !/Blockers|infra access|Sharma\*\*/.t
 check('follow-ups become checkboxes (a done task ticked)', n && /- \[x\] Chase Sharma _\(in Tasks\)_/.test(n.body) && /- \[ \] Write runbook/.test(n.body), n && n.body);
 check('the day\'s tags come along', n && n.tags.includes('#payments'));
 check('it opens the note', s.ui.view === 'notes' && s.ui.noteId === n.id);
-check('the day remembers the note', s.worklog.find(e => e.date === today).noteIds?.includes(n.id));
+let day = s.worklog.find(e => e.date === today);
+check('the day remembers the note', day.noteIds?.includes(n.id));
+check('what went in is cleared from the day', day.happened === '' && day.decisions === '' && day.done.length === 0 && day.followups.length === 0, JSON.stringify(day));
+check('what was left out stays (blockers, the unticked conversation)', day.blockers === 'Waiting on infra access' && day.convos.length === 1 && day.convos[0].who === 'Sharma', JSON.stringify(day.convos));
+check('tags stay on the day', day.tags.includes('#payments'));
 
 console.log('--- link back, and add to an existing note');
 await page.click('.sidebar .nav-item:has-text("Journal")'); await page.waitForTimeout(200);
 if (!(await page.$('.work-day'))) { await page.click('.journal-switch button:has-text("Work")'); await page.waitForSelector('.work-day'); }
-check('the day lists notes made from it', /Notes from this day:[\s\S]*Payments standup/.test(await page.textContent('.wn-made')));
+check('the day links to the note', /Notes from this day[\s\S]*Payments standup/.test(await page.textContent('.wn-made')));
+check('the cleared fields are empty, ready for new items', (await page.inputValue('textarea[aria-label="What happened"]')) === '' && (await page.inputValue('textarea[aria-label="Decisions"]')) === '');
+check('a task moved into the note isn\'t offered to add again', !(await page.$('.work-pull')));
+check('the earlier-days card shows the note', /Payments standup/.test(await page.textContent('.work-history')));
 await openModal();
 await page.click(`${modal} button:has-text("Add to an existing note")`);
 await page.fill(`${modal} input[aria-label="Find a note"]`, 'KB');
 await page.click(`${modal} .wn-note:has-text("Payments KB")`);
+await page.click(`${modal} label:has-text("Clear the day afterwards") input`);
 await page.click(`${modal} button:text-is("Add")`);
 await page.waitForTimeout(300);
 s = await st();
 const kb = s.notes.find(x => x.id === 'kb');
-check('added to the end of the existing note under the date', /^Existing knowledge\.\n\n---\n\n## /.test(kb.body) && /Busy day on payments/.test(kb.body), kb.body.slice(0, 120));
+check('added to the end of the existing note under the date', /^Existing knowledge\.\n\n---\n\n## /.test(kb.body) && /infra access/.test(kb.body) && /Wants the ticket closed/.test(kb.body), kb.body.slice(0, 160));
+day = s.worklog.find(e => e.date === today);
+check('with "clear" unticked the day keeps its items', day.blockers === 'Waiting on infra access' && day.convos.length === 1);
+check('the day links to both notes', day.noteIds.length === 2 && day.noteIds.includes('kb'));
 check('stays on the work log', s.ui.view === 'work' || !!(await page.$('.work-day')));
 
 console.log('--- the whole week');
@@ -80,8 +92,11 @@ await page.click(`${modal} button:has-text("Make note")`);
 await page.waitForTimeout(300);
 s = await st();
 const wk = s.notes.find(x => /^Work week/.test(x.title));
-check('a week note has a section per logged day, oldest first', !!wk && (wk.body.match(/^## /gm) || []).length === 2 && wk.body.indexOf('AWS DB patch') < wk.body.indexOf('RS-182'), wk && wk.body.slice(0, 300));
+check('a week note has a section per logged day, oldest first', !!wk && (wk.body.match(/^## /gm) || []).length === 2 && wk.body.indexOf('AWS DB patch') < wk.body.indexOf('infra access'), wk && wk.body.slice(0, 300));
 check('both days link to it', s.worklog.filter(e => (e.noteIds || []).includes(wk?.id)).length === 2);
+const od = s.worklog.find(e => e.date === other);
+check('both days are cleared', od.done.length === 0 && od.happened === '' && s.worklog.find(e => e.date === today).blockers === '');
+check('a cleared day still shows under earlier days, with its note', (await page.$$('.work-past')).length === 2 && /Work week/.test(await page.textContent('.work-history')));
 
 console.log('--- an empty day');
 await page.click('.work-day button[aria-label="Next day"]').catch(() => {});

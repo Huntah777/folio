@@ -6506,6 +6506,8 @@ const workEntryEmpty = e => !e || (!(e.done || []).length && !(e.convos || []).l
   && !(e.happened || '').trim() && !(e.decisions || '').trim() && !(e.blockers || '').trim() && !(e.tags || []).length);
 /* Tasks finished on a day: completedAt when we have it; older tasks only have
    `updated`, which is the best guess for when they were ticked. */
+/* a day whose items were all moved into notes still counts — it links to them */
+const workDayLogged = e => !workEntryEmpty(e) || !!(e?.noteIds || []).length;
 const tasksDoneOn = (tasks, key) => (tasks || []).filter(t => t.done && !t.archived && fmtKey(new Date(t.completedAt || t.updated || 0)) === key);
 const workSnippet = e => [
   ...(e.done || []).map(x => x.text), e.happened, ...(e.convos || []).map(c => `${c.who}: ${c.said}`), e.decisions, e.blockers,
@@ -6618,6 +6620,7 @@ function WorkNoteModal({ state, update, date, onClose }) {
   const [noteQ, setNoteQ] = useState('');
   const [noteId, setNoteId] = useState('');
   const [keepTags, setKeepTags] = useState(true);
+  const [clearAfter, setClearAfter] = useState(true);
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
@@ -6661,11 +6664,27 @@ function WorkNoteModal({ state, update, date, onClose }) {
       update('notes', prev => (prev || []).map(n => n.id === made.id ? made : n));
     }
     if (keepTags && tags.length) update('tags', prev => [...new Set([...(prev || []), ...tags])]);
-    /* remember on each day which notes came from it */
+    /* each day remembers which notes came from it — and, by default, what went
+       into the note is cleared from the day so it's ready for new items */
     const dayKeys = new Set(days.map(e => e.date));
-    update('worklog', prev => (prev || []).map(e => dayKeys.has(e.date) && !(e.noteIds || []).includes(made.id)
-      ? { ...e, noteIds:[...(e.noteIds || []), made.id], updated:now } : e));
-    folioNotice(target === 'new' ? `Note made: “${made.title}”` : `Added to “${made.title || 'Untitled'}”`);
+    const on = k => parts[k] && has(k);
+    update('worklog', prev => (prev || []).map(e => {
+      if (!dayKeys.has(e.date)) return e;
+      let next = { ...e, noteIds:[...new Set([...(e.noteIds || []), made.id])], updated:now };
+      if (clearAfter) {
+        if (on('happened'))  next.happened = '';
+        if (on('decisions')) next.decisions = '';
+        if (on('blockers'))  next.blockers = '';
+        if (on('followups')) next.followups = [];
+        if (on('done')) {
+          next.notedTaskIds = [...new Set([...(e.notedTaskIds || []), ...(e.done || []).map(d => d.taskId).filter(Boolean)])];
+          next.done = [];
+        }
+        if (on('convos')) next.convos = scope === 'week' ? [] : (e.convos || []).filter(c => !convoIds.has(c.id) && (c.who || c.said || '').trim());
+      }
+      return next;
+    }));
+    folioNotice(`${target === 'new' ? `Note made: “${made.title}”` : `Added to “${made.title || 'Untitled'}”`}${clearAfter ? ' · cleared from the log, linked on the day' : ''}`);
     onClose();
     if (open) update('ui', { ...state.ui, view:'notes', noteId:made.id, folderId:null });
   };
@@ -6748,6 +6767,11 @@ function WorkNoteModal({ state, update, date, onClose }) {
             </label>
           )}
 
+          <label className="wn-check">
+            <input type="checkbox" checked={clearAfter} onChange={e => setClearAfter(e.target.checked)}/>
+            <span>Clear {scope === 'week' ? 'these days' : 'the day'} afterwards — ready for new items, with a link to the note</span>
+          </label>
+
           <div className="wn-label">Preview</div>
           <div className="wn-preview">{body ? <MarkdownView content={`${source}\n\n${body}`}/> : <span style={{ color:'var(--text-muted)', fontSize:12.5 }}>Nothing picked to go in.</span>}</div>
         </div>
@@ -6787,7 +6811,7 @@ function WorkLogView({ state, update, isMobile }) {
   const shiftDay = n => { const d = parseKey(date); d.setDate(d.getDate() + n); setDate(fmtKey(d)); };
 
   const doneToday = tasksDoneOn(state.tasks, date);
-  const alreadyIn = new Set((entry?.done || []).map(d => d.taskId).filter(Boolean));
+  const alreadyIn = new Set([...(entry?.done || []).map(d => d.taskId).filter(Boolean), ...(entry?.notedTaskIds || [])]);
   const pullable = doneToday.filter(t => !alreadyIn.has(t.id));
   const pullTasks = () => set('done')([...(entry?.done || []), ...pullable.map(t => ({ id:uid(), text:t.title, taskId:t.id }))]);
   const meetings = (state.meetings || []).filter(m => occursOnDay(m, parseKey(date))).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
@@ -6805,13 +6829,14 @@ function WorkLogView({ state, update, isMobile }) {
 
   /* history */
   const q = query.trim().toLowerCase();
-  const past = entries.filter(e => !workEntryEmpty(e))
+  const past = entries.filter(workDayLogged)
     .filter(e => !tagFilter || (e.tags || []).includes(tagFilter))
-    .filter(e => !q || workSnippet(e).toLowerCase().includes(q) || (e.tags || []).some(t => t.toLowerCase().includes(q)))
+    .filter(e => !q || workSnippet(e).toLowerCase().includes(q) || (e.tags || []).some(t => t.toLowerCase().includes(q))
+      || (e.noteIds || []).some(id => ((state.notes || []).find(n => n.id === id)?.title || '').toLowerCase().includes(q)))
     .sort((a, b) => b.date.localeCompare(a.date));
   const usedTags = [...new Set(entries.flatMap(e => e.tags || []))];
   const weekStart = (() => { const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return fmtKey(d); })();
-  const thisWeek = entries.filter(e => e.date >= weekStart && e.date <= today && !workEntryEmpty(e));
+  const thisWeek = entries.filter(e => e.date >= weekStart && e.date <= today && workDayLogged(e));
   const stats = [
     { n:thisWeek.length, label:'Days logged this week' },
     { n:thisWeek.reduce((s, e) => s + (e.done || []).length, 0), label:'Things done this week' },
@@ -6833,7 +6858,7 @@ function WorkLogView({ state, update, isMobile }) {
       <div style={{ maxWidth:980, margin:'0 auto' }}>
         <JournalSwitch state={state} update={update} current="work"/>
         <CafeHero isMobile={isMobile}
-          eyebrow={(() => { const n = entries.filter(e => !workEntryEmpty(e)).length; return <>{n} day{n !== 1 ? 's' : ''} logged</>; })()}
+          eyebrow={(() => { const n = entries.filter(workDayLogged).length; return <>{n} day{n !== 1 ? 's' : ''} logged</>; })()}
           title="Work log"
           subtitle="What you did, what happened, what was said."
           actions={<AmbienceButton/>}/>
@@ -6864,11 +6889,13 @@ function WorkLogView({ state, update, isMobile }) {
             </button>
           </div>
           {madeNotes.length > 0 && (
-            <div className="wn-made">
-              <span className="work-hint">Notes from this day:</span>
+            <div className="wn-made" aria-label="Notes from this day">
+              <span className="work-section-head" style={{ width:'100%' }}><span>Notes from this day</span><span className="work-hint">What you moved into notes</span></span>
               {madeNotes.map(n => (
-                <button key={n.id} type="button" className="fc-mini" onClick={() => update('ui', { ...state.ui, view:'notes', noteId:n.id, folderId:null })}>
-                  {n.emoji || '📝'} {n.title || 'Untitled'} →
+                <button key={n.id} type="button" className="wn-link" onClick={() => update('ui', { ...state.ui, view:'notes', noteId:n.id, folderId:null })}>
+                  <span aria-hidden="true">{n.emoji || '📝'}</span>
+                  <span className="wn-link-t">{n.title || 'Untitled'}</span>
+                  <span className="wn-link-go" aria-hidden="true">Open →</span>
                 </button>
               ))}
             </div>
@@ -6948,7 +6975,7 @@ function WorkLogView({ state, update, isMobile }) {
         </div>
         {past.length === 0 ? (
           <div className="card" style={{ padding:'20px', fontSize:13, color:'var(--text-secondary)', marginBottom:30 }}>
-            {entries.some(e => !workEntryEmpty(e)) ? 'Nothing matches.' : 'Your logged days will show here.'}
+            {entries.some(workDayLogged) ? 'Nothing matches.' : 'Your logged days will show here.'}
           </div>
         ) : (
           <div className="work-history">
@@ -6959,10 +6986,15 @@ function WorkLogView({ state, update, isMobile }) {
                     {parseKey(e.date).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', year:e.date.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined })}
                   </span>
                   <span style={{ fontSize:11, color:'var(--text-secondary)', whiteSpace:'nowrap' }}>
-                    {(e.done || []).length} done{(e.convos || []).length ? ` · ${e.convos.length} convo${e.convos.length !== 1 ? 's' : ''}` : ''}
+                    {[(e.done || []).length || !(e.noteIds || []).length ? `${(e.done || []).length} done` : '',
+                      (e.convos || []).length ? `${e.convos.length} convo${e.convos.length !== 1 ? 's' : ''}` : '',
+                      (e.noteIds || []).length ? `${e.noteIds.length} note${e.noteIds.length !== 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}
                   </span>
                 </div>
-                <div className="work-past-text">{workSnippet(e) || '—'}</div>
+                {(workSnippet(e) || !(e.noteIds || []).length) && <div className="work-past-text">{workSnippet(e) || '—'}</div>}
+                {(() => { const ns = (e.noteIds || []).map(id => (state.notes || []).find(n => n.id === id)).filter(Boolean); return ns.length > 0 && (
+                  <div className="work-past-notes">{ns.map(n => <span key={n.id}>{n.emoji || '📝'} {n.title || 'Untitled'}</span>)}</div>
+                ); })()}
                 {(e.tags || []).length > 0 && (
                   <div style={{ display:'flex', gap:4, flexWrap:'wrap', marginTop:6 }}>
                     {e.tags.map(t => <span key={t} className="tag" style={{ background:`${tagColor(t)}18`, color:tagColor(t) }}>{t}</span>)}
