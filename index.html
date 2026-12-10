@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=ac45c6d219"></script>
+<script src="/boot.js?v=83dcc98d3a"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=ac45c6d219"></script>
+<script src="/tw-config.js?v=83dcc98d3a"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -224,8 +224,8 @@ input:focus,textarea:focus{outline:none}
 .cal-dot{width:6px;height:6px;border-radius:99px;background:var(--accent);margin:1px 0}
 
 /* modal */
-.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.42);-webkit-backdrop-filter:blur(14px) saturate(140%);backdrop-filter:blur(14px) saturate(140%);z-index:50;display:flex;align-items:center;justify-content:center;animation:fadeIn 180ms var(--ease) both;padding:16px}
-.modal{background:var(--modal-bg);border:1px solid var(--glass-border);border-radius:var(--r-xl);width:480px;max-width:100%;box-shadow:var(--shadow-3),inset 0 1px 0 var(--hairline);max-height:90vh;overflow-y:auto}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.42);-webkit-backdrop-filter:blur(14px) saturate(140%);backdrop-filter:blur(14px) saturate(140%);z-index:50;display:flex;align-items:center;justify-content:center;animation:fadeIn 180ms var(--ease) both;padding:16px;padding-bottom:calc(16px + var(--nav-total,0px))}
+.modal{background:var(--modal-bg);border:1px solid var(--glass-border);border-radius:var(--r-xl);width:480px;max-width:100%;box-shadow:var(--shadow-3),inset 0 1px 0 var(--hairline);max-height:min(90vh,100%);overflow-y:auto}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 @keyframes popIn{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
 
@@ -597,6 +597,29 @@ button.tick.on{background:var(--accent)}
 .work-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
 .work-task-made{font-size:11px;font-weight:700;color:var(--success);white-space:nowrap}
 .work-history{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-bottom:30px}
+.wn-open{display:inline-flex;align-items:center;gap:5px;font-weight:700}
+.wn-made{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:-6px}
+.wn-modal{width:560px;max-width:100%;max-height:100%;display:flex;flex-direction:column;overflow:hidden}
+.wn-head{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.wn-close{background:none;border:none;color:var(--text-secondary);cursor:pointer;font-size:22px;line-height:1}
+.wn-body{padding:14px 20px 16px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;min-height:0}
+.wn-foot{padding:12px 20px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wn-row{display:flex;gap:6px;flex-wrap:wrap}
+.wn-label{font-size:10.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);margin-top:4px}
+.wn-parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 12px}
+.wn-check{display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--text-primary);cursor:pointer;min-width:0}
+.wn-check input{accent-color:var(--accent);margin-top:2px;flex-shrink:0}
+.wn-check.off{color:var(--text-muted);cursor:default}
+.wn-check span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wn-convos{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-left:2px solid var(--border);margin-left:4px}
+.wn-fields{display:flex;flex-direction:column;gap:8px}
+.wn-notes{display:flex;flex-direction:column;max-height:190px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:4px}
+.wn-note{display:flex;align-items:center;gap:8px;background:none;border:none;border-radius:7px;padding:7px 9px;font-family:'Manrope',sans-serif;font-size:13px;color:var(--text-primary);cursor:pointer;text-align:left;min-width:0}
+.wn-note:hover{background:var(--fill-hover)}
+.wn-note.sel{background:var(--accent-soft);color:var(--accent);font-weight:700}
+.wn-note-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wn-note-d{font-size:11px;color:var(--text-muted);flex-shrink:0}
+.wn-preview{border:1px solid var(--border);border-radius:10px;padding:10px 14px;max-height:240px;overflow-y:auto;background:var(--bg-surface-2)}
 .work-past{text-align:left;padding:12px 14px;cursor:pointer;font-family:'Manrope',sans-serif;min-width:0}
 .work-past.sel{outline:2px solid var(--accent)}
 .work-past-text{font-size:12.5px;color:var(--text-secondary);margin-top:6px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.45}
@@ -802,7 +825,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=ac45c6d219"></script>
+<script src="/app.js?v=83dcc98d3a"></script>
 
 </body>
 </html>
