@@ -73,7 +73,7 @@ check('and unticks', s.tasks.find(t => t.id === 'q').done === false);
 console.log('--- edge cases');
 await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('folio_v1')); const t = n => ({ id: n, title: n, done: false, priority: 'low', due: '', tags: [], created: 1, updated: 1 });
   s.tasks = [...s.tasks,
-    { ...t('legacy'), done: true, completedAt: 5, subtasks: [{ id: 'l1', title: 'old open sub', done: false }] },
+    { ...t('legacy'), done: true, completedAt: Date.now(), subtasks: [{ id: 'l1', title: 'old open sub', done: false }] },
     { ...t('nosubs') /* no subtasks field at all */ },
     ...Array.from({ length: 30 }, (_, i) => ({ ...t('filler' + i), subtasks: [] })),
     { ...t('lockedlast'), subtasks: [{ id: 'z1', title: 'last sub', done: false }] }];
