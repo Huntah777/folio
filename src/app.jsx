@@ -13493,7 +13493,13 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     const ia = Number.isFinite(a.importance) ? a.importance : Infinity, ib = Number.isFinite(b.importance) ? b.importance : Infinity;
     return ia !== ib ? ia - ib : underway.indexOf(a) - underway.indexOf(b);
   }) : [];
-  const desk = useShelf ? active.filter(c => !underway.includes(c)) : active;
+  /* The desk (coming up, on hold, needing a reschedule) goes purely by days
+     left, fewest first — no dates last, then by start date and name. */
+  const desk = (useShelf ? active.filter(c => !underway.includes(c)) : active).slice().sort((a, b) => {
+    const da = daysLeft(a.endDate), db = daysLeft(b.endDate);
+    if (da !== db) return da === null ? 1 : db === null ? -1 : da - db;
+    return (a.startDate || '9999').localeCompare(b.startDate || '9999') || (a.title || '').localeCompare(b.title || '');
+  });
   const setShelfOrder = ids => {
     const pos = new Map(ids.map((id, i) => [id, i]));
     update('courses', prev => (prev || []).map(c => pos.has(c.id) && c.importance !== pos.get(c.id) ? { ...c, importance:pos.get(c.id), updated:Date.now() } : c));
