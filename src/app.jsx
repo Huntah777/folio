@@ -10355,7 +10355,26 @@ function courseStudySecsOf(state, pom, id) {
    counts, plus general study from the Student Hub; plain focus on Today or on
    a task doesn't. A session still running counts as it goes. */
 const STUDY_ALERTS_KEY = 'folio_study_goal_alerts';
-const COURSE_HEX = { purple:'#a78bfa', blue:'#60a5fa', green:'#34d399', orange:'#fb923c', pink:'#f472b6', teal:'#2dd4bf' };
+/* Course colours, spread round the colour wheel so no two look alike
+   (green used to be a mint that sat right next to teal). Ids are what's
+   stored on a course, so existing ids keep working. */
+const COURSE_COLORS = [
+  { id:'red',    name:'Red',    hex:'#ef4444' },
+  { id:'orange', name:'Orange', hex:'#f97316' },
+  { id:'yellow', name:'Yellow', hex:'#eab308' },
+  { id:'green',  name:'Green',  hex:'#84cc16' },
+  { id:'teal',   name:'Teal',   hex:'#14b8a6' },
+  { id:'blue',   name:'Blue',   hex:'#3b82f6' },
+  { id:'purple', name:'Purple', hex:'#a855f7' },
+  { id:'pink',   name:'Pink',   hex:'#ec4899' },
+];
+const COURSE_HEX = Object.fromEntries(COURSE_COLORS.map(c => [c.id, c.hex]));
+/* a new course gets the colour your current courses use least */
+const nextCourseColor = courses => {
+  const used = new Map(COURSE_COLORS.map(c => [c.id, 0]));
+  (courses || []).filter(c => c.status !== 'completed').forEach(c => used.has(c.color) && used.set(c.color, used.get(c.color) + 1));
+  return COURSE_COLORS.reduce((best, c) => used.get(c.id) < used.get(best.id) ? c : best, COURSE_COLORS[0]).id;
+};
 const studyGoalOf = state => {
   const c = studyCafePrefs(state);
   const min = Math.max(0.5, Number(c.weekMin) || 9), max = Math.max(min, Number(c.weekMax) || 20);
@@ -10402,7 +10421,7 @@ function WeeklyStudyCard({ state, update, pom }) {
   const courses = state.courses || [];
   const segs = Object.entries(wk.byKey).filter(([, v]) => v > 0).map(([k, v]) => {
     const c = courses.find(x => x.id === k);
-    return { k, v, label: c ? `${c.emoji || '📚'} ${c.title}` : k === STUDY_GENERAL ? 'General study' : 'Other course', color: c ? (COURSE_HEX[c.color] || '#a78bfa') : '#a8a29e' };
+    return { k, v, label: c ? `${c.emoji || '📚'} ${c.title}` : k === STUDY_GENERAL ? 'General study' : 'Other course', color: c ? (COURSE_HEX[c.color] || COURSE_HEX.purple) : '#a8a29e' };
   }).sort((a, b) => b.v - a.v);
   const scale = Math.max(goal.max * 3600 * 1.12, wk.total * 1.04, 1);
   const pct = x => `${Math.min(100, x / scale * 100)}%`;
@@ -12633,15 +12652,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
   const selected = courses.find(c => c.id === selectedId) || null;
 
-  const COURSE_COLORS = [
-    { id:'purple', hex:'#a78bfa' },
-    { id:'blue',   hex:'#60a5fa' },
-    { id:'green',  hex:'#34d399' },
-    { id:'orange', hex:'#fb923c' },
-    { id:'pink',   hex:'#f472b6' },
-    { id:'teal',   hex:'#2dd4bf' },
-  ];
-  const colorHex = id => COURSE_COLORS.find(c => c.id === id)?.hex || '#a78bfa';
+  const colorHex = id => COURSE_HEX[id] || COURSE_HEX.purple;
 
   const courseProgress = c => {
     const lessons = (c.modules || []).flatMap(m => m.lessons || []);
@@ -12670,7 +12681,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const resetFormFiles = () => { formUploads.current = []; formRemovals.current = []; };
   const openAdd = () => {
     resetFormFiles();
-    setForm({ emoji:'📚', title:'', description:'', instructor:'', platform:'', url:'', startDate:'', endDate:'', status:'active', color:'purple' });
+    setForm({ emoji:'📚', title:'', description:'', instructor:'', platform:'', url:'', startDate:'', endDate:'', status:'active', color:nextCourseColor(courses) });
     setEditingId(null); setShowForm(true);
   };
   const openEdit = c => { resetFormFiles(); setForm({ ...c }); setEditingId(c.id); setShowForm(true); };
@@ -12909,10 +12920,17 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             <div>
               <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Colour</div>
               <div style={{ display:'flex', gap:7, paddingTop:6, flexWrap:'wrap' }}>
-                {COURSE_COLORS.map(col => (
-                  <div key={col.id} onClick={() => setForm(f => ({ ...f, color:col.id }))}
-                    style={{ width:22, height:22, borderRadius:99, background:col.hex, cursor:'pointer', border:form.color===col.id?'2.5px solid var(--text-primary)':'2.5px solid transparent', boxSizing:'border-box' }}/>
-                ))}
+                {COURSE_COLORS.map(col => {
+                  const n = courses.filter(c => c.id !== editingId && c.status !== 'completed' && c.color === col.id).length;
+                  return (
+                    <button key={col.id} type="button" onClick={() => setForm(f => ({ ...f, color:col.id }))}
+                      aria-label={`${col.name}${n ? ` (used by ${n} other course${n !== 1 ? 's' : ''})` : ''}`} aria-pressed={form.color === col.id}
+                      title={`${col.name}${n ? ` — used by ${n} other course${n !== 1 ? 's' : ''}` : ''}`}
+                      className="course-swatch" style={{ background:col.hex, outline:form.color===col.id?'2.5px solid var(--text-primary)':'none' }}>
+                      {n > 0 && <span className="course-swatch-n">{n}</span>}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
