@@ -34,10 +34,19 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').then(function (reg) {
       /* An installed iPhone app usually resumes rather than reloading, so it
          never navigates — check for a new deploy whenever it comes back to the
-         front, and every half hour while it stays open. */
-      var check = function () { if (reg && reg.update) reg.update().catch(function () {}); };
+         front, when its window is clicked back into (a desktop window that
+         stays on screen never changes visibility), when the network returns,
+         and every five minutes while it stays open. Only sw.js is fetched. */
+      var last = 0;
+      var check = function () {
+        if (Date.now() - last < 5000) return;
+        last = Date.now();
+        if (reg && reg.update) reg.update().catch(function () {});
+      };
       document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
-      setInterval(check, 30 * 60 * 1000);
+      window.addEventListener('focus', check);
+      window.addEventListener('online', check);
+      setInterval(check, 5 * 60 * 1000);
     }).catch(function (err) {
       console.warn('SW registration failed:', err);
     });

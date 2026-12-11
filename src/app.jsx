@@ -8796,6 +8796,18 @@ function DataSettings({ state, hydrate, replaceState }) {
     localStorage.removeItem('folio_v1');
     window.location.reload();
   };
+  /* the build this page is running — stamped into the app.js address */
+  const runningBuild = (document.querySelector('script[src*="app.js?v="]')?.getAttribute('src') || '').split('v=')[1] || 'dev';
+  const [updMsg, setUpdMsg] = useState('');
+  const checkForUpdate = async () => {
+    setUpdMsg('Checking…');
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (!reg) { setUpdMsg('Updates arrive when you reload.'); return; }
+      await reg.update();
+      setUpdMsg(reg.installing || reg.waiting ? 'New version found — downloading; the Reload banner will appear.' : 'You’re on the latest version.');
+    } catch { setUpdMsg('Couldn’t check — are you offline?'); }
+  };
   const clearCacheAndReload = async () => {
     if (navigator.serviceWorker) {
       const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
@@ -8857,6 +8869,12 @@ function DataSettings({ state, hydrate, replaceState }) {
               <span style={{display:'block',fontSize:10,color:'var(--text-muted)',marginTop:1}}>Removes cached app state — re-pulled from D1 on next open</span>
             </button>
           )}
+
+          <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',fontSize:12,color:'var(--text-secondary)'}}>
+            <span>Version <b style={{fontFamily:'"JetBrains Mono",monospace',color:'var(--text-primary)'}} data-build={runningBuild}>{runningBuild}</b></span>
+            <button type="button" className="btn-ghost" style={{fontSize:11.5,padding:'4px 10px'}} onClick={checkForUpdate}>Check for updates</button>
+            {updMsg && <span role="status" style={{fontSize:11.5}}>{updMsg}</span>}
+          </div>
 
           {confirmClear === 'cache' ? (
             <div style={{display:'flex',gap:6,alignItems:'center'}}>
@@ -10330,6 +10348,24 @@ const sectionAmbience = (cafe, section) =>
 /* Where today falls in a course's date range. Compared as YYYY-MM-DD keys
    (local today), not Date objects — new Date('YYYY-MM-DD') is UTC midnight,
    which is a day off on the start/end date itself in many timezones. */
+/* Flexible courses: no fixed end date, just an aim — finish within a quarter,
+   a year, two years… (c.timing === 'flex', c.aimMonths, c.aimDate = start +
+   months). They're never "overdue"; past the aim they just say so. */
+const AIM_PRESETS = [[3, 'A quarter'], [6, '6 months'], [12, 'A year'], [24, '2 years']];
+const aimLabel = m => ({ 3:'a quarter', 6:'6 months', 12:'a year', 24:'2 years' })[m] || `${m} month${m !== 1 ? 's' : ''}`;
+const isFlexCourse = c => c?.timing === 'flex' && !!c.aimDate;
+const addMonthsKey = (key, m) => { const d = parseKey(key); const day = d.getDate(); d.setMonth(d.getMonth() + m); if (d.getDate() !== day) d.setDate(0); return fmtKey(d); };
+/* the date a course is working towards: its end date, or a flexible course's aim */
+const courseDueKey = c => c?.endDate || (isFlexCourse(c) ? c.aimDate : '');
+/* the "…d left" stamp on course cards */
+const courseStamp = (c, days) => {
+  if (days === null) return null;
+  if (isFlexCourse(c)) return days < 0 ? { text:`${-days}d past aim`, color:'var(--warning)' }
+    : { text: days > 90 ? `~${Math.round(days / 30.44)} mo to aim` : `${days}d to aim`, color:'var(--text-secondary)' };
+  return days < 0 ? { text:`${Math.abs(days)}d overdue`, color:'var(--danger)' }
+    : days === 0 ? { text:'Due today', color:'var(--warning)' }
+    : { text:`${days}d left`, color:days < 7 ? 'var(--warning)' : 'var(--text-secondary)' };
+};
 const coursePhase = c => {
   const today = todayKey();
   if (c.startDate && today < c.startDate) return 'upcoming';
@@ -12621,6 +12657,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [form, setForm] = useState({});
   const [expandedMods, setExpandedMods] = useState(new Set());
   const [addingModule, setAddingModule] = useState(false);
+  const startWithModules = useRef(false);   /* a just-created course opens on "add modules" */
   const [moduleInput, setModuleInput] = useState('');
   const [addingLesson, setAddingLesson] = useState(null);
   const [lessonInput, setLessonInput] = useState('');
@@ -12693,11 +12730,19 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
   const saveForm = () => {
     if (!form.title?.trim()) return;
+    if (form.timing === 'flex' && !(form.aimMonths > 0)) return;
+    const timing = form.timing === 'flex'
+      ? { timing:'flex', aimMonths:Number(form.aimMonths), startDate:form.startDate || todayKey(), endDate:'',
+          aimDate:addMonthsKey(form.startDate || todayKey(), Number(form.aimMonths)) }
+      : { timing:'fixed', aimMonths:null, aimDate:'' };
     if (editingId) {
-      updateCourse(editingId, { ...form, title: form.title.trim() });
+      updateCourse(editingId, { ...form, ...timing, title: form.title.trim() });
     } else {
-      const c = { ...form, id: uid(), title: form.title.trim(), modules: [], assignments: [], notes: '', created: Date.now(), updated: Date.now() };
+      const c = { ...form, ...timing, id: uid(), title: form.title.trim(), modules: [], assignments: [], notes: '', created: Date.now(), updated: Date.now() };
       update('courses', prev => [c, ...(prev || [])]);
+      /* straight into the new course, ready to add its modules (then lessons in each) */
+      startWithModules.current = true;
+      setSelectedId(c.id); setModuleInput('');
     }
     formRemovals.current.forEach(k => Files.remove(k));
     resetFormFiles();
@@ -12734,7 +12779,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     if (!titles.length) return;
     const ms = titles.map(t => ({ id: uid(), title: t, completed: false, lessons: [] }));
     update('courses', prev => (prev || []).map(c => c.id !== cid ? c : { ...c, modules: [...(c.modules || []), ...ms], updated: Date.now() }));
-    setModuleInput(''); setAddingModule(false);
+    /* the box stays open so a big course's modules can go in one after another */
+    setModuleInput('');
     if (ms.length === 1) setExpandedMods(prev => new Set([...prev, ms[0].id]));
   };
   const openLessonNote = (courseId, lessonId) => {
@@ -12753,6 +12799,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     const cur = (c?.modules || []).find(m => (m.lessons || []).some(l => !l.done));
     setExpandedMods(new Set(cur ? [cur.id] : []));
     setLessonQuery(''); setShowDoneIn(new Set()); setShowAllIn(new Set()); setShowFinishedMods(false);
+    setAddingModule(startWithModules.current); startWithModules.current = false;
   }, [selectedId]);
 
   /* Several lines pasted at once (e.g. a course's syllabus) become one lesson
@@ -12898,6 +12945,43 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 }}/>
             </div>
           </div>
+          <div>
+            <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:6 }}>Timing</div>
+            <div className="course-timing" role="radiogroup" aria-label="Timing">
+              <button type="button" role="radio" aria-checked={form.timing !== 'flex'} className={`cafe-chip${form.timing !== 'flex' ? ' sel' : ''}`}
+                onClick={() => setForm(f => ({ ...f, timing:'fixed' }))}>Fixed dates</button>
+              <button type="button" role="radio" aria-checked={form.timing === 'flex'} className={`cafe-chip${form.timing === 'flex' ? ' sel' : ''}`}
+                onClick={() => setForm(f => ({ ...f, timing:'flex', aimMonths:f.aimMonths || 12, startDate:f.startDate || todayKey(), endDate:'' }))}>Flexible — no fixed end</button>
+            </div>
+          </div>
+          {form.timing === 'flex' ? (
+            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
+                <div>
+                  <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Start date</div>
+                  <DateField value={form.startDate||''} onChange={k => setForm(f => ({ ...f, startDate:k || todayKey() }))} placeholder="Today" ariaLabel="Start date" tone="var(--text-primary)" allowClear={false}/>
+                </div>
+                <div>
+                  <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Aim to finish within</div>
+                  <div style={{ display:'flex', alignItems:'center', gap:6, fontSize:13, color:'var(--text-primary)' }}>
+                    <input type="number" min="1" max="120" inputMode="numeric" value={form.aimMonths || ''} aria-label="Months to finish within"
+                      onChange={e => setForm(f => ({ ...f, aimMonths:Math.max(0, Math.min(120, Math.round(Number(e.target.value) || 0))) }))}
+                      style={{ ...inp, width:70, textAlign:'center', fontWeight:700 }}/> months
+                  </div>
+                </div>
+              </div>
+              <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+                {AIM_PRESETS.map(([m, label]) => (
+                  <button key={m} type="button" className={`cafe-chip${Number(form.aimMonths) === m ? ' sel' : ''}`} onClick={() => setForm(f => ({ ...f, aimMonths:m }))}>{label}</button>
+                ))}
+              </div>
+              {form.aimMonths > 0 && (
+                <div style={{ fontSize:11.5, color:'var(--text-secondary)' }}>
+                  Aiming to finish by {parseKey(addMonthsKey(form.startDate || todayKey(), Number(form.aimMonths))).toLocaleDateString('en-GB', { day:'numeric', month:'long', year:'numeric' })} — a guide, not a deadline.
+                </div>
+              )}
+            </div>
+          ) : (
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
             <div>
               <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Start date</div>
@@ -12908,6 +12992,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
               <DateField value={form.endDate||''} onChange={k => setForm(f => ({ ...f, endDate:k }))} placeholder="No end date" ariaLabel="Expected end date"/>
             </div>
           </div>
+          )}
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
             <div>
               <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:4 }}>Status</div>
@@ -12967,7 +13052,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   /* ── Detail view ── */
   if (selected) {
     const pct    = courseProgress(selected);
-    const days   = daysLeft(selected.endDate);
+    const days   = daysLeft(courseDueKey(selected));
+    const flex   = isFlexCourse(selected);
     const accent = colorHex(selected.color);
     const si     = effectiveStatusInfo(selected);
     const doneC  = doneLessons(selected);
@@ -13010,9 +13096,12 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           {[
             { label:'Status',       val:<span style={{ color:si.color, background:si.bg, borderRadius:5, padding:'2px 8px', fontSize:12, fontWeight:600 }}>{si.label}</span> },
             { label:'Started',      val:selected.startDate ? new Date(selected.startDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : '—' },
-            { label:'Target date',  val:selected.endDate   ? new Date(selected.endDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : '—' },
-            { label:days===null?'Progress':days<0?'Overdue':days===0?'Deadline':'Days left',
+            flex
+              ? { label:'Aim', val:<span>Within {aimLabel(selected.aimMonths)}<span style={{ display:'block', fontSize:11.5, color:'var(--text-secondary)' }}>by {parseKey(selected.aimDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span></span> }
+              : { label:'Target date',  val:selected.endDate   ? new Date(selected.endDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : '—' },
+            { label:days===null?'Progress':flex?(days<0?'Past aim':'To aim'):days<0?'Overdue':days===0?'Deadline':'Days left',
               val:days===null ? `${pct}%`
+                : flex ? <span style={{ color:days<0?'var(--warning)':'var(--text-primary)', fontWeight:600 }}>{days<0 ? `${-days}d` : days > 90 ? `~${Math.round(days/30.44)} months` : `${days}d`}</span>
                 : days<0  ? <span style={{ color:'var(--danger)',   fontWeight:600 }}>{Math.abs(days)}d overdue</span>
                 : days===0? <span style={{ color:'var(--warning)',  fontWeight:600 }}>Today!</span>
                 :           <span style={{ color:days<7?'var(--warning)':'var(--text-primary)', fontWeight:600 }}>{days}d</span> },
@@ -13024,6 +13113,18 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             </div>
           ))}
         </div>
+        {(() => {
+          /* the pace that gets you there: lessons left over the weeks left */
+          const left = totalC - doneC;
+          if (selected.status === 'completed' || days === null || days <= 0 || left <= 0) return null;
+          const weeks = Math.max(1, days / 7), per = left / weeks;
+          const perTxt = per >= 1 ? `about ${Math.ceil(per)} lesson${Math.ceil(per) !== 1 ? 's' : ''} a week` : `about 1 lesson every ${Math.round(1 / per)} weeks`;
+          return (
+            <div className="course-pace">
+              <b>Pace:</b> {perTxt} — {left} lesson{left !== 1 ? 's' : ''} left, {days > 90 ? `~${Math.round(days / 30.44)} months` : `${Math.ceil(weeks)} week${Math.ceil(weeks) !== 1 ? 's' : ''}`} to {flex ? 'your aim' : 'the end date'}
+            </div>
+          );
+        })()}
 
         {/* Progress bar */}
         <div className="card" style={{ padding:'14px 18px', marginBottom:24 }}>
@@ -13231,15 +13332,21 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                       <input autoFocus value={moduleInput} onChange={e => setModuleInput(e.target.value)} aria-label="New module"
                         onPaste={e => { const t = e.clipboardData?.getData('text') || ''; if (/\n/.test(t.trim())) { e.preventDefault(); addModule(selected.id, t); } }}
                         onKeyDown={e => { if(e.key==='Enter') addModule(selected.id); if(e.key==='Escape'){setAddingModule(false);setModuleInput('');} }}
-                        placeholder="Module name — or paste a list"
+                        placeholder={mods.length ? 'Next module — or paste a list' : 'First module — or paste the whole syllabus, one per line'}
                         style={{ flex:1, minWidth:0, background:'var(--bg-surface-2)', border:'1px solid var(--accent-ring)', borderRadius:6, color:'var(--text-primary)', fontSize:13, padding:'5px 9px', outline:'none', fontFamily:'Manrope,sans-serif' }}/>
                       <button onClick={() => addModule(selected.id)} style={{ background:'var(--accent)', border:'none', borderRadius:6, color:'#fff', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Add</button>
-                      <button onClick={() => { setAddingModule(false); setModuleInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>✕</button>
+                      <button onClick={() => { setAddingModule(false); setModuleInput(''); }} style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:6, color:'var(--text-secondary)', fontSize:11, padding:'5px 10px', cursor:'pointer', fontFamily:'Manrope,sans-serif' }}>Done</button>
                     </div>
+                  )}
+                  {addingModule && mods.length > 0 && (
+                    <div style={{ fontSize:11.5, color:'var(--text-muted)', margin:'-4px 0 10px' }}>Then open a module and use “+ Add lesson” — you can paste a list of lessons there too.</div>
                   )}
 
                   {mods.length===0 && !addingModule && (
-                    <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No modules yet. Add one to track lessons.</div>
+                    <div className="course-empty-mods">
+                      <div>No modules yet — break the course into modules, then add lessons to each.</div>
+                      <button type="button" className="btn-primary" onClick={() => { setAddingModule(true); setModuleInput(''); }}>+ Add modules</button>
+                    </div>
                   )}
                   {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q) || (l.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, ''))))) && (
                     <div style={{ color:'var(--text-muted)', fontSize:13, padding:'8px 0' }}>No lessons match “{lessonQuery}”.</div>
@@ -13484,7 +13591,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     .sort((a, b) => {
       const ra = courseRank(a), rb = courseRank(b);
       if (ra !== rb) return ra - rb;
-      const da = daysLeft(a.endDate), db = daysLeft(b.endDate);
+      const da = daysLeft(courseDueKey(a)), db = daysLeft(courseDueKey(b));
       if (da === null && db === null) return 0;
       if (da === null) return 1;
       if (db === null) return -1;
@@ -13514,7 +13621,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   /* The desk (coming up, on hold, needing a reschedule) goes purely by days
      left, fewest first — no dates last, then by start date and name. */
   const desk = (useShelf ? active.filter(c => !underway.includes(c)) : active).slice().sort((a, b) => {
-    const da = daysLeft(a.endDate), db = daysLeft(b.endDate);
+    const da = daysLeft(courseDueKey(a)), db = daysLeft(courseDueKey(b));
     if (da !== db) return da === null ? 1 : db === null ? -1 : da - db;
     return (a.startDate || '9999').localeCompare(b.startDate || '9999') || (a.title || '').localeCompare(b.title || '');
   });
@@ -13550,8 +13657,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     );
   };
 
-  /* On the bookshelf cards (courses underway): what the course is made of — a
-     link (opens in a new tab), PDFs — and its description. */
+  /* On the desk cards (coming up / on hold — the ones you'll pick from next):
+     what the course is made of — a link (opens in a new tab), PDFs — and its
+     description. The bookshelf cards stay compact. */
   const courseMaterial = c => {
     const url = safeTypedUrl(c.url);
     const pdfs = (c.files || []).length;
@@ -13582,15 +13690,11 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const courseCard = c => {
     const done = c.status === 'completed';
     const pct  = courseProgress(c);
-    const days = daysLeft(c.endDate);
+    const days = daysLeft(courseDueKey(c));
     const acc  = colorHex(c.color);
     const si   = effectiveStatusInfo(c);
     const tl   = totalLessons(c);
-    const stamp = done ? { text:'Finished', color:'var(--success)' }
-      : days === null ? null
-      : days < 0   ? { text:`${Math.abs(days)}d overdue`, color:'var(--danger)' }
-      : days === 0 ? { text:'Due today', color:'var(--warning)' }
-      :              { text:`${days}d left`, color:days < 7 ? 'var(--warning)' : 'var(--text-secondary)' };
+    const stamp = done ? { text:'Finished', color:'var(--success)' } : courseStamp(c, days);
     return (
       <div key={c.id} className={`card cafe-course${done ? ' done' : ''}`} onClick={() => setSelectedId(c.id)}>
         <span className="cafe-spine" style={{ background:acc }}/>
@@ -13605,6 +13709,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             <span style={{ fontSize:10.5, color:si.color, background:si.bg, borderRadius:5, padding:'2px 8px', fontWeight:600, flexShrink:0 }}>{si.label}</span>
           )}
         </div>
+        {courseDesc(c)}
+        {courseMaterial(c)}
         <div style={{ height:6, background:'var(--fill)', borderRadius:99, overflow:'hidden', marginBottom:10 }}>
           <div style={{ height:'100%', width:`${pct}%`, background:`linear-gradient(90deg,${acc}aa,${acc})`, borderRadius:99, transition:'width .4s var(--ease)' }}/>
         </div>
@@ -13630,14 +13736,11 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
   const bookCard = (c, idx) => {
     const pct  = courseProgress(c);
-    const days = daysLeft(c.endDate);
+    const days = daysLeft(courseDueKey(c));
     const acc  = colorHex(c.color);
     const tl   = totalLessons(c);
     const due  = cardsFor(c.id).filter(x => isCardDue(x)).length;
-    const stamp = days === null ? null
-      : days < 0   ? { text:`${Math.abs(days)}d over`, color:'var(--danger)' }
-      : days === 0 ? { text:'Due today', color:'var(--warning)' }
-      :              { text:`${days}d left`, color:days < 7 ? 'var(--warning)' : 'var(--text-secondary)' };
+    const stamp = courseStamp(c, days);
     return (
       <div key={c.id} data-book={c.id} className="card cafe-course cafe-book" role="listitem" draggable={!isMobile}
         style={{ '--book':acc }}
@@ -13653,8 +13756,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         {(c.instructor || c.platform) && (
           <div style={{ fontSize:11, color:'var(--text-secondary)', marginBottom:8 }}>{[c.instructor, c.platform].filter(Boolean).join(' · ')}</div>
         )}
-        {courseDesc(c)}
-        {courseMaterial(c)}
         <div style={{ flex:1 }}/>
         <div style={{ height:5, background:'var(--fill)', borderRadius:99, overflow:'hidden', margin:'10px 0 8px' }}>
           <div style={{ height:'100%', width:`${pct}%`, background:acc, borderRadius:99 }}/>

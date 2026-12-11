@@ -16,7 +16,7 @@ await page.goto(BASE + '');
 await page.waitForSelector('.cafe-course');
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
 await page.click('.cafe-course:has-text("Four week course")');
-await page.click('button:has-text("+ Add") >> nth=0');
+await page.click('button:text-is("+ Add") >> nth=0');
 await page.fill('input[placeholder="Assignment title *"]', 'Weekly reflection');
 await page.selectOption('select[aria-label="Repeat"]', 'weekly');
 check('weekly defaults the first due date to the end of week 1', await dateValue(page, 'Due date') === key(4));
@@ -36,7 +36,7 @@ check('ticking week 1 moves on to week 2', !!(await page.$('text=Weekly reflecti
 s = await st();
 check('each occurrence has its own done state', s.courses[0].assignments.filter(a => a.done).length === 1);
 // count-based monthly
-await page.click('button:has-text("+ Add") >> nth=0');
+await page.click('button:text-is("+ Add") >> nth=0');
 await page.fill('input[placeholder="Assignment title *"]', 'Quiz');
 await pickDate(page, 'Due date', key(1));
 await page.selectOption('select[aria-label="Repeat"]', 'monthly');
@@ -55,7 +55,7 @@ await page.click('button:has-text("Delete this one")');
 s = await st();
 check('delete just one occurrence', s.courses[0].assignments.filter(a => a.seriesTitle === 'Quiz').length === 2);
 // specific days: Mon / Wed / Fri until the course ends
-await page.click('button:has-text("+ Add") >> nth=0');
+await page.click('button:text-is("+ Add") >> nth=0');
 await page.fill('input[placeholder="Assignment title *"]', 'Practice');
 await page.selectOption('select[aria-label="Repeat"]', 'days');
 check('starts from today when the course is underway', await dateValue(page, 'Due date') === key(0));
@@ -75,7 +75,7 @@ let expect = 0; for (let k = 0; k <= 25; k++) { const d = new Date(); d.setDate(
 check('one per chosen weekday until the course ends', pr.length === expect && [...days].every(d => [1,3,5].includes(d)) && pr.every(a => a.due >= key(0) && a.due <= key(25)), `${pr.length} vs ${expect}`);
 check('occurrences are titled by their date', /^Practice · (Mon|Wed|Fri) \d+ \w+$/.test(pr[0].title), pr[0].title);
 // single still works
-await page.click('button:has-text("+ Add") >> nth=0');
+await page.click('button:text-is("+ Add") >> nth=0');
 await page.fill('input[placeholder="Assignment title *"]', 'Final essay');
 await pickDate(page, 'Due date', key(20));
 await page.click('.card button:has-text("Save")');
