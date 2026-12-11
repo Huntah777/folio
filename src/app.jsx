@@ -6506,6 +6506,8 @@ const workEntryEmpty = e => !e || (!(e.done || []).length && !(e.convos || []).l
   && !(e.happened || '').trim() && !(e.decisions || '').trim() && !(e.blockers || '').trim() && !(e.tags || []).length);
 /* Tasks finished on a day: completedAt when we have it; older tasks only have
    `updated`, which is the best guess for when they were ticked. */
+/* a day whose items were all moved into notes still counts — it links to them */
+const workDayLogged = e => !workEntryEmpty(e) || !!(e?.noteIds || []).length;
 const tasksDoneOn = (tasks, key) => (tasks || []).filter(t => t.done && !t.archived && fmtKey(new Date(t.completedAt || t.updated || 0)) === key);
 const workSnippet = e => [
   ...(e.done || []).map(x => x.text), e.happened, ...(e.convos || []).map(c => `${c.who}: ${c.said}`), e.decisions, e.blockers,
@@ -6555,6 +6557,235 @@ function WorkList({ items, onChange, placeholder, renderExtra, addLabel = 'Add' 
   );
 }
 
+/* ── Work log → notes / knowledge base ──
+   Turn a logged day (or that whole week) into a note: pick which parts go in
+   — what happened, done, each conversation, decisions, blockers, follow-ups —
+   then make a new note (in a folder, or a new folder) or add it to the end of
+   an existing note, so a running knowledge-base page grows day by day. The
+   day remembers the notes made from it (entry.noteIds). */
+const WORK_NOTE_FOLDER_KEY = 'folio_worklog_note_folder';
+const WORK_NOTE_PARTS = [
+  ['happened',  'What happened'],
+  ['done',      'Done'],
+  ['convos',    'Conversations'],
+  ['decisions', 'Decisions'],
+  ['blockers',  'Blockers'],
+  ['followups', 'Follow-ups'],
+];
+const workDayLong  = k => parseKey(k).toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+const workDayShort = k => parseKey(k).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', year:'numeric' });
+const workPartHas = (e, k) => Array.isArray(e?.[k]) ? e[k].some(x => (x.text || x.who || x.said || '').trim()) : !!(e?.[k] || '').trim();
+/* free text → bullet list, one per line (existing bullets kept, not doubled) */
+const mdList = text => String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  .map(l => '- ' + l.replace(/^(?:[-*•]|\d+[.)])\s+/, '')).join('\n');
+/* Markdown for one day. `h` is the heading level for its sections. */
+function workEntryMarkdown(e, { parts, convoIds, tasks, h = '##' }) {
+  const out = [];
+  const sec = (title, body) => { if (body && body.trim()) out.push(`${h} ${title}\n\n${body.trim()}`); };
+  for (const [k, label] of WORK_NOTE_PARTS) {
+    if (!parts[k] || !workPartHas(e, k)) continue;
+    if (k === 'happened') sec(label, e.happened);
+    if (k === 'done') sec(label, (e.done || []).filter(x => x.text.trim()).map(x => `- ${x.text.trim()}`).join('\n'));
+    if (k === 'convos') sec(label, (e.convos || []).filter(c => (c.who || c.said || '').trim() && (!convoIds || convoIds.has(c.id)))
+      .map(c => [`**${(c.who || '').trim() || 'Someone'}**`, ...String(c.said || '').split(/\r?\n/).filter(l => l.trim()).map(l => `> ${l.trim()}`)].join('\n'))
+      .join('\n\n'));
+    if (k === 'decisions' || k === 'blockers') sec(label, mdList(e[k]));
+    if (k === 'followups') sec(label, (e.followups || []).filter(x => x.text.trim()).map(x => {
+      const t = x.taskId ? (tasks || []).find(t => t.id === x.taskId) : null;
+      return `- [${t?.done ? 'x' : ' '}] ${x.text.trim()}${x.taskId ? ' _(in Tasks)_' : ''}`;
+    }).join('\n'));
+  }
+  return out.join('\n\n');
+}
+
+function WorkNoteModal({ state, update, date, onClose }) {
+  const entries = (state.worklog || []).filter(e => !workEntryEmpty(e));
+  const entry = entries.find(e => e.date === date) || null;
+  const weekStart = (() => { const d = parseKey(date); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return fmtKey(d); })();
+  const weekEnd   = (() => { const d = parseKey(weekStart); d.setDate(d.getDate() + 6); return fmtKey(d); })();
+  const weekDays  = entries.filter(e => e.date >= weekStart && e.date <= weekEnd).sort((a, b) => a.date.localeCompare(b.date));
+  const [scope, setScope] = useState('day');
+  const days = scope === 'week' ? weekDays : (entry ? [entry] : []);
+  const has = k => days.some(e => workPartHas(e, k));
+  const [parts, setParts] = useState(() => Object.fromEntries(WORK_NOTE_PARTS.map(([k]) => [k, true])));
+  const [convoIds, setConvoIds] = useState(() => new Set((entry?.convos || []).map(c => c.id)));
+  const [target, setTarget] = useState('new');
+  const weekTitle = `Work week · ${parseKey(weekStart).toLocaleDateString('en-GB', { day:'numeric', month:'short' })} – ${parseKey(weekEnd).toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' })}`;
+  const autoTitle = scope === 'week' ? weekTitle : `Work log · ${workDayShort(date)}`;
+  const [title, setTitle] = useState('');
+  const folders = state.folders || [];
+  const folderOpts = flattenFolderTree(buildFolderTree(folders));
+  const [folderId, setFolderId] = useState(() => { try { const f = localStorage.getItem(WORK_NOTE_FOLDER_KEY); return f && folders.some(x => x.id === f) ? f : ''; } catch { return ''; } });
+  const [newFolder, setNewFolder] = useState('');
+  const [noteQ, setNoteQ] = useState('');
+  const [noteId, setNoteId] = useState('');
+  const [keepTags, setKeepTags] = useState(true);
+  const [clearAfter, setClearAfter] = useState(true);
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const tags = [...new Set(days.flatMap(e => e.tags || []))];
+  const body = (() => {
+    if (scope === 'week') return days.map(e => {
+      const md = workEntryMarkdown(e, { parts, tasks:state.tasks, h:'###' });
+      return md ? `## ${workDayShort(e.date)}\n\n${md}` : '';
+    }).filter(Boolean).join('\n\n');
+    return entry ? workEntryMarkdown(entry, { parts, convoIds, tasks:state.tasks }) : '';
+  })();
+  const source = scope === 'week' ? `_From the work log · week of ${workDayLong(weekStart)}_` : `_From the work log · ${workDayLong(date)}_`;
+  const notesSorted = [...(state.notes || [])].sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const q = noteQ.trim().toLowerCase();
+  const noteMatches = notesSorted.filter(n => !q || (n.title || '').toLowerCase().includes(q)).slice(0, 40);
+  const targetNote = (state.notes || []).find(n => n.id === noteId) || null;
+  const canMake = !!body && (target === 'new' || !!targetNote) && (folderId !== '__new' || target !== 'new' || !!newFolder.trim());
+
+  const make = open => {
+    if (!canMake) return;
+    const now = Date.now();
+    let made;
+    if (target === 'new') {
+      let fid = folderId || null;
+      if (folderId === '__new') {
+        const nf = { id:uid(), name:newFolder.trim(), parentId:null };
+        update('folders', prev => [...(prev || []), nf]);
+        fid = nf.id;
+      }
+      try { localStorage.setItem(WORK_NOTE_FOLDER_KEY, fid || ''); } catch {}
+      made = { id:uid(), emoji:'💼', title:title.trim() || autoTitle, body:`${source}\n\n${body}`, tags:keepTags ? tags : [], links:[], images:[], files:[], folderId:fid, created:now, updated:now };
+      update('notes', prev => [made, ...(prev || [])]);
+    } else {
+      const head = scope === 'week' ? `## ${weekTitle}` : `## ${workDayShort(date)}`;
+      const add = `${head}\n\n${source}\n\n${scope === 'week' ? body.replace(/^### (.+)$/gm, '**$1**').replace(/^## /gm, '### ') : body}`;
+      made = { ...targetNote, body:`${(targetNote.body || '').replace(/\s+$/, '')}${(targetNote.body || '').trim() ? '\n\n---\n\n' : ''}${add}`,
+        tags:keepTags ? [...new Set([...(targetNote.tags || []), ...tags])] : (targetNote.tags || []), updated:now };
+      update('notes', prev => (prev || []).map(n => n.id === made.id ? made : n));
+    }
+    if (keepTags && tags.length) update('tags', prev => [...new Set([...(prev || []), ...tags])]);
+    /* each day remembers which notes came from it — and, by default, what went
+       into the note is cleared from the day so it's ready for new items */
+    const dayKeys = new Set(days.map(e => e.date));
+    const on = k => parts[k] && has(k);
+    update('worklog', prev => (prev || []).map(e => {
+      if (!dayKeys.has(e.date)) return e;
+      let next = { ...e, noteIds:[...new Set([...(e.noteIds || []), made.id])], updated:now };
+      if (clearAfter) {
+        if (on('happened'))  next.happened = '';
+        if (on('decisions')) next.decisions = '';
+        if (on('blockers'))  next.blockers = '';
+        if (on('followups')) next.followups = [];
+        if (on('done')) {
+          next.notedTaskIds = [...new Set([...(e.notedTaskIds || []), ...(e.done || []).map(d => d.taskId).filter(Boolean)])];
+          next.done = [];
+        }
+        if (on('convos')) next.convos = scope === 'week' ? [] : (e.convos || []).filter(c => !convoIds.has(c.id) && (c.who || c.said || '').trim());
+      }
+      return next;
+    }));
+    folioNotice(`${target === 'new' ? `Note made: “${made.title}”` : `Added to “${made.title || 'Untitled'}”`}${clearAfter ? ' · cleared from the log, linked on the day' : ''}`);
+    onClose();
+    if (open) update('ui', { ...state.ui, view:'notes', noteId:made.id, folderId:null });
+  };
+
+  const convos = (entry?.convos || []).filter(c => (c.who || c.said || '').trim());
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp wn-modal" role="dialog" aria-label="Make a note from the work log">
+        <div className="wn-head">
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600 }}>Make a note</div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)' }}>From what happened, what was said and what was decided.</div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="wn-close">×</button>
+        </div>
+        <div className="wn-body scrollbar">
+          <div className="wn-row" role="radiogroup" aria-label="Which days">
+            <button type="button" role="radio" aria-checked={scope === 'day'} className={`cafe-chip${scope === 'day' ? ' sel' : ''}`} onClick={() => setScope('day')} disabled={!entry}>
+              {workDayShort(date)}
+            </button>
+            <button type="button" role="radio" aria-checked={scope === 'week'} className={`cafe-chip${scope === 'week' ? ' sel' : ''}`} onClick={() => setScope('week')} disabled={weekDays.length < 1}>
+              That week · {weekDays.length} day{weekDays.length !== 1 ? 's' : ''}
+            </button>
+          </div>
+
+          <div className="wn-label">Include</div>
+          <div className="wn-parts">
+            {WORK_NOTE_PARTS.map(([k, label]) => (
+              <label key={k} className={`wn-check${!has(k) ? ' off' : ''}`}>
+                <input type="checkbox" checked={parts[k] && has(k)} disabled={!has(k)} onChange={e => setParts(p => ({ ...p, [k]:e.target.checked }))}/>
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+          {scope === 'day' && parts.convos && convos.length > 1 && (
+            <div className="wn-convos">
+              {convos.map(c => (
+                <label key={c.id} className="wn-check">
+                  <input type="checkbox" checked={convoIds.has(c.id)} onChange={e => setConvoIds(prev => { const n = new Set(prev); e.target.checked ? n.add(c.id) : n.delete(c.id); return n; })}/>
+                  <span><b>{c.who || 'Someone'}</b>{c.said ? ` — ${c.said.split('\n')[0]}` : ''}</span>
+                </label>
+              ))}
+            </div>
+          )}
+
+          <div className="wn-label">Where</div>
+          <div className="wn-row" role="radiogroup" aria-label="Where it goes">
+            <button type="button" role="radio" aria-checked={target === 'new'} className={`cafe-chip${target === 'new' ? ' sel' : ''}`} onClick={() => setTarget('new')}>New note</button>
+            <button type="button" role="radio" aria-checked={target === 'append'} className={`cafe-chip${target === 'append' ? ' sel' : ''}`} onClick={() => setTarget('append')} disabled={!(state.notes || []).length}>Add to an existing note</button>
+          </div>
+          {target === 'new' ? (
+            <div className="wn-fields">
+              <input className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder={autoTitle} aria-label="Note title"/>
+              <select className="input" value={folderId} onChange={e => setFolderId(e.target.value)} aria-label="Folder">
+                <option value="">No folder</option>
+                {folderOpts.map(f => <option key={f.id} value={f.id}>{'  '.repeat(f.depth)}{f.name}</option>)}
+                <option value="__new">＋ New folder…</option>
+              </select>
+              {folderId === '__new' && <input className="input" value={newFolder} onChange={e => setNewFolder(e.target.value)} placeholder="Folder name, e.g. Knowledge base" aria-label="New folder name" autoFocus/>}
+            </div>
+          ) : (
+            <div className="wn-fields">
+              <input type="search" className="input" value={noteQ} onChange={e => setNoteQ(e.target.value)} placeholder="Find a note…" aria-label="Find a note"/>
+              <div className="wn-notes" role="listbox" aria-label="Notes">
+                {noteMatches.map(n => (
+                  <button key={n.id} type="button" role="option" aria-selected={n.id === noteId} className={`wn-note${n.id === noteId ? ' sel' : ''}`} onClick={() => setNoteId(n.id)}>
+                    <span>{n.emoji || '📝'}</span><span className="wn-note-t">{n.title || 'Untitled'}</span>
+                    <span className="wn-note-d">{n.updated ? new Date(n.updated).toLocaleDateString('en-GB', { day:'numeric', month:'short' }) : ''}</span>
+                  </button>
+                ))}
+                {noteMatches.length === 0 && <div style={{ fontSize:12.5, color:'var(--text-muted)', padding:'8px 4px' }}>No notes match.</div>}
+              </div>
+              <div style={{ fontSize:11, color:'var(--text-muted)' }}>Added to the end, under the date — keep one note per topic and it builds up into a knowledge base.</div>
+            </div>
+          )}
+          {tags.length > 0 && (
+            <label className="wn-check" style={{ marginTop:2 }}>
+              <input type="checkbox" checked={keepTags} onChange={e => setKeepTags(e.target.checked)}/>
+              <span>Keep the tags {tags.join(' ')}</span>
+            </label>
+          )}
+
+          <label className="wn-check">
+            <input type="checkbox" checked={clearAfter} onChange={e => setClearAfter(e.target.checked)}/>
+            <span>Clear {scope === 'week' ? 'these days' : 'the day'} afterwards — ready for new items, with a link to the note</span>
+          </label>
+
+          <div className="wn-label">Preview</div>
+          <div className="wn-preview">{body ? <MarkdownView content={`${source}\n\n${body}`}/> : <span style={{ color:'var(--text-muted)', fontSize:12.5 }}>Nothing picked to go in.</span>}</div>
+        </div>
+        <div className="wn-foot">
+          <button type="button" className="cafe-icon-btn" onClick={onClose}>Cancel</button>
+          <span style={{ flex:1 }}/>
+          <button type="button" className="cafe-icon-btn" onClick={() => make(false)} disabled={!canMake}>{target === 'new' ? 'Make note' : 'Add'}</button>
+          <button type="button" className="btn-primary" onClick={() => make(true)} disabled={!canMake} style={{ opacity:canMake ? 1 : .5 }}>{target === 'new' ? 'Make & open' : 'Add & open'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function WorkLogView({ state, update, isMobile }) {
   const entries = state.worklog || [];
   const today = todayKey();
@@ -6563,7 +6794,9 @@ function WorkLogView({ state, update, isMobile }) {
   const [tagFilter, setTag] = useState('');
   const [who, setWho]       = useState('');
   const [said, setSaid]     = useState('');
+  const [noteFor, setNoteFor] = useState(null);
   const entry = entries.find(e => e.date === date) || null;
+  const madeNotes = (entry?.noteIds || []).map(id => (state.notes || []).find(n => n.id === id)).filter(Boolean);
   const allTags = [...new Set([...(state.tags || []), ...entries.flatMap(e => e.tags || [])])];
 
   /* Edits create the day's entry on first change; a day emptied out again is removed. */
@@ -6578,7 +6811,7 @@ function WorkLogView({ state, update, isMobile }) {
   const shiftDay = n => { const d = parseKey(date); d.setDate(d.getDate() + n); setDate(fmtKey(d)); };
 
   const doneToday = tasksDoneOn(state.tasks, date);
-  const alreadyIn = new Set((entry?.done || []).map(d => d.taskId).filter(Boolean));
+  const alreadyIn = new Set([...(entry?.done || []).map(d => d.taskId).filter(Boolean), ...(entry?.notedTaskIds || [])]);
   const pullable = doneToday.filter(t => !alreadyIn.has(t.id));
   const pullTasks = () => set('done')([...(entry?.done || []), ...pullable.map(t => ({ id:uid(), text:t.title, taskId:t.id }))]);
   const meetings = (state.meetings || []).filter(m => occursOnDay(m, parseKey(date))).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
@@ -6596,13 +6829,14 @@ function WorkLogView({ state, update, isMobile }) {
 
   /* history */
   const q = query.trim().toLowerCase();
-  const past = entries.filter(e => !workEntryEmpty(e))
+  const past = entries.filter(workDayLogged)
     .filter(e => !tagFilter || (e.tags || []).includes(tagFilter))
-    .filter(e => !q || workSnippet(e).toLowerCase().includes(q) || (e.tags || []).some(t => t.toLowerCase().includes(q)))
+    .filter(e => !q || workSnippet(e).toLowerCase().includes(q) || (e.tags || []).some(t => t.toLowerCase().includes(q))
+      || (e.noteIds || []).some(id => ((state.notes || []).find(n => n.id === id)?.title || '').toLowerCase().includes(q)))
     .sort((a, b) => b.date.localeCompare(a.date));
   const usedTags = [...new Set(entries.flatMap(e => e.tags || []))];
   const weekStart = (() => { const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return fmtKey(d); })();
-  const thisWeek = entries.filter(e => e.date >= weekStart && e.date <= today && !workEntryEmpty(e));
+  const thisWeek = entries.filter(e => e.date >= weekStart && e.date <= today && workDayLogged(e));
   const stats = [
     { n:thisWeek.length, label:'Days logged this week' },
     { n:thisWeek.reduce((s, e) => s + (e.done || []).length, 0), label:'Things done this week' },
@@ -6624,7 +6858,7 @@ function WorkLogView({ state, update, isMobile }) {
       <div style={{ maxWidth:980, margin:'0 auto' }}>
         <JournalSwitch state={state} update={update} current="work"/>
         <CafeHero isMobile={isMobile}
-          eyebrow={(() => { const n = entries.filter(e => !workEntryEmpty(e)).length; return <>{n} day{n !== 1 ? 's' : ''} logged</>; })()}
+          eyebrow={(() => { const n = entries.filter(workDayLogged).length; return <>{n} day{n !== 1 ? 's' : ''} logged</>; })()}
           title="Work log"
           subtitle="What you did, what happened, what was said."
           actions={<AmbienceButton/>}/>
@@ -6648,7 +6882,24 @@ function WorkLogView({ state, update, isMobile }) {
             <DateField value={date} onChange={k => k && setDate(k)} allowClear={false}/>
             {date !== today && <button type="button" className="fc-mini" onClick={() => setDate(today)}>Today</button>}
             <button type="button" className="fc-mini" aria-label="Next day" onClick={() => shiftDay(1)} disabled={date >= today}>›</button>
+            <button type="button" className="fc-mini wn-open" onClick={() => setNoteFor(date)} disabled={workEntryEmpty(entry)}
+              title={workEntryEmpty(entry) ? 'Log something first' : 'Turn this day into a note, or add it to a knowledge-base note'}>
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9 15h6"/></svg>
+              Make a note
+            </button>
           </div>
+          {madeNotes.length > 0 && (
+            <div className="wn-made" aria-label="Notes from this day">
+              <span className="work-section-head" style={{ width:'100%' }}><span>Notes from this day</span><span className="work-hint">What you moved into notes</span></span>
+              {madeNotes.map(n => (
+                <button key={n.id} type="button" className="wn-link" onClick={() => update('ui', { ...state.ui, view:'notes', noteId:n.id, folderId:null })}>
+                  <span aria-hidden="true">{n.emoji || '📝'}</span>
+                  <span className="wn-link-t">{n.title || 'Untitled'}</span>
+                  <span className="wn-link-go" aria-hidden="true">Open →</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {section('Done', pullable.length ? null : (doneToday.length ? 'Tasks ticked off are in' : null), <>
             {pullable.length > 0 && (
@@ -6708,6 +6959,7 @@ function WorkLogView({ state, update, isMobile }) {
 
           {section('Tags', null, <JournalEntryTags tags={entry?.tags || []} onChange={set('tags')} allTags={allTags}/>)}
         </div>
+        {noteFor && <WorkNoteModal state={state} update={update} date={noteFor} onClose={() => setNoteFor(null)}/>}
 
         <ShelfLabel action={past.length ? <span style={{ fontSize:11, opacity:.75 }}>{past.length} day{past.length !== 1 ? 's' : ''}</span> : null}>Earlier days</ShelfLabel>
         <div className="card" style={{ padding:'12px 14px', marginBottom:14, display:'flex', flexDirection:'column', gap:10 }}>
@@ -6723,7 +6975,7 @@ function WorkLogView({ state, update, isMobile }) {
         </div>
         {past.length === 0 ? (
           <div className="card" style={{ padding:'20px', fontSize:13, color:'var(--text-secondary)', marginBottom:30 }}>
-            {entries.some(e => !workEntryEmpty(e)) ? 'Nothing matches.' : 'Your logged days will show here.'}
+            {entries.some(workDayLogged) ? 'Nothing matches.' : 'Your logged days will show here.'}
           </div>
         ) : (
           <div className="work-history">
@@ -6734,10 +6986,15 @@ function WorkLogView({ state, update, isMobile }) {
                     {parseKey(e.date).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', year:e.date.slice(0, 4) !== today.slice(0, 4) ? 'numeric' : undefined })}
                   </span>
                   <span style={{ fontSize:11, color:'var(--text-secondary)', whiteSpace:'nowrap' }}>
-                    {(e.done || []).length} done{(e.convos || []).length ? ` · ${e.convos.length} convo${e.convos.length !== 1 ? 's' : ''}` : ''}
+                    {[(e.done || []).length || !(e.noteIds || []).length ? `${(e.done || []).length} done` : '',
+                      (e.convos || []).length ? `${e.convos.length} convo${e.convos.length !== 1 ? 's' : ''}` : '',
+                      (e.noteIds || []).length ? `${e.noteIds.length} note${e.noteIds.length !== 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}
                   </span>
                 </div>
-                <div className="work-past-text">{workSnippet(e) || '—'}</div>
+                {(workSnippet(e) || !(e.noteIds || []).length) && <div className="work-past-text">{workSnippet(e) || '—'}</div>}
+                {(() => { const ns = (e.noteIds || []).map(id => (state.notes || []).find(n => n.id === id)).filter(Boolean); return ns.length > 0 && (
+                  <div className="work-past-notes">{ns.map(n => <span key={n.id}>{n.emoji || '📝'} {n.title || 'Untitled'}</span>)}</div>
+                ); })()}
                 {(e.tags || []).length > 0 && (
                   <div style={{ display:'flex', gap:4, flexWrap:'wrap', marginTop:6 }}>
                     {e.tags.map(t => <span key={t} className="tag" style={{ background:`${tagColor(t)}18`, color:tagColor(t) }}>{t}</span>)}
@@ -9457,17 +9714,87 @@ function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, g
 
 /* ── Pomodoro ─────────────────────────────────────────────────────────────── */
 
-function beep(freq = 880, dur = 0.4) {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const o = ctx.createOscillator(); const g = ctx.createGain();
-    o.connect(g); g.connect(ctx.destination);
-    o.type = 'sine'; o.frequency.value = freq;
-    g.gain.setValueAtTime(0.25, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    o.start(ctx.currentTime); o.stop(ctx.currentTime + dur);
-  } catch(e) {}
+/* ── Timer chime ──
+   One shared AudioContext, woken by the first tap or key press (browsers keep
+   audio muted until the page has been touched — a context made later, outside
+   a tap, often stays silent). The end-of-phase chime is booked ahead on the
+   audio clock the moment a phase starts, so it rings on time even while the
+   tab is in the background and its JavaScript timers are throttled. */
+let _actx = null, _chime = null;
+function audioCtx() {
+  if (_actx) return _actx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { _actx = new AC(); } catch { return null; }
+  /* suspended (iOS lock, etc.) — the booked notes would ring late, so drop them
+     and book again once it's running */
+  _actx.onstatechange = () => {
+    if (!_chime) return;
+    if (_actx.state === 'running') { if (!_chime.booked) bookChime(_chime.kind, _chime.at); }
+    else { _chime.nodes.forEach(n => { try { n.stop(); } catch {} }); _chime.nodes = []; _chime.booked = false; }
+  };
+  return _actx;
 }
+function unlockAudio() {
+  try {
+    const c = audioCtx(); if (!c || c.state === 'running') return;
+    c.resume().catch(() => {});
+    /* iOS only unlocks once something has actually played inside the tap */
+    const src = c.createBufferSource(); src.buffer = c.createBuffer(1, 1, 22050); src.connect(c.destination); src.start(0);
+  } catch {}
+}
+if (typeof window !== 'undefined') ['pointerdown', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, unlockAudio, { capture:true, passive:true }));
+
+/* focus done: a rising chime (time to rest) · break over: two bright dings ·
+   time cap: three level tones. Each rung twice so it's hard to miss. */
+const CHIMES = {
+  focus: [[784, 0], [988, .16], [1175, .32], [1568, .5]],
+  break: [[1319, 0], [1319, .28]],
+  cap:   [[659, 0], [659, .32], [659, .64]],
+  click: [[880, 0]],
+};
+function chimeNodes(c, kind, at) {
+  const notes = CHIMES[kind] || CHIMES.focus, nodes = [];
+  const master = c.createGain(); master.gain.value = 0.55; master.connect(c.destination);
+  const rounds = kind === 'click' ? 1 : 2;
+  for (let r = 0; r < rounds; r++) for (const [f, off] of notes) {
+    const t = at + off + r * 1.5;
+    /* a soft bell: the note plus a quieter octave, quick attack, long fade */
+    [[f, 1], [f * 2, 0.25]].forEach(([freq, vol]) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'click' ? 0.25 : 1.1));
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 1.2);
+      nodes.push(o);
+    });
+  }
+  return nodes;
+}
+function cancelChime() {
+  if (_chime) _chime.nodes.forEach(n => { try { n.stop(); } catch {} });
+  _chime = null;
+}
+function bookChime(kind, at) {
+  cancelChime();
+  if (!at) return;
+  const delay = (at - Date.now()) / 1000;
+  if (delay < 0 || delay > 4 * 3600) return;
+  const c = audioCtx(); if (!c) return;
+  _chime = { kind, at, nodes:[], booked:false };
+  if (c.state === 'running') { _chime.nodes = chimeNodes(c, kind, c.currentTime + delay); _chime.booked = true; }
+}
+/* The phase has ended: ring now — unless the booked chime already rang on the audio clock */
+function ringChime(kind) {
+  const ch = _chime; _chime = null;
+  const c = audioCtx(); if (!c) return;
+  if (ch && ch.booked && c.state === 'running' && Date.now() >= ch.at - 1500) return;
+  if (ch) ch.nodes.forEach(n => { try { n.stop(); } catch {} });
+  try { if (c.state !== 'running') c.resume().catch(() => {}); chimeNodes(c, kind, c.currentTime + 0.05); } catch {}
+}
+const playChime = kind => { const c = audioCtx(); if (!c) return; try { if (c.state !== 'running') c.resume().catch(() => {}); chimeNodes(c, kind, c.currentTime + 0.05); } catch {} };
 
 /* ── background-capable pomodoro notification ──
    Scheduled the moment a phase starts (not fired live), so it reaches the
@@ -9495,7 +9822,8 @@ function buildPomNotif(pom, task) {
     : pom.phase === 'work'
       ? `Time for a ${Math.round(upcoming.secs / 60)}m ${upcoming.isLong ? 'long break' : 'break'} — ${name || 'your task'}`
       : `Back to focus on ${name || 'your task'}`;
-  return { id: 'pomodoro', title, body, fireAt: pom.endsAt, type: 'pomodoro' };
+  return { id: 'pomodoro', title, body, fireAt: pom.endsAt, type: 'pomodoro',
+    chime: pom.mode === 'cap' ? 'cap' : pom.phase === 'work' ? 'focus' : 'break' };
 }
 
 /* Student Hub sessions (pom.study) bank focus time per day in state.studyLog:
@@ -9547,12 +9875,30 @@ async function syncPomodoroPush(notification) {
   } catch { return false; }
 }
 
-function schedulePomodoroNotification(notification) {
+function schedulePomodoroNotification(full) {
+  /* the chime is booked whether or not notifications are allowed */
+  if (full) bookChime(full.chime, full.fireAt); else cancelChime();
+  const notification = full ? (({ chime, ...rest }) => rest)(full) : null;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (navigator.serviceWorker?.controller) {
     navigator.serviceWorker.controller.postMessage({ type: 'SCHEDULE_POMODORO', notification });
   }
   syncPomodoroPush(notification);
+}
+
+/* The page itself shows the "time's up" notification when the phase ends while
+   you're in another window or tab — the service worker's own 25-minute timer
+   rarely survives (browsers stop idle workers within a minute), and push needs
+   sync. Same tag as the worker's and the push one, so they collapse into one. */
+function showPomodoroEndedHere(n) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (document.visibilityState === 'visible' && document.hasFocus()) return;
+    navigator.serviceWorker?.ready.then(reg => reg.showNotification(n.title, {
+      body:n.body, tag:'pomodoro', renotify:false, icon:'/icons/icon-192.png', badge:'/icons/icon-192.png',
+      vibrate:[200, 100, 200], data:{ url:'/' },
+    })).catch(() => {});
+  } catch {}
 }
 
 /* play/pause/resume/start-next share one transition so the task-row button
@@ -9590,7 +9936,6 @@ function pomSkip(pom, setPom, tasks, update, task) {
       ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + partial } : t));
     logStudy(pom, update, partial, true);
   }
-  beep(880, 0.3);
   const finishingWork = pom.phase === 'work';
   const sessionsDone  = finishingWork ? pom.sessionsDone + 1 : pom.sessionsDone;
   const brk       = finishingWork ? pomBreakAfter(pom, sessionsDone) : null;
@@ -9667,8 +10012,11 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
       return rem === prev.remaining ? prev : { ...prev, remaining: rem };
     });
     const id = setInterval(recompute, 1000);
+    /* a single timeout for the very end: background tabs throttle the 1s
+       interval to once a minute, a lone timeout far less */
+    const end = setTimeout(recompute, Math.max(0, pom.endsAt - Date.now()) + 60);
     document.addEventListener('visibilitychange', recompute);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', recompute); };
+    return () => { clearInterval(id); clearTimeout(end); document.removeEventListener('visibilitychange', recompute); };
   }, [pom?.paused, pom?.awaitingStart, pom?.endsAt]);
 
   /* phase ends — don't auto-continue, just bank progress and wait for the user.
@@ -9676,16 +10024,15 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
      started, so it fires on time even if this tab never wakes up again. */
   useEffect(() => {
     if (!pom || pom.paused || pom.awaitingStart || pom.remaining !== 0) return;
+    ringChime(pom.mode === 'cap' ? 'cap' : pom.phase === 'work' ? 'focus' : 'break');
+    showPomodoroEndedHere(buildPomNotif(pom, task));
     if (pom.mode === 'cap') {
-      beep(440, 0.8);
-      setTimeout(() => beep(440, 0.8), 500);
       if (task) update('tasks', tasks.map(t => t.id === task.id
         ? { ...t, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
       setPom(null);
       return;
     }
     const finishedWork = pom.phase === 'work';
-    beep(finishedWork ? 880 : 660, finishedWork ? 0.4 : 0.3);
     if (finishedWork && task) {
       update('tasks', tasks.map(t => t.id === task.id
         ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
@@ -10469,8 +10816,9 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId, fo
           </span>
         )}
         {presets}
-        <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6 }}>
-          Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions
+        <span style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:-6, display:'flex', justifyContent:'space-between', gap:8, flexWrap:'wrap' }}>
+          <span>Long break ({timerPreset.long}m) after every {STUDY_LONG_EVERY} sessions</span>
+          <button type="button" className="cafe-shelf-link" style={{ fontSize:11.5 }} onClick={() => playChime('focus')} title="Play the sound the timer makes when a focus session ends">Test chime</button>
         </span>
         {startBtn}
         {alertHint}
