@@ -5082,7 +5082,7 @@ function CalendarView({ state, update, isMobile }) {
   });
 
   return (
-    <div style={{display:'flex',flex:1,overflow:'hidden',flexDirection:isMobile?'column':'row'}}>
+    <div className={isMobile?'cal-phone-scroll':undefined} style={{display:'flex',flex:1,minHeight:0,overflowX:'hidden',overflowY:isMobile?'auto':'hidden',flexDirection:isMobile?'column':'row'}}>
 
       {/* ── month grid ── */}
       <div style={{flex:1,padding:isMobile?'10px 6px':'24px 24px 24px 40px',overflow:isMobile?'visible':'auto',minWidth:0}}
@@ -5163,14 +5163,14 @@ function CalendarView({ state, update, isMobile }) {
       )}
 
       {/* ── day panel ── */}
-      <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
+      <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:isMobile?'visible':'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
         <div style={{padding:'20px 16px 12px',borderBottom:'1px solid var(--border)',flexShrink:0}}>
           <div style={{fontFamily:'Fraunces,serif',fontSize:16,fontWeight:600,marginBottom:2}}>
             {selDate===today ? 'Today' : parseKey(selDate).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'})}
           </div>
           <button className="btn-primary" onClick={openModal} style={{fontSize:12,padding:'5px 12px',marginTop:10,width:'100%'}}>+ Add meeting</button>
         </div>
-        <div style={{flex:1,overflow:'auto',padding:'12px'}} className="scrollbar">
+        <div style={{flex:1,overflow:isMobile?'visible':'auto',padding:isMobile?'12px 12px 24px':'12px'}} className={isMobile?undefined:'scrollbar'}>
           {(()=>{
             const sd=studyOn(selDate); if(!sd) return null;
             const rows=[
