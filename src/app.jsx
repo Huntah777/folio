@@ -13550,6 +13550,35 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     );
   };
 
+  /* On the bookshelf cards (courses underway): what the course is made of — a
+     link (opens in a new tab), PDFs — and its description. */
+  const courseMaterial = c => {
+    const url = safeTypedUrl(c.url);
+    const pdfs = (c.files || []).length;
+    if (!url && !pdfs) return null;
+    let host = '';
+    try { host = url ? new URL(url).hostname.replace(/^www\./, '') : ''; } catch {}
+    return (
+      <div className="course-mat" onClick={e => e.stopPropagation()}>
+        {url && (
+          <a className="course-mat-chip link" href={url} target="_blank" rel="noopener noreferrer" title={`Open ${url}`} aria-label={`Course link: ${host || url} (opens in a new tab)`}>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>{host || 'Link'}</span>
+          </a>
+        )}
+        {pdfs > 0 && (
+          <button type="button" className="course-mat-chip pdf" title={(c.files || []).map(f => f.name).join('\n')} onClick={() => setSelectedId(c.id)}
+            aria-label={`${pdfs} PDF${pdfs !== 1 ? 's' : ''} — open the course`}>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+            <span>{pdfs === 1 ? 'PDF' : `${pdfs} PDFs`}</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+  const courseDesc = c => (c.description || '').trim()
+    ? <div className="course-desc" title={c.description.trim()}>{c.description.trim()}</div> : null;
+
   const courseCard = c => {
     const done = c.status === 'completed';
     const pct  = courseProgress(c);
@@ -13624,6 +13653,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         {(c.instructor || c.platform) && (
           <div style={{ fontSize:11, color:'var(--text-secondary)', marginBottom:8 }}>{[c.instructor, c.platform].filter(Boolean).join(' · ')}</div>
         )}
+        {courseDesc(c)}
+        {courseMaterial(c)}
         <div style={{ flex:1 }}/>
         <div style={{ height:5, background:'var(--fill)', borderRadius:99, overflow:'hidden', margin:'10px 0 8px' }}>
           <div style={{ height:'100%', width:`${pct}%`, background:acc, borderRadius:99 }}/>
