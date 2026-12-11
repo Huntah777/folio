@@ -54,7 +54,8 @@ await page.waitForSelector('text=On the desk', { timeout: 30000 });
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
 
 const order = await page.$$eval('.cafe-course', els => els.map(e => e.querySelector('div[style*="Fraunces"]').textContent));
-check('underway first, then not started, reschedule, paused', JSON.stringify(order) === JSON.stringify(['Biology', 'Far course', 'Soon course', 'Late course', 'Paused course']), JSON.stringify(order));
+/* shelf (underway) first; the desk then goes by days left: past due (-2d), paused (3d), not started (30d) */
+check('underway on the shelf first, then the desk by days left', JSON.stringify(order) === JSON.stringify(['Biology', 'Far course', 'Late course', 'Paused course', 'Soon course']), JSON.stringify(order));
 check('FSRS loaded', await page.evaluate(() => typeof FSRS === 'object' && !!fsrsEngine()));
 
 // automatic revision dates
