@@ -36,7 +36,7 @@ let s = await st(); const g = s.folders.find(f => f.name === '2026 Projects');
 check('new folder made where Projects was (inside Work)', g && g.parentId === 'a');
 check('Projects moved into it, with its subfolder and notes', await parent('a1') === g.id && await parent('a1a') === 'a1' && s.notes[0].folderId === 'a1a');
 console.log('--- drag and drop (desktop)');
-await page.click('button:has-text("Expand all")').catch(() => {});
+await page.click('button:has-text("Expand all")', { timeout: 1500 }).catch(() => {});   /* may already be expanded */
 await page.dragAndDrop('.folder-row-card[data-folder="a1a"]', '.folder-row-card[data-folder="b"]');
 check('drag "Folio" onto "Personal" moves it in', await parent('a1a') === 'b');
 await page.dragAndDrop('.folder-row-card[data-folder="a"]', '.folder-row-card[data-folder="a1"]');

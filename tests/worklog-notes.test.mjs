@@ -99,7 +99,6 @@ check('both days are cleared', od.done.length === 0 && od.happened === '' && s.w
 check('a cleared day still shows under earlier days, with its note', (await page.$$('.work-past')).length === 2 && /Work week/.test(await page.textContent('.work-history')));
 
 console.log('--- an empty day');
-await page.click('.work-day button[aria-label="Next day"]').catch(() => {});
 const prevBtn = page.locator('.work-day button[aria-label="Previous day"]');
 /* find a day with nothing logged: go back until one is empty */
 for (let i = 0; i < 10; i++) { if (await page.locator('.work-day button:has-text("Make a note")').isDisabled()) break; await prevBtn.click(); await page.waitForTimeout(80); }

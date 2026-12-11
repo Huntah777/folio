@@ -1,9 +1,12 @@
 /* Runs Folio's browser tests: `npm test` (all) or `npm test -- archive tag` (names containing those words).
-   Starts the local CSP server if nothing is listening, runs each *.test.mjs in
-   turn, and prints a summary. Exit code 1 if anything failed.
+   Starts the local CSP server if nothing is listening, runs the *.test.mjs
+   files several at a time (FOLIO_TEST_JOBS, default: CPU cores, max 4 —
+   FOLIO_TEST_JOBS=1 for one at a time), slowest first using the times from the
+   last run, and prints a summary. Exit code 1 if anything failed.
    Needs: `npm install` and `npx playwright install chromium` (first time only). */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -26,17 +29,28 @@ const run = f => new Promise(res => {
   p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
   p.on('close', code => res({ f, code, out, secs: Math.round((Date.now() - t0) / 1000) }));
 });
+/* slowest first, so the long ones aren't left running alone at the end */
+const TIMES = path.join(DIR, '.output', 'timings.json');
+let times = {}; try { times = JSON.parse(fs.readFileSync(TIMES, 'utf8')); } catch {}
+const queue = [...files].sort((a, b) => (times[b] ?? 30) - (times[a] ?? 30));
+const JOBS = Math.max(1, Number(process.env.FOLIO_TEST_JOBS) || Math.min(4, os.availableParallelism?.() || os.cpus().length));
+const t0 = Date.now();
 const results = [];
-for (const f of files) {
-  process.stdout.write(`${f.replace('.test.mjs', '').padEnd(22)} `);
-  const r = await run(f);
+const report = r => {
   const pass = (r.out.match(/^PASS /gm) || []).length, fail = (r.out.match(/^FAIL /gm) || []).length;
   const ok = r.code === 0 && fail === 0;
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${String(pass).padStart(3)} passed${fail ? `, ${fail} failed` : ''} · ${r.secs}s`);
+  console.log(`${r.f.replace('.test.mjs', '').padEnd(22)} ${ok ? 'ok  ' : 'FAIL'} ${String(pass).padStart(3)} passed${fail ? `, ${fail} failed` : ''} · ${r.secs}s`);
   if (!ok) console.log(r.out.split('\n').filter(l => /^FAIL|Error|ISSUE/.test(l)).slice(0, 12).map(l => '    ' + l).join('\n') || r.out.slice(-1500));
-  results.push(ok);
-}
+  results.push({ f: r.f, ok });
+  times[r.f] = r.secs;
+};
+await Promise.all(Array.from({ length: Math.min(JOBS, queue.length) }, async () => {
+  while (queue.length) report(await run(queue.shift()));
+}));
+try { fs.mkdirSync(path.dirname(TIMES), { recursive: true }); fs.writeFileSync(TIMES, JSON.stringify(times, null, 1)); } catch {}
 server?.kill();
-const bad = results.filter(x => !x).length;
-console.log(bad ? `\n${bad} of ${results.length} test files failed` : `\nall ${results.length} test files passed`);
-process.exit(bad ? 1 : 0);
+const bad = results.filter(x => !x.ok);
+const took = Math.round((Date.now() - t0) / 1000);
+console.log(bad.length ? `\n${bad.length} of ${results.length} test files failed (${bad.map(x => x.f.replace('.test.mjs', '')).join(', ')}) · ${took}s`
+  : `\nall ${results.length} test files passed · ${took}s with ${JOBS} at a time`);
+process.exit(bad.length ? 1 : 0);

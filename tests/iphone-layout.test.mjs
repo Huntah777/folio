@@ -25,10 +25,14 @@ const data = {
 };
 let issues = 0;
 const b = await chromium.launch();
-for (const [phone, vp] of Object.entries(PHONES)) {
-  for (const view of VIEWS) {
+/* every phone × view, a few at a time in one browser; screenshots at 1× (they're
+   for checking layout, not for show — set FOLIO_SHOT_SCALE=3 for crisp ones) */
+const SCALE = Number(process.env.FOLIO_SHOT_SCALE || 1);
+const jobs = Object.entries(PHONES).flatMap(([phone, vp]) => VIEWS.map(view => ({ phone, vp, view })));
+const lines = new Array(jobs.length);
+async function one({ phone, vp, view }, idx) {
     const [v, sub] = view.split(':');
-    const ctx = await b.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 3, serviceWorkers: 'block' });
+    const ctx = await b.newContext({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: SCALE, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     const errs = []; page.on('pageerror', e => errs.push(e.message));
     await ctx.addInitScript(([d, v, sub]) => {
@@ -41,7 +45,7 @@ for (const [phone, vp] of Object.entries(PHONES)) {
     await page.goto(BASE + '');
     await page.waitForSelector('.main', { timeout: 30000 });
     await page.waitForTimeout(700);
-    if (sub === 'archive') { await page.click('button:has-text("Archive")'); await page.click('button:has-text("Open all folders")').catch(() => {}); await page.waitForTimeout(300); await page.locator('.archive-folder').first().scrollIntoViewIfNeeded(); }
+    if (sub === 'archive') { await page.click('button:has-text("Archive")'); await page.click('button:has-text("Open all folders")', { timeout: 1500 }).catch(() => {}); await page.waitForTimeout(300); await page.locator('.archive-folder').first().scrollIntoViewIfNeeded(); }
     if (sub === 'course') { await page.click('.cafe-course:has-text("Machine Learning")'); await page.waitForTimeout(400); }
     const r = await page.evaluate(() => {
       const W = innerWidth, H = innerHeight, out = [];
@@ -57,11 +61,13 @@ for (const [phone, vp] of Object.entries(PHONES)) {
     });
     const bad = r.overflow.length || r.pageW > r.W || errs.length || (sub !== 'archive' && r.contentTop !== null && r.contentTop < 62)   /* the archive view is scrolled on purpose */;
     if (bad) issues++;
-    console.log(`${bad ? 'FAIL ' : 'PASS '} ${phone} ${view.padEnd(10)} nav ${r.navTop}px tall · content starts y=${r.contentTop}${r.pageW > r.W ? ` · page ${r.pageW}px wide` : ''}${r.overflow.length ? '\n        ' + r.overflow.join('\n        ') : ''}${errs.length ? ' · ' + errs.join(' | ') : ''}`);
+    lines[idx] = (`${bad ? 'FAIL ' : 'PASS '} ${phone} ${view.padEnd(10)} nav ${r.navTop}px tall · content starts y=${r.contentTop}${r.pageW > r.W ? ` · page ${r.pageW}px wide` : ''}${r.overflow.length ? '\n        ' + r.overflow.join('\n        ') : ''}${errs.length ? ' · ' + errs.join(' | ') : ''}`);
     await page.screenshot({ path: `${OUT}/${phone}-${view.replace(':', '-')}.png` });
     await ctx.close();
-  }
 }
+let next = 0;
+await Promise.all(Array.from({ length: 5 }, async () => { while (next < jobs.length) { const i = next++; await one(jobs[i], i); } }));
+lines.forEach(l => console.log(l));
 await b.close();
 console.log(issues ? `\n${issues} with issues` : '\nall clean');
 process.exit(issues ? 1 : 0);
