@@ -45,9 +45,16 @@ Content-Security-Policy in headless Chromium:
 npm install                        # once (Playwright is a dev dependency)
 npx playwright install chromium    # once
 npm run build                      # tests use the built app.js
-npm test                           # everything (~6 minutes)
+npm test                           # everything (~1½ minutes, 4 files at a time)
 npm test -- archive tags           # only files whose names contain these words
 ```
+
+Files run several at a time (`FOLIO_TEST_JOBS`, default your CPU cores up to
+4; `FOLIO_TEST_JOBS=1 npm test` runs them one by one), slowest first, using the
+times from the previous run (kept in `tests/.output/timings.json`). Layout
+screenshots are taken at 1× — `FOLIO_SHOT_SCALE=3` for crisp ones. Keep
+optional clicks short (`{ timeout: 1500 }`): a click on something that isn't
+there waits the full 30-second default.
 
 `tests/run.mjs` starts a local server (`tests/lib/server.mjs`, which applies
 `_headers` like Cloudflare does) and prints a pass/fail line per file;
