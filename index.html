@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=26f33d5e32"></script>
+<script src="/boot.js?v=0c25a6b83f"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=26f33d5e32"></script>
+<script src="/tw-config.js?v=0c25a6b83f"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -569,6 +569,10 @@ button.tick.on{background:var(--accent)}
 .ink-time{position:absolute;z-index:2;font-family:'JetBrains Mono',monospace;font-size:10.5px;font-weight:600;color:#2456c9;background:rgba(36,86,201,.1);border:1px solid rgba(36,86,201,.3);border-radius:99px;padding:1px 6px;cursor:pointer}
 .cal-cell.drop{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-ring)}
 .cal-meeting[draggable="true"]{cursor:grab}
+.course-timing{display:flex;gap:6px;flex-wrap:wrap}
+.course-pace{font-size:12.5px;color:var(--text-secondary);margin:-8px 0 20px;padding:9px 14px;border-radius:10px;background:var(--fill);border:1px solid var(--border)}
+.course-pace b{color:var(--text-primary)}
+.course-empty-mods{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 0;color:var(--text-muted);font-size:13px}
 .course-desc{font-size:12.5px;line-height:1.45;color:var(--text-secondary);margin:0 0 8px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .course-mat{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 4px;min-width:0}
 .course-mat-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-width:0;border-radius:99px;padding:3px 9px;font-family:'Manrope',sans-serif;font-size:11px;font-weight:700;text-decoration:none;cursor:pointer;border:1px solid transparent;line-height:1.4}
@@ -868,7 +872,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=26f33d5e32"></script>
+<script src="/app.js?v=0c25a6b83f"></script>
 
 </body>
 </html>

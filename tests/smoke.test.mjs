@@ -164,6 +164,9 @@ await step('Student Hub', async () => {
   await page.keyboard.type('Arabic Grammar', { delay: 20 });
   check('course modal keeps focus while typing', await page.$eval('input[placeholder="Course title *"]', el => el.value === 'Arabic Grammar' && document.activeElement === el));
   await page.click('.modal button:has-text("Add course")');
+  await page.waitForTimeout(200);
+  check('new course opens, ready to add modules', /Arabic Grammar/.test(await page.textContent('.main')) && !!(await page.$('input[aria-label="New module"]')), (await page.textContent('.main')).slice(0, 120));
+  await page.click('.cafe-sheet button:has-text("Courses")'); await page.waitForTimeout(150);
   check('course created and shown', !!(await page.$('.cafe-course:has-text("Arabic Grammar")')));
   await page.click('button:has-text("Start 25m focus")');
   check('study timer starts from the hub', !!(await page.$('text=Focusing')));

@@ -46,7 +46,8 @@ await page.click('.modal button:has-text("Add course")');
 let s = await st();
 const c = s.courses[0];
 check('course saved with both link and PDF', c.url === 'example.com/course' && c.files?.length === 1 && c.files[0].key === 'f/k2' && !deleted.includes('f/k2'));
-await page.click('.cafe-course:has-text("Book course")');
+/* a new course opens straight away (ready for modules) */
+if (!(await page.$('.cafe-sheet'))) await page.click('.cafe-course:has-text("Book course")');
 check('course page shows the link', await page.getAttribute('a:has-text("Open course link")', 'href') === 'https://example.com/course');
 await page.click('.course-file-row:has-text("course-book.pdf") button:has-text("Open")');
 await page.waitForSelector('canvas', { timeout:15000 });
