@@ -9858,13 +9858,17 @@ function mergeStudyLog(a, b) {
   return out;
 }
 
+const STUDY_GENERAL = '_general';
 function logStudy(pom, update, secs, countSession) {
   if (!pom?.study || secs <= 30) return;
   const day = todayKey();
   update('studyLog', prev => {
     const d = (prev || {})[day] || { secs:0, sessions:0, byCourse:{} };
-    const byCourse = pom.courseId
-      ? { ...(d.byCourse || {}), [pom.courseId]: ((d.byCourse || {})[pom.courseId] || 0) + secs }
+    /* general study (Student Hub, no course) is kept under '_general' so the
+       weekly study goal counts it; plain focus (Today, tasks) only adds to secs */
+    const k = pom.courseId || (pom.general ? STUDY_GENERAL : null);
+    const byCourse = k
+      ? { ...(d.byCourse || {}), [k]: ((d.byCourse || {})[k] || 0) + secs }
       : (d.byCourse || {});
     return { ...(prev || {}), [day]: { secs: d.secs + secs, sessions: d.sessions + (countSession ? 1 : 0), byCourse } };
   });
@@ -9901,12 +9905,15 @@ function schedulePomodoroNotification(full) {
    you're in another window or tab — the service worker's own 25-minute timer
    rarely survives (browsers stop idle workers within a minute), and push needs
    sync. Same tag as the worker's and the push one, so they collapse into one. */
-function showPomodoroEndedHere(n) {
+function showPomodoroEndedHere(n) { systemNoticeIfAway(n.title, n.body, 'pomodoro'); }
+/* A system notification, only when Folio isn't the window you're looking at
+   (you already see the in-app notice otherwise). */
+function systemNoticeIfAway(title, body, tag) {
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     if (document.visibilityState === 'visible' && document.hasFocus()) return;
-    navigator.serviceWorker?.ready.then(reg => reg.showNotification(n.title, {
-      body:n.body, tag:'pomodoro', renotify:false, icon:'/icons/icon-192.png', badge:'/icons/icon-192.png',
+    navigator.serviceWorker?.ready.then(reg => reg.showNotification(title, {
+      body, tag, renotify:false, icon:'/icons/icon-192.png', badge:'/icons/icon-192.png',
       vibrate:[200, 100, 200], data:{ url:'/' },
     })).catch(() => {});
   } catch {}
@@ -10239,7 +10246,7 @@ const STUDY_SCENES = [
   { id:'matcha',   name:'Matcha corner',css:'radial-gradient(ellipse at 80% 8%,rgba(240,235,200,.38),transparent 45%),radial-gradient(ellipse at 10% 100%,rgba(30,40,25,.5),transparent 55%),linear-gradient(150deg,#7d9268,#55684a 50%,#36432f)' },
   { id:'night',    name:'Late-night desk', css:'radial-gradient(circle at 18% 10%,rgba(255,184,92,.48),transparent 38%),radial-gradient(ellipse at 50% 120%,rgba(90,60,30,.5),transparent 60%),linear-gradient(170deg,#1b2033,#121524 60%,#0b0d16)' },
 ];
-const STUDY_CAFE_DEFAULT = { scene:{ type:'preset', id:'espresso' }, dim:0, blur:0, style:'paper', showUpNext:true, timerPreset:'classic' };
+const STUDY_CAFE_DEFAULT = { scene:{ type:'preset', id:'espresso' }, dim:0, blur:0, style:'paper', showUpNext:true, timerPreset:'classic', weekMin:9, weekMax:20 };
 /* `long` is the long-break length (minutes), taken after every STUDY_LONG_EVERY focus sessions. */
 const STUDY_LONG_EVERY = 4;
 const STUDY_TIMER_PRESETS = [
@@ -10341,6 +10348,116 @@ function courseStudySecsOf(state, pom, id) {
   const running = pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
     ? Math.max(0, pom.workSecs - pom.remaining) : 0;
   return Object.values(state.studyLog || {}).reduce((s, d) => s + (d.byCourse?.[id] || 0), 0) + running;
+}
+
+/* ── Weekly study goal ──
+   A range of hours per Mon–Sun week (default 9–20h). Every course's study time
+   counts, plus general study from the Student Hub; plain focus on Today or on
+   a task doesn't. A session still running counts as it goes. */
+const STUDY_ALERTS_KEY = 'folio_study_goal_alerts';
+const COURSE_HEX = { purple:'#a78bfa', blue:'#60a5fa', green:'#34d399', orange:'#fb923c', pink:'#f472b6', teal:'#2dd4bf' };
+const studyGoalOf = state => {
+  const c = studyCafePrefs(state);
+  const min = Math.max(0.5, Number(c.weekMin) || 9), max = Math.max(min, Number(c.weekMax) || 20);
+  return { min, max };
+};
+const studyWeekDays = (now = new Date()) => { const m = getMondayOfWeek(now.getTime()); return Array.from({ length:7 }, (_, i) => { const d = new Date(m); d.setDate(m.getDate() + i); return fmtKey(d); }); };
+const pomStudyRunningSecs = pom => pom?.study && (pom.courseId || pom.general) && pom.phase === 'work' && !pom.awaitingStart
+  ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+/* { total, byDay:[7], byKey:{courseId|'_general': secs} } for the week containing `now` */
+function studyWeekOf(state, pom, now = new Date()) {
+  const days = studyWeekDays(now), log = state.studyLog || {}, today = fmtKey(now);
+  const byKey = {}, byDay = days.map(day => {
+    let s = 0;
+    for (const [k, v] of Object.entries(log[day]?.byCourse || {})) { const n = Number(v) || 0; byKey[k] = (byKey[k] || 0) + n; s += n; }
+    return s;
+  });
+  const run = pomStudyRunningSecs(pom), runIdx = days.indexOf(today);
+  if (run && runIdx >= 0) { const k = pom.courseId || STUDY_GENERAL; byKey[k] = (byKey[k] || 0) + run; byDay[runIdx] += run; }
+  return { days, total: byDay.reduce((a, b) => a + b, 0), byDay, byKey };
+}
+const fmtHrs = h => (Math.round(h * 10) / 10).toString().replace(/\.0$/, '') + 'h';
+/* where you are against the range. 'behind' = Friday or later and under half the minimum */
+function studyGoalStatus(total, goal, now = new Date()) {
+  const minS = goal.min * 3600, maxS = goal.max * 3600;
+  const dow = now.getDay(), lateWeek = dow === 5 || dow === 6 || dow === 0;
+  const daysLeft = dow === 0 ? 1 : 8 - dow;   /* today included */
+  if (total > maxS) return { kind:'over', over: total - maxS };
+  if (total >= minS) return { kind:'in', toMax: maxS - total };
+  const left = minS - total;
+  return { kind: lateWeek && total < minS / 2 ? 'behind' : 'under', left, daysLeft, perDay: left / daysLeft };
+}
+
+function WeeklyStudyCard({ state, update, pom }) {
+  const goal = studyGoalOf(state);
+  const now = new Date();
+  const wk = studyWeekOf(state, pom, now);
+  const st = studyGoalStatus(wk.total, goal, now);
+  const [editing, setEditing] = useState(false);
+  const [minIn, setMinIn] = useState(String(goal.min));
+  const [maxIn, setMaxIn] = useState(String(goal.max));
+  const minV = Number(minIn), maxV = Number(maxIn);
+  const valid = minV > 0 && maxV >= minV && maxV <= 120;
+  const save = () => { if (!valid) return; update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, ...(prev || {}), weekMin:minV, weekMax:maxV })); setEditing(false); };
+  const courses = state.courses || [];
+  const segs = Object.entries(wk.byKey).filter(([, v]) => v > 0).map(([k, v]) => {
+    const c = courses.find(x => x.id === k);
+    return { k, v, label: c ? `${c.emoji || '📚'} ${c.title}` : k === STUDY_GENERAL ? 'General study' : 'Other course', color: c ? (COURSE_HEX[c.color] || '#a78bfa') : '#a8a29e' };
+  }).sort((a, b) => b.v - a.v);
+  const scale = Math.max(goal.max * 3600 * 1.12, wk.total * 1.04, 1);
+  const pct = x => `${Math.min(100, x / scale * 100)}%`;
+  const tone = st.kind === 'in' ? 'var(--success)' : st.kind === 'over' || st.kind === 'behind' ? 'var(--danger)' : 'var(--accent)';
+  const msg = st.kind === 'in' ? `In your range ✓ — ${fmtStudy(st.toMax)} before you reach ${fmtHrs(goal.max)}`
+    : st.kind === 'over' ? `${fmtStudy(st.over)} over your ${fmtHrs(goal.max)} limit — time to rest`
+    : st.kind === 'behind' ? `Well behind — ${fmtStudy(st.left)} to reach ${fmtHrs(goal.min)} with ${st.daysLeft} day${st.daysLeft !== 1 ? 's' : ''} left`
+    : `${fmtStudy(st.left)} to reach ${fmtHrs(goal.min)} · about ${fmtStudy(Math.ceil(st.perDay / 60) * 60)} a day over the ${st.daysLeft} day${st.daysLeft !== 1 ? 's' : ''} left`;
+  const maxDay = Math.max(...wk.byDay, 1), todayIdx = wk.days.indexOf(fmtKey(now));
+  const range = `${parseKey(wk.days[0]).toLocaleDateString('en-GB', { day:'numeric', month:'short' })} – ${parseKey(wk.days[6]).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}`;
+  return (
+    <div className="card wk-study" data-status={st.kind} aria-label="This week's study">
+      <div className="wk-head">
+        <div style={{ minWidth:0 }}>
+          <div className="wk-title">This week's study</div>
+          <div className="wk-sub">{range} · every course counts</div>
+        </div>
+        {!editing && <button type="button" className="cafe-chip" onClick={() => { setMinIn(String(goal.min)); setMaxIn(String(goal.max)); setEditing(true); }} title="Change your weekly range">Goal {fmtHrs(goal.min).slice(0, -1)}–{fmtHrs(goal.max)}</button>}
+      </div>
+      {editing && (
+        <form className="wk-edit" onSubmit={e => { e.preventDefault(); save(); }}>
+          <label>At least <input type="number" min="0.5" max="120" step="0.5" inputMode="decimal" value={minIn} onChange={e => setMinIn(e.target.value)} aria-label="Minimum hours a week"/> h</label>
+          <label>at most <input type="number" min="0.5" max="120" step="0.5" inputMode="decimal" value={maxIn} onChange={e => setMaxIn(e.target.value)} aria-label="Maximum hours a week"/> h a week</label>
+          <span style={{ flex:1 }}/>
+          <button type="button" className="cafe-icon-btn" onClick={() => setEditing(false)}>Cancel</button>
+          <button type="submit" className="btn-primary" disabled={!valid} style={{ opacity:valid ? 1 : .5 }}>Save</button>
+          {!valid && <div className="wk-err">The most has to be at least the least (and 120h at most).</div>}
+        </form>
+      )}
+      <div className="wk-main">
+        <span className="wk-total">{wk.total ? fmtStudy(wk.total) : '0m'}</span>
+        <span className="wk-msg" style={{ color:tone }}>{msg}</span>
+      </div>
+      <div className="wk-bar" role="img" aria-label={`${fmtStudy(wk.total) || '0m'} of a ${fmtHrs(goal.min)}–${fmtHrs(goal.max)} range`}>
+        <div className="wk-band" style={{ left:pct(goal.min * 3600), width:`calc(${pct(goal.max * 3600)} - ${pct(goal.min * 3600)})` }}/>
+        <div className="wk-fill">{segs.map(sg => <span key={sg.k} title={`${sg.label} · ${fmtStudy(sg.v)}`} style={{ width:`${sg.v / scale * 100}%`, background:sg.color }}/>)}</div>
+        <div className="wk-tick" style={{ left:pct(goal.min * 3600) }}><span>{fmtHrs(goal.min)}</span></div>
+        <div className="wk-tick" style={{ left:pct(goal.max * 3600) }}><span>{fmtHrs(goal.max)}</span></div>
+      </div>
+      <div className="wk-foot">
+        <div className="wk-legend">
+          {segs.length === 0 ? <span className="wk-sub">No study logged yet this week — start a timer on a course.</span>
+            : segs.map(sg => <span key={sg.k} className="wk-key"><i style={{ background:sg.color }}/>{sg.label}<b>{fmtStudy(sg.v)}</b></span>)}
+        </div>
+        <div className="wk-days" aria-label="Study by day">
+          {wk.byDay.map((v, i) => (
+            <div key={i} className={`wk-day${i === todayIdx ? ' today' : ''}`} title={`${parseKey(wk.days[i]).toLocaleDateString('en-GB', { weekday:'long' })} · ${v ? fmtStudy(v) : 'nothing'}`}>
+              <div className="wk-day-bar"><span style={{ height:`${v / maxDay * 100}%` }}/></div>
+              <span>{MCAL_DAYS[i]}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /* Focus time for one course over the last 7 days (today included). */
@@ -10731,7 +10848,7 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId, fo
     const task     = taskId ? (state.tasks || []).find(t => t.id === taskId) : null;
     const workSecs = timerPreset.work * 60;
     const next = {
-      study:true, courseId:course?.id || null, taskId:task?.id || null,
+      study:true, courseId:course?.id || null, taskId:task?.id || null, general:!course && !task && !focus,
       label:course ? course.title : task ? task.title : focus ? 'Focus' : 'Study session',
       mode:'pomodoro', phase:'work', remaining:workSecs, endsAt:Date.now() + workSecs * 1000,
       sessionsDone:0, workSecs, breakSecs:timerPreset.brk * 60,
@@ -13579,6 +13696,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         </div>
       )}
 
+      {courses.length > 0 && <WeeklyStudyCard state={state} update={update} pom={pom}/>}
+
       {useShelf && (
         <>
           <ShelfLabel action={shelf.length > 1 ? <span className="cafe-shelf-hint">{isMobile ? 'Use ‹ › to reorder' : 'Drag to reorder by importance'}</span> : null}>
@@ -14064,6 +14183,34 @@ function App() {
     update('tasks', prev => (prev || []).map(t => autoArchivable(t, now) ? { ...t, archived:true, archivedAt:now, updated:now } : t));
     folioNotice(due.length === 1 ? `Week done — “${due[0].title}” moved to the Archive.` : `Week done — ${due.length} finished tasks moved to the Archive.`);
   }, [state?.tasks, weekTick]);
+
+  /* Weekly study goal alerts — once each per week on this device: reaching the
+     minimum, going over the maximum, and (Friday onwards) being under half the
+     minimum. In-app notice, plus a system notification when you're elsewhere. */
+  useEffect(() => {
+    if (!state) return;
+    const now = new Date();
+    const goal = studyGoalOf(state);
+    const wk = studyWeekOf(state, pom, now);
+    const st = studyGoalStatus(wk.total, goal, now);
+    const week = wk.days[0];
+    let seen; try { seen = JSON.parse(localStorage.getItem(STUDY_ALERTS_KEY) || 'null'); } catch {}
+    if (!seen || seen.week !== week) seen = { week };
+    const say = (key, title, body) => {
+      seen[key] = true;
+      folioNotice(`${title} ${body}`);
+      systemNoticeIfAway(title, body, 'study-goal-' + key);
+    };
+    if (st.kind === 'over' && !seen.max) {
+      seen.min = true;
+      say('max', 'Over your weekly study limit.', `${fmtStudy(wk.total)} this week — past your ${fmtHrs(goal.max)} maximum. Time to rest.`);
+    } else if ((st.kind === 'in' || st.kind === 'over') && !seen.min) {
+      say('min', 'Weekly study goal reached ✓', `${fmtStudy(wk.total)} this week — you're in your ${fmtHrs(goal.min)}–${fmtHrs(goal.max)} range.`);
+    } else if (st.kind === 'behind' && !seen.behind && now.getHours() >= 9) {
+      say('behind', 'Behind on study this week.', `${fmtStudy(wk.total) || '0m'} of your ${fmtHrs(goal.min)} minimum, ${fmtStudy(st.left)} to go with ${st.daysLeft} day${st.daysLeft !== 1 ? 's' : ''} left.`);
+    } else return;
+    try { localStorage.setItem(STUDY_ALERTS_KEY, JSON.stringify(seen)); } catch {}
+  }, [state?.studyLog, state?.studyCafe, pom?.remaining, pom?.phase, weekTick]);
 
   /* Whole-state replace for Admin → Data → Import, which restores a full
      backup rather than editing one key — same write/debounce path as
