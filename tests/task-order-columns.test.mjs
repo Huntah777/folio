@@ -14,7 +14,7 @@ const seed = { notes: [{ id: 'x', title: 'x', body: 'x', tags: [], updated: 1, c
     T('t7', 'Environmentalise sms', 'medium', ''),
     T('t8', 'Look into rollbacks', 'low', ''),
     T('t9', 'No priority errand', 'none', key(5)),
-    T('t10', 'Already done', 'high', key(0), { done: true })],
+    T('t10', 'Already done', 'high', key(0), { done: true, completedAt: Date.now() })],
   ui: { view: 'tasks' } };
 const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });

@@ -4051,6 +4051,17 @@ const getMondayOfWeek = ts => {
 };
 /* a usable timestamp: created if it's a real date, else updated, else now */
 const validTs = (...xs) => { for (const x of xs) { const n = Number(x); if (Number.isFinite(n) && n > 0) return n; } return Date.now(); };
+/* When a task is filed in the Archive: the week it was finished in (so a week's
+   folder holds what got done that week); tasks archived unfinished — or done
+   before completion times were recorded — by the week they were made. */
+const archiveTsOf = t => (t.done && Number(t.completedAt) > 0) ? Number(t.completedAt) : validTs(t.created, t.updated);
+const doneTsOf = t => validTs(t.completedAt, t.updated);
+/* Weekly tidy: once the Mon–Sun week a task was finished in is over (after
+   Sunday 23:59), it moves to the Archive. A task you take back out of the
+   Archive stays out until it's finished again. */
+const weekEndAfter = ts => { const m = getMondayOfWeek(ts); m.setDate(m.getDate() + 7); return m.getTime(); };
+const autoArchivable = (t, now) => !!t.done && !t.archived
+  && !(Number(t.unarchivedAt) >= doneTsOf(t)) && weekEndAfter(doneTsOf(t)) <= now;
 const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 
 /* ── MinutesField ──
@@ -4154,7 +4165,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     setSelectedTaskIds(p=>{const s=new Set(p);s.delete(id);return s;});
   };
   /* the archive folder a task lands in (week of its creation date) */
-  const archiveKeyOf = t => fmtKey(getMondayOfWeek(validTs(t.created, t.updated)));
+  const archiveKeyOf = t => fmtKey(getMondayOfWeek(archiveTsOf(t)));
   const announceArchived = list => {
     if (!list.length) return;
     setArchiveOpen(true);
@@ -4163,14 +4174,14 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       return [[`y:${y}`, true], [`q:${y}-${Math.floor((m - 1) / 3) + 1}`, true], [`m:${y}-${m}`, true], [k, true]];
     })) }));
     folioNotice(list.length === 1
-      ? `Archived “${list[0].title}” — it's in ${archiveWeekLabel(getMondayOfWeek(validTs(list[0].created, list[0].updated)))}.`
+      ? `Archived “${list[0].title}” — it's in ${archiveWeekLabel(getMondayOfWeek(archiveTsOf(list[0])))}.`
       : `Archived ${list.length} tasks — find them under Archive.`);
   };
   const archiveTask = id => {
     update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:true,updated:Date.now()}:t));
     announceArchived(state.tasks.filter(t=>t.id===id));
   };
-  const unarchiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:false,updated:Date.now()}:t));
+  const unarchiveTask = id => update('tasks', state.tasks.map(t=>t.id===id?{...t,archived:false,unarchivedAt:Date.now(),updated:Date.now()}:t));
   const archiveSelectedTasks = () => {
     update('tasks', state.tasks.map(t=>selectedTaskIds.has(t.id)?{...t,archived:true,updated:Date.now()}:t));
     announceArchived(state.tasks.filter(t=>selectedTaskIds.has(t.id)&&!t.archived));
@@ -4275,7 +4286,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     const archived = state.tasks.filter(t => t.archived && (!tagFilter || (t.tags||[]).includes(tagFilter)));
     const map = new Map();
     archived.forEach(t => {
-      const monday = getMondayOfWeek(validTs(t.created, t.updated));
+      const monday = getMondayOfWeek(archiveTsOf(t));
       const key = fmtKey(monday);
       const label = archiveWeekLabel(monday);
       if (!map.has(key)) {
@@ -4639,7 +4650,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
         <div key={g.label} style={{marginBottom:28}}>
           {g.label==='Overdue'
             ? <div className="task-overdue-head"><span>Overdue · {g.items.length}</span></div>
-            : <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>}
+            : <ShelfLabel action={g.label==='Done' ? <span style={{fontSize:11,opacity:.75}}>Moves to Archive when the week ends</span> : null}>{g.label} · {g.items.length}</ShelfLabel>}
           {g.items.map(taskCard)}
         </div>
       ))}
@@ -5071,7 +5082,7 @@ function CalendarView({ state, update, isMobile }) {
   });
 
   return (
-    <div style={{display:'flex',flex:1,overflow:'hidden',flexDirection:isMobile?'column':'row'}}>
+    <div className={isMobile?'cal-phone-scroll':undefined} style={{display:'flex',flex:1,minHeight:0,overflowX:'hidden',overflowY:isMobile?'auto':'hidden',flexDirection:isMobile?'column':'row'}}>
 
       {/* ── month grid ── */}
       <div style={{flex:1,padding:isMobile?'10px 6px':'24px 24px 24px 40px',overflow:isMobile?'visible':'auto',minWidth:0}}
@@ -5152,14 +5163,14 @@ function CalendarView({ state, update, isMobile }) {
       )}
 
       {/* ── day panel ── */}
-      <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
+      <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:isMobile?'visible':'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
         <div style={{padding:'20px 16px 12px',borderBottom:'1px solid var(--border)',flexShrink:0}}>
           <div style={{fontFamily:'Fraunces,serif',fontSize:16,fontWeight:600,marginBottom:2}}>
             {selDate===today ? 'Today' : parseKey(selDate).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'})}
           </div>
           <button className="btn-primary" onClick={openModal} style={{fontSize:12,padding:'5px 12px',marginTop:10,width:'100%'}}>+ Add meeting</button>
         </div>
-        <div style={{flex:1,overflow:'auto',padding:'12px'}} className="scrollbar">
+        <div style={{flex:1,overflow:isMobile?'visible':'auto',padding:isMobile?'12px 12px 24px':'12px'}} className={isMobile?undefined:'scrollbar'}>
           {(()=>{
             const sd=studyOn(selDate); if(!sd) return null;
             const rows=[
@@ -14035,6 +14046,24 @@ function App() {
     clearTimeout(saveTimer.current);
     runSave();
   }, [runSave]);
+
+  /* Weekly tidy (see autoArchivable): checked on load, whenever tasks change
+     (a sync can bring in older ones), each minute and on coming back to the app. */
+  const [weekTick, setWeekTick] = useState(0);
+  useEffect(() => {
+    const bump = () => { if (document.visibilityState === 'visible') setWeekTick(x => x + 1); };
+    const id = setInterval(bump, 60000);
+    document.addEventListener('visibilitychange', bump);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', bump); };
+  }, []);
+  useEffect(() => {
+    if (!state?.tasks) return;
+    const now = Date.now();
+    const due = state.tasks.filter(t => autoArchivable(t, now));
+    if (!due.length) return;
+    update('tasks', prev => (prev || []).map(t => autoArchivable(t, now) ? { ...t, archived:true, archivedAt:now, updated:now } : t));
+    folioNotice(due.length === 1 ? `Week done — “${due[0].title}” moved to the Archive.` : `Week done — ${due.length} finished tasks moved to the Archive.`);
+  }, [state?.tasks, weekTick]);
 
   /* Whole-state replace for Admin → Data → Import, which restores a full
      backup rather than editing one key — same write/debounce path as
