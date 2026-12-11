@@ -13657,8 +13657,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     );
   };
 
-  /* On the bookshelf cards (courses underway): what the course is made of — a
-     link (opens in a new tab), PDFs — and its description. */
+  /* On the desk cards (coming up / on hold — the ones you'll pick from next):
+     what the course is made of — a link (opens in a new tab), PDFs — and its
+     description. The bookshelf cards stay compact. */
   const courseMaterial = c => {
     const url = safeTypedUrl(c.url);
     const pdfs = (c.files || []).length;
@@ -13708,6 +13709,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             <span style={{ fontSize:10.5, color:si.color, background:si.bg, borderRadius:5, padding:'2px 8px', fontWeight:600, flexShrink:0 }}>{si.label}</span>
           )}
         </div>
+        {courseDesc(c)}
+        {courseMaterial(c)}
         <div style={{ height:6, background:'var(--fill)', borderRadius:99, overflow:'hidden', marginBottom:10 }}>
           <div style={{ height:'100%', width:`${pct}%`, background:`linear-gradient(90deg,${acc}aa,${acc})`, borderRadius:99, transition:'width .4s var(--ease)' }}/>
         </div>
@@ -13753,8 +13756,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         {(c.instructor || c.platform) && (
           <div style={{ fontSize:11, color:'var(--text-secondary)', marginBottom:8 }}>{[c.instructor, c.platform].filter(Boolean).join(' · ')}</div>
         )}
-        {courseDesc(c)}
-        {courseMaterial(c)}
         <div style={{ flex:1 }}/>
         <div style={{ height:5, background:'var(--fill)', borderRadius:99, overflow:'hidden', margin:'10px 0 8px' }}>
           <div style={{ height:'100%', width:`${pct}%`, background:acc, borderRadius:99 }}/>
