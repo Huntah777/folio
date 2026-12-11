@@ -8796,6 +8796,18 @@ function DataSettings({ state, hydrate, replaceState }) {
     localStorage.removeItem('folio_v1');
     window.location.reload();
   };
+  /* the build this page is running — stamped into the app.js address */
+  const runningBuild = (document.querySelector('script[src*="app.js?v="]')?.getAttribute('src') || '').split('v=')[1] || 'dev';
+  const [updMsg, setUpdMsg] = useState('');
+  const checkForUpdate = async () => {
+    setUpdMsg('Checking…');
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (!reg) { setUpdMsg('Updates arrive when you reload.'); return; }
+      await reg.update();
+      setUpdMsg(reg.installing || reg.waiting ? 'New version found — downloading; the Reload banner will appear.' : 'You’re on the latest version.');
+    } catch { setUpdMsg('Couldn’t check — are you offline?'); }
+  };
   const clearCacheAndReload = async () => {
     if (navigator.serviceWorker) {
       const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
@@ -8857,6 +8869,12 @@ function DataSettings({ state, hydrate, replaceState }) {
               <span style={{display:'block',fontSize:10,color:'var(--text-muted)',marginTop:1}}>Removes cached app state — re-pulled from D1 on next open</span>
             </button>
           )}
+
+          <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',fontSize:12,color:'var(--text-secondary)'}}>
+            <span>Version <b style={{fontFamily:'"JetBrains Mono",monospace',color:'var(--text-primary)'}} data-build={runningBuild}>{runningBuild}</b></span>
+            <button type="button" className="btn-ghost" style={{fontSize:11.5,padding:'4px 10px'}} onClick={checkForUpdate}>Check for updates</button>
+            {updMsg && <span role="status" style={{fontSize:11.5}}>{updMsg}</span>}
+          </div>
 
           {confirmClear === 'cache' ? (
             <div style={{display:'flex',gap:6,alignItems:'center'}}>

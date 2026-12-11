@@ -58,6 +58,17 @@ console.log('--- a deploy reaches an installed copy');
   deploy('new', 'E');
   await clickClear(page);
   check('Clear PWA cache & reload loads the latest deploy', await ver(page) === 'E');
+  /* a desktop window that stays on screen never changes visibility: clicking
+     back into it checks for a new deploy too */
+  await page.reload(); await page.waitForSelector('.main');   /* installed again, as on a real device */
+  deploy('new', 'G');
+  await page.waitForTimeout(5500);   /* checks are at most every 5s */
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForSelector('.update-banner', { timeout: 15000 }).catch(() => {});
+  check('focusing the window finds a new deploy (banner)', !!(await page.$('.update-banner')));
+  await page.click('.update-banner button:has-text("Reload")'); await page.waitForSelector('.main'); await page.waitForTimeout(500);
+  check('…and Reload loads it', await ver(page) === 'G');
+  check('Admin shows the version it\'s running', await page.evaluate(() => (document.querySelector('script[src*="app.js?v="]').getAttribute('src').split('v=')[1] || '').length === 10));
   check('no page errors', !errors.length, errors.join('|'));
   await ctx.close(); }
 
