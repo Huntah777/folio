@@ -13,6 +13,38 @@ window.addEventListener('appinstalled', function () {
   window.dispatchEvent(new Event('appinstalled_done'));
 });
 
+/* iPad/iPhone keyboard: iOS scrolls the page to keep the text box in view and
+   shrinks the viewport while the keyboard is up. Switch apps mid-typing and it
+   often never puts either back, leaving Folio shifted up and squashed. So:
+   close the keyboard when Folio goes to the background (what you typed stays),
+   and whenever you're back — or done typing — snap any leftover shift back. */
+(function () {
+  var typing = function () {
+    var a = document.activeElement;
+    return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
+  };
+  var settle = function () {
+    if (typing()) return;
+    if (window.scrollX || window.scrollY || document.documentElement.scrollTop || document.body.scrollTop) {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  };
+  window._folioSettle = settle;
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') {
+      var a = document.activeElement;
+      if (typing() && a && a.blur) a.blur();
+    } else {
+      settle(); setTimeout(settle, 120); setTimeout(settle, 400);
+    }
+  });
+  window.addEventListener('pageshow', settle);
+  document.addEventListener('focusout', function () { setTimeout(settle, 60); setTimeout(settle, 350); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { setTimeout(settle, 60); });
+})();
+
 /* "Clear PWA cache & reload" lands on /?refresh=<time> so nothing can answer
    from an old cache; tidy the address bar afterwards. */
 try {
