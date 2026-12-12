@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=4e806a8fbe"></script>
+<script src="/boot.js?v=439bdd2040"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=4e806a8fbe"></script>
+<script src="/tw-config.js?v=439bdd2040"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -128,10 +128,15 @@ html,body{height:100%;background:var(--bg-app);color:var(--text-primary);font-fa
    of the home-indicator gap instead of floating a full 34px above it. */
 :root{--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--safe-right:env(safe-area-inset-right,0px);
   --nav-h:0px;--nav-pad:0px;--nav-total:0px}
-/* dvh, not vh: in Safari 100vh is the height with the toolbar hidden, so the
-   bottom of every page sat behind the toolbar. The app draws under the status
-   bar (viewport-fit=cover), so it pads itself clear of the Dynamic Island. */
-#app{display:flex;height:100vh;height:100dvh;overflow:hidden;padding-top:var(--safe-top);padding-left:var(--safe-left);padding-right:var(--safe-right)}
+/* The app is pinned to the screen (position:fixed, inset:0) rather than sized
+   in vh/dvh units: on iPad/iPhone those shrink while the keyboard is up, and
+   if you switch apps mid-typing iOS often never grows them back — Folio stayed
+   squashed into the top of the screen with blank space below. The page itself
+   never scrolls (every view scrolls inside), so iOS can't leave it shifted
+   either. The app draws under the status bar (viewport-fit=cover), so it pads
+   itself clear of the Dynamic Island. */
+#app{display:flex;position:fixed;inset:0;overflow:hidden;padding-top:var(--safe-top);padding-left:var(--safe-left);padding-right:var(--safe-right)}
+html,body{overflow:hidden;overscroll-behavior:none}
 .sidebar{width:232px;min-width:232px;background:var(--bg-sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
 .main{flex:1;overflow:hidden;display:flex;flex-direction:column}
 
@@ -872,7 +877,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=4e806a8fbe"></script>
+<script src="/app.js?v=439bdd2040"></script>
 
 </body>
 </html>
