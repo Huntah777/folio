@@ -89,6 +89,8 @@ const parseKey = s => { const [y,m,d]=s.split('-').map(Number); return new Date(
    a card shows the sentence you actually wrote. */
 const notePreview = (body, len = 140) => (body || '')
   .replace(/```[\s\S]*?```/g, ' [code] ')
+  .replace(/\[ink:[^\]]+\]/g, ' ✍︎ handwriting ')
+  .replace(/\[(?:img|pdf):[^\]]+\]/g, ' ')
   .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
   .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
   .replace(/^\s{0,3}#{1,6}\s+/gm, '')
@@ -684,6 +686,7 @@ const purgeNoteFiles = (notes, ids) => {
     if (!set.has(n.id)) continue;
     for (const f of n.files || []) Files.remove(f.key);
     for (const img of n.images || []) if (img.key) Files.remove(img.key);
+    for (const k of n.inks || []) if (k.key) Files.remove(k.key);
     /* Recording audio lives in R2 too (a list of segment objects). */
     for (const m of n.media || []) for (const p of m.parts || []) Files.remove(p.key);
   }
@@ -733,7 +736,7 @@ async function extractPdfText(data, onProgress) {
 /* The note-body parser used by NoteEditor for rendering. Same marker grammar as rebuildBody. */
 function parseBody(body) {
   const parts = []; const rest = body || '';
-  const re = /```(\w+)?\n([\s\S]*?)```|\[url:(.*?)\|(.*?)\]|\[img:([^\]]+)\]|\[pdf:([^\]]+)\]/g; let m; let last = 0;
+  const re = /```(\w+)?\n([\s\S]*?)```|\[url:(.*?)\|(.*?)\]|\[img:([^\]]+)\]|\[pdf:([^\]]+)\]|\[ink:([^\]]+)\]/g; let m; let last = 0;
   while ((m = re.exec(rest)) !== null) {
     if (m.index > last) parts.push({ type:'text', content:rest.slice(last, m.index) });
     if (m[0].startsWith('```'))
@@ -742,6 +745,8 @@ function parseBody(body) {
       parts.push({ type:'image', id:m[5] });
     else if (m[6] !== undefined)
       parts.push({ type:'pdf', id:m[6] });
+    else if (m[7] !== undefined)
+      parts.push({ type:'ink', id:m[7] });
     else
       parts.push({ type:'link', title:decodeUrlPart(m[3] || ''), url:decodeUrlPart(m[4] || '') });
     last = m.index + m[0].length;
@@ -2704,6 +2709,7 @@ function fitTextarea(el) {
 }
 
 function NoteEditor({ note, state, update, isMobile }) {
+  const [inkJustAdded, setInkJustAdded] = useState(null);   /* a handwriting block just added opens ready to write */
   const [showCode, setShowCode] = useState(false);
   const [codeLang, setCodeLang] = useState('javascript');
   const [codeVal, setCodeVal] = useState('');
@@ -2781,6 +2787,7 @@ function NoteEditor({ note, state, update, isMobile }) {
     if(p.type==='link') return '[url:'+encodeURIComponent(p.title)+'|'+encodeURIComponent(p.url)+']';
     if(p.type==='image') return '[img:'+p.id+']';
     if(p.type==='pdf')   return '[pdf:'+p.id+']';
+    if(p.type==='ink')   return '[ink:'+p.id+']';
     return p.content;
   }).join('');
 
@@ -3108,6 +3115,16 @@ function NoteEditor({ note, state, update, isMobile }) {
     upNote({body: fallbackBody, ...extraPatch});
   };
 
+  /* ── handwriting: a block the Apple Pencil writes on (kept as ink, not
+     Scribbled into text) ── */
+  const insertInk = () => {
+    const ink = newInk();
+    insertAtCursor({ type:'ink', id:ink.id }, (note.body||'') + '\n\n[ink:' + ink.id + ']\n', { inks:[...(note.inks||[]), ink] });
+    setInkJustAdded(ink.id);
+  };
+  const patchInk = (id, patch) => update('notes', prev => (prev||[]).map(n => n.id !== note.id ? n
+    : { ...n, inks:(n.inks||[]).map(k => k.id === id ? { ...k, ...patch } : k), updated:Date.now() }));
+
   /* ── code insert ── */
   const insertCode = () => {
     if (!codeVal.trim()) return;
@@ -3227,6 +3244,14 @@ function NoteEditor({ note, state, update, isMobile }) {
           <span style={{fontSize:10.5,color:pdfBusy.error?'var(--danger)':'var(--text-muted)',maxWidth:200,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}
                 title={pdfBusy.label}>{pdfBusy.label}</span>
         )}
+        {/* handwriting */}
+        <button onClick={insertInk} title="Handwrite — add a block your Apple Pencil writes on, kept as handwriting" aria-label="Add handwriting"
+          style={{...tbBtn,display:'inline-flex',alignItems:'center',gap:5}}
+          onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
+          onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';}}>
+          <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+          Handwrite
+        </button>
         {/* code */}
         <button onClick={()=>setShowCode(v=>!v)} title="Add code snippet" style={tbIconBtn}
           onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';}}
@@ -3377,6 +3402,19 @@ function NoteEditor({ note, state, update, isMobile }) {
                   <input value={img.caption||''} onChange={e=>upNote({images:(note.images||[]).map(x=>x.id===img.id?{...x,caption:e.target.value}:x)})}
                     placeholder="Add caption…" style={{display:'block',width:'100%',background:'transparent',border:'none',borderTop:'1px solid var(--border)',color:'var(--text-secondary)',fontSize:11.5,padding:'6px 10px',outline:'none',boxSizing:'border-box'}}/>
                 </div>;
+              })()
+            : part.type==='ink'
+            ? (() => {
+                const ink = (note.inks||[]).find(x=>x.id===part.id);
+                if (!ink) return null;
+                return <InkBlock key={ink.id} ink={ink} startEditing={inkJustAdded===ink.id}
+                  onChange={patch=>patchInk(ink.id, patch)}
+                  onRemove={()=>{
+                    if (!confirm('Remove this handwriting?')) return;
+                    const np=[...bodyParts]; np.splice(i,1);
+                    if (ink.key) Files.remove(ink.key);
+                    upNote({body:rebuildBody(np), inks:(note.inks||[]).filter(x=>x.id!==ink.id)});
+                  }}/>;
               })()
             : part.type==='pdf'
             ? (() => {
@@ -3646,7 +3684,8 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
   const filtered = useMemo(() => state.notes.filter(n => {
     const q = search.toLowerCase();
     const dateStr = n.created ? new Date(n.created).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}).toLowerCase() : '';
-    const matchQ = !q || n.title.toLowerCase().includes(q) || (n.body||'').toLowerCase().includes(q) || dateStr.includes(q);
+    const matchQ = !q || n.title.toLowerCase().includes(q) || (n.body||'').toLowerCase().includes(q) || dateStr.includes(q)
+      || (n.inks||[]).some(k => (k.text||'').toLowerCase().includes(q));
     const matchT = !filterTag || n.tags.includes(filterTag);
     const matchF = !filterFolderDescIds || filterFolderDescIds.has(n.folderId);
     const matchD = !dateFilter || (n.created && fmtKey(new Date(n.created)) === dateFilter);
@@ -7025,6 +7064,8 @@ function JournalView({ state, update, isMobile }) {
   const [composerText, setComposerText]   = useState('');
   const [composerMood, setComposerMood]   = useState(null);
   const [composerTags, setComposerTags]   = useState([]);
+  const [composerInk, setComposerInk]     = useState(null);   /* handwriting for the entry being written */
+  const [posting, setPosting]             = useState(false);
   const [usePrompt, setUsePrompt]         = useState(false);
   const [cbtId, setCbtId]                 = useState(null);
   const [showCbtExample, setShowCbtExample] = useState(false);
@@ -7089,7 +7130,8 @@ function JournalView({ state, update, isMobile }) {
     const isFiltering = q || tagFilter;
     let visible = isFiltering
       ? entries.filter(e => {
-          const textMatch = !q || e.body.toLowerCase().includes(q) || (e.prompt||'').toLowerCase().includes(q);
+          const textMatch = !q || (e.body||'').toLowerCase().includes(q) || (e.prompt||'').toLowerCase().includes(q)
+            || (e.inks||[]).some(k => (k.text||'').toLowerCase().includes(q));
           const tagMatch  = !tagFilter || (e.tags||[]).includes(tagFilter);
           return textMatch && tagMatch;
         })
@@ -7111,11 +7153,20 @@ function JournalView({ state, update, isMobile }) {
     return Object.entries(byKey).sort(([a],[b])=>b.localeCompare(a)).map(([,v])=>v);
   }, [entries, search, tagFilter, timeRange, weekStart, weekEnd]);
 
-  const addEntry = () => {
-    if (!composerText.trim()) return;
-    const entry = { id:uid(), date:todayKey(), created:Date.now(), updated:Date.now(), body:composerText.trim(), prompt:usePrompt?prompt:null, mood:composerMood, tags:composerTags };
-    update('journal', [entry, ...entries]);
-    setComposerText(''); setComposerMood(null); setUsePrompt(false); setCbtId(null); setShowCbtExample(false);
+  const inkHasContent = k => !!k && ((k.strokes || []).length > 0 || !!(k.text || '').trim());
+  const canPost = !!composerText.trim() || inkHasContent(composerInk);
+  const addEntry = async () => {
+    if (!canPost || posting) return;
+    let inks = [];
+    if (inkHasContent(composerInk)) {
+      setPosting(true);
+      const stored = await storeInkStrokes(composerInk.strokes || []);
+      setPosting(false);
+      inks = [{ ...composerInk, ...stored, updated:Date.now() }];
+    }
+    const entry = { id:uid(), date:todayKey(), created:Date.now(), updated:Date.now(), body:composerText.trim(), prompt:usePrompt?prompt:null, mood:composerMood, tags:composerTags, ...(inks.length ? { inks } : {}) };
+    update('journal', prev => [entry, ...(prev || [])]);
+    setComposerText(''); setComposerMood(null); setUsePrompt(false); setCbtId(null); setShowCbtExample(false); setComposerInk(null);
     /* A new entry is always dated today — jump the view back to this week so
        it's actually visible, rather than landing silently in a week you're
        not looking at because you were browsing old entries when you wrote it. */
@@ -7127,6 +7178,7 @@ function JournalView({ state, update, isMobile }) {
     setEditingId(null);
   };
   const deleteEntry = id => {
+    for (const k of entries.find(e => e.id === id)?.inks || []) if (k.key) Files.remove(k.key);
     update('journal', entries.filter(e=>e.id!==id));
     update('journalDeleted', [...(state.journalDeleted||[]), { id, deletedAt: Date.now() }]);
   };
@@ -7207,13 +7259,22 @@ function JournalView({ state, update, isMobile }) {
         <textarea value={composerText} onChange={e=>setComposerText(e.target.value)}
           placeholder={usePrompt ? prompt : "Write whatever's on your mind…"} rows={Math.min(14, Math.max(3, composerText.split('\n').length + 1))}
           style={{background:'transparent',border:'none',outline:'none',resize:'vertical',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%'}}/>
+        {composerInk && (
+          <InkBlock key={composerInk.id} ink={composerInk} draft startEditing
+            onChange={patch => setComposerInk(k => k ? { ...k, ...patch } : k)}
+            onRemove={() => { if (!(composerInk.strokes || []).length || confirm('Remove this handwriting?')) setComposerInk(null); }}/>
+        )}
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:10}}>
           <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
             <MoodPicker value={composerMood} onChange={setComposerMood}/>
             <JournalEntryTags tags={composerTags} onChange={setComposerTags} allTags={allJournalTags}/>
+            {!composerInk && (
+              <button type="button" className="cafe-chip" onClick={() => setComposerInk(newInk())} aria-label="Add handwriting"
+                title="Write with your Apple Pencil and keep it as handwriting (Scribble only converts in text boxes)">✍︎ Handwrite</button>
+            )}
           </div>
-          <button className="btn-primary" onClick={addEntry} disabled={!composerText.trim()}
-            style={{opacity:composerText.trim()?1:.5}}>Save entry</button>
+          <button className="btn-primary" onClick={addEntry} disabled={!canPost || posting}
+            style={{opacity:canPost?1:.5}}>{posting ? 'Saving…' : 'Save entry'}</button>
         </div>
       </div>
 
@@ -7277,7 +7338,17 @@ function JournalView({ state, update, isMobile }) {
                     </div>
                   </div>
                 ) : (<>
-                  <MarkdownView content={e.body}/>
+                  {e.body && <MarkdownView content={e.body}/>}
+                  {(e.inks||[]).map(ink => (
+                    <InkBlock key={ink.id} ink={ink}
+                      onChange={patch => update('journal', prev => (prev||[]).map(x => x.id !== e.id ? x
+                        : { ...x, inks:(x.inks||[]).map(k => k.id === ink.id ? { ...k, ...patch } : k), updated:Date.now() }))}
+                      onRemove={() => {
+                        if (!confirm('Remove this handwriting?')) return;
+                        if (ink.key) Files.remove(ink.key);
+                        update('journal', prev => (prev||[]).map(x => x.id !== e.id ? x : { ...x, inks:(x.inks||[]).filter(k => k.id !== ink.id), updated:Date.now() }));
+                      }}/>
+                  ))}
                   {e.tags?.length>0 && (
                     <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
                       {e.tags.map(t=>(
@@ -12275,7 +12346,7 @@ function CourseFiles({ files, onAdd, onRemove, viewer = true }) {
      fingers scroll (stylus touches are kept from scrolling), so a resting palm
      doesn't draw. Pressure comes from the Pencil; mice get simulated pressure.
    - Strokes are smoothed with perfect-freehand (vendor/perfect-freehand.min.js). */
-const INK_W = 1000, INK_H = 1414;
+const INK_W = 1000, INK_H = 1414, INK_H_PAGE = 1414;
 const INK_KEY = 'folio_inklab_v1';
 const INK_TEMPLATES = [
   { id:'blank',   label:'Blank' },
@@ -12291,7 +12362,8 @@ const INK_SIZES  = [3, 5, 8];
 /* Cornell layout (logical units): header band, cue column, summary box. */
 const CORNELL = { head:120, cue:300, summary:1170 };
 
-function InkTemplate({ id }) {
+function InkTemplate({ id, h = INK_H }) {
+  const INK_H = h;   /* a page, or a handwriting block's own height */
   const line = '#bccbe0', faint = '#d6e0ee', margin = '#e8a3a3';
   const rows = (from, to, gap, x1 = 0, x2 = INK_W) => {
     const out = [];
@@ -12301,7 +12373,7 @@ function InkTemplate({ id }) {
   let body = null;
   if (id === 'ruled' || id === 'narrow') {
     const gap = id === 'narrow' ? 44 : 58;
-    body = <>{rows(140, INK_H - 40, gap)}<line x1="110" y1="0" x2="110" y2={INK_H} stroke={margin} strokeWidth="1.6"/></>;
+    body = <>{rows(h < INK_H_PAGE ? gap : 140, INK_H - 20, gap)}<line x1="110" y1="0" x2="110" y2={INK_H} stroke={margin} strokeWidth="1.6"/></>;
   } else if (id === 'grid') {
     const g = [];
     for (let x = 40; x < INK_W; x += 40) g.push(<line key={'x' + x} x1={x} y1="0" x2={x} y2={INK_H} stroke={faint} strokeWidth="1"/>);
@@ -12352,8 +12424,12 @@ function inkPath(stroke) {
   p.closePath();
   return p;
 }
+/* drawn outlines cached beside the strokes, never on them — stroke objects get
+   saved (notes, journal) and a cached Path2D would be written out as junk */
+const _inkPaths = new WeakMap();
 function drawStroke(ctx, stroke) {
-  const path = stroke._path || (stroke._path = inkPath(stroke));
+  let path = _inkPaths.get(stroke);
+  if (!path) { path = inkPath(stroke); if (path) _inkPaths.set(stroke, path); }
   if (!path) return;
   ctx.save();
   if (stroke.tool === 'hl') { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = 'multiply'; }
@@ -12366,7 +12442,7 @@ const fmtVideoTime = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.
 const inkSave = pages => pages.map(pg => ({ id:pg.id, strokes:pg.strokes.map(({ _path, ...s }) => ({ ...s, pts:s.pts.map(([x, y, p]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round((p ?? .5) * 100) / 100]) })) }));
 const loadInkLab = () => { try { return JSON.parse(localStorage.getItem(INK_KEY) || 'null'); } catch { return null; } };
 
-function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, showTimes, onAdd, onErase, onJump }) {
+function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, showTimes, onAdd, onErase, onJump, ph = INK_H, inert = false }) {
   const wrap = useRef(null), canvas = useRef(null), base = useRef(null);
   const live = useRef(null);          /* stroke being drawn */
   const scale = useRef(1);
@@ -12385,15 +12461,15 @@ function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, sho
     const c = canvas.current; if (!c || !w) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const s = w / INK_W; scale.current = s;
-    const pw = Math.round(w * dpr), ph = Math.round(w * INK_H / INK_W * dpr);
+    const pw = Math.round(w * dpr), pxh = Math.round(w * ph / INK_W * dpr);
     if (!base.current) base.current = document.createElement('canvas');
-    const b = base.current; b.width = pw; b.height = ph;
+    const b = base.current; b.width = pw; b.height = pxh;
     const bx = b.getContext('2d');
     bx.setTransform(s * dpr, 0, 0, s * dpr, 0, 0);
     page.strokes.forEach(st => drawStroke(bx, st));
-    c.width = pw; c.height = ph;
+    c.width = pw; c.height = pxh;
     paint();
-  }, [w, page.strokes]);
+  }, [w, page.strokes, ph]);
   const paint = () => {
     const c = canvas.current; if (!c || !base.current) return;
     const cx = c.getContext('2d');
@@ -12403,7 +12479,7 @@ function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, sho
     if (live.current && live.current.tool !== 'eraser') {
       const dpr = c.width / (w || 1);
       cx.setTransform(scale.current * dpr, 0, 0, scale.current * dpr, 0, 0);
-      live.current._path = null;
+      _inkPaths.delete(live.current);
       drawStroke(cx, live.current);
     }
   };
@@ -12477,17 +12553,173 @@ function InkPage({ page, template, tool, color, size, pencilOnly, videoTime, sho
     return [...rows.values()].sort((a, b) => a.y - b.y);
   }, [page.strokes, showTimes]);
 
-  const h = w * INK_H / INK_W;
+  const h = w * ph / INK_W;
   return (
     <div ref={wrap} className="ink-page" style={{ height:h || undefined }}>
-      <InkTemplate id={template}/>
-      <canvas ref={canvas} className={`ink-canvas tool-${tool}`} style={{ touchAction:pencilOnly ? 'pan-x pan-y pinch-zoom' : 'none' }}
+      <InkTemplate id={template} h={ph}/>
+      <canvas ref={canvas} className={`ink-canvas tool-${tool}`} style={{ touchAction:pencilOnly ? 'pan-x pan-y pinch-zoom' : 'none', pointerEvents:inert ? 'none' : undefined }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onMouseDown={e => e.preventDefault()}   /* a mouse drag would otherwise select the page's text */
         onContextMenu={e => e.preventDefault()}/>
       {chips.map((c, i) => (
         <button key={i} type="button" className="ink-time" style={{ top:c.y * (w / INK_W) - 4, left:template === 'cornell' ? 6 : 4 }}
           onClick={() => onJump(null, c.t)} title="Play from here">▶︎ {fmtVideoTime(c.t)}</button>
       ))}
+    </div>
+  );
+}
+
+/* ── Handwriting blocks (notes, journal) ──
+   Apple Pencil writing kept as handwriting: a block of paper inside a note or
+   journal entry that the Pencil draws on (Scribble doesn't turn it into text —
+   that only happens in text boxes). Saved as vector strokes, like the
+   Handwriting lab. With sync on the strokes are stored as a file (R2, like
+   images) so a lot of handwriting doesn't swell the synced notes; otherwise
+   they stay inline. Each block can also have a typed version ("both"):
+   Scribble or type into it, and it's searchable.
+   ink: { id, h, template, strokes? | key?, text, updated } */
+const INK_BLOCK_H = 520, INK_BLOCK_GROW = 300, INK_BLOCK_MAX = 8000;
+const INK_BLOCK_TEMPLATES = INK_TEMPLATES.filter(t => t.id !== 'cornell');
+const INK_PENCIL_KEY = 'folio_ink_pencil_only';
+const _inkStrokes = new Map();   /* R2 key → strokes, per session */
+const inkCompact = strokes => inkSave([{ id:'x', strokes }])[0].strokes;
+async function loadInkStrokes(ink) {
+  if (Array.isArray(ink.strokes)) return ink.strokes;
+  if (!ink.key) return [];
+  if (_inkStrokes.has(ink.key)) return _inkStrokes.get(ink.key);
+  const url = await Files.url(ink.key);
+  const data = JSON.parse(await (await fetch(url)).text());
+  const strokes = Array.isArray(data?.strokes) ? data.strokes : [];
+  _inkStrokes.set(ink.key, strokes);
+  return strokes;
+}
+/* Save strokes: to R2 when sync is set up (falls back to inline), returns the
+   fields to store on the ink record. */
+async function storeInkStrokes(strokes, oldKey) {
+  const compact = inkCompact(strokes);
+  if (Sync.getToken()) {
+    try {
+      const blob = new Blob([JSON.stringify({ v:1, w:INK_W, strokes:compact })], { type:'text/plain' });
+      blob.name = 'handwriting.json';
+      const meta = await Files.upload(blob);
+      _inkStrokes.set(meta.key, compact);
+      if (oldKey && oldKey !== meta.key) Files.remove(oldKey);
+      return { key:meta.key, strokes:undefined };
+    } catch { /* offline or no storage: keep it inline */ }
+  }
+  if (oldKey) Files.remove(oldKey);
+  return { key:undefined, strokes:compact };
+}
+const newInk = () => ({ id:uid() + uid(), h:INK_BLOCK_H, template:'ruled', strokes:[], text:'', updated:Date.now() });
+
+/* `draft` (journal composer): nothing is stored yet — every change is handed
+   up as raw strokes, and the entry stores them when it's saved. */
+function InkBlock({ ink, onChange, onRemove, startEditing = false, readOnly = false, draft = false }) {
+  const [strokes, setStrokes] = useState(Array.isArray(ink.strokes) ? ink.strokes : null);
+  const [err, setErr]         = useState(false);
+  const [editing, setEditing] = useState(startEditing && !readOnly);
+  const [tool, setTool]       = useState('pen');
+  const [penColor, setPenColor] = useState(INK_COLORS[0]);
+  const [hlColor, setHlColor]   = useState(INK_HL[0]);
+  const color = tool === 'hl' ? hlColor : penColor;
+  const setColor = c => (tool === 'hl' ? setHlColor : setPenColor)(c);
+  const [size, setSize]       = useState(INK_SIZES[1]);
+  const [h, setH]             = useState(ink.h || INK_BLOCK_H);
+  const [template, setTemplate] = useState(ink.template || 'ruled');
+  const [pencilOnly, setPencilOnlyRaw] = useState(() => { try { return localStorage.getItem(INK_PENCIL_KEY) !== '0'; } catch { return true; } });
+  const setPencilOnly = v => { setPencilOnlyRaw(v); try { localStorage.setItem(INK_PENCIL_KEY, v ? '1' : '0'); } catch {} };
+  const [saving, setSaving]   = useState(false);
+  const undo = useRef([]);
+  const dirty = useRef(false);
+
+  useEffect(() => {
+    if (Array.isArray(ink.strokes)) { setStrokes(ink.strokes); return; }
+    let dead = false; setErr(false);
+    loadInkStrokes(ink).then(st => { if (!dead) setStrokes(st); }).catch(() => { if (!dead) setErr(true); });
+    return () => { dead = true; };
+  }, [ink.key, ink.strokes]);
+  useEffect(() => { if (!editing) { setH(ink.h || INK_BLOCK_H); setTemplate(ink.template || 'ruled'); } }, [ink.h, ink.template, editing]);
+
+  const change = next => { undo.current.push(strokes || []); dirty.current = true; setStrokes(next); };
+  const onAdd = st => {
+    change([...(strokes || []), st]);
+    /* writing near the bottom: more paper */
+    const low = Math.max(...st.pts.map(p => p[1]));
+    if (low > h - 140 && h < INK_BLOCK_MAX) setH(x => Math.min(INK_BLOCK_MAX, x + INK_BLOCK_GROW));
+  };
+  const onErase = ids => change((strokes || []).filter(x => !ids.includes(x.id)));
+  const doUndo = () => { if (!undo.current.length) return; dirty.current = true; setStrokes(undo.current.pop()); };
+  /* draft: hand every change straight up */
+  const firstDraft = useRef(true);
+  useEffect(() => {
+    if (!draft || !strokes) return;
+    if (firstDraft.current) { firstDraft.current = false; return; }
+    onChange({ strokes, h, template });
+  }, [strokes, h, template]);
+  const done = async () => {
+    if (draft) { setEditing(false); return; }
+    if (!dirty.current && h === ink.h && template === ink.template) { setEditing(false); return; }
+    setSaving(true);
+    const stored = await storeInkStrokes(strokes || [], ink.key);
+    setSaving(false);
+    dirty.current = false; undo.current = [];
+    onChange({ ...stored, h, template, updated:Date.now() });
+    setEditing(false);
+  };
+  /* leaving the note mid-edit still saves what was written */
+  const latest = useRef(null);
+  latest.current = { strokes, h, template, ink, onChange, editing };
+  useEffect(() => () => {
+    const L = latest.current;
+    if (!draft && L?.editing && dirty.current) storeInkStrokes(L.strokes || [], L.ink.key).then(stored => L.onChange({ ...stored, h:L.h, template:L.template, updated:Date.now() }));
+  }, []);
+
+  const empty = strokes && !strokes.length;
+  return (
+    <div className={`ink-block${editing ? ' editing' : ''}`} data-ink={ink.id}>
+      {editing && (
+        <div className="ink-block-bar" role="toolbar" aria-label="Handwriting tools">
+          {[['pen', 'Pen'], ['hl', 'Highlighter'], ['eraser', 'Eraser']].map(([id, label]) => (
+            <button key={id} type="button" className={`ink-tool${tool === id ? ' on' : ''}`} aria-pressed={tool === id} onClick={() => setTool(id)}>{label}</button>
+          ))}
+          <span className="ink-sep"/>
+          {(tool === 'hl' ? INK_HL : INK_COLORS).map(c => (
+            <button key={c} type="button" className={`ink-swatch${color === c ? ' on' : ''}`} style={{ background:c }} aria-label={`Colour ${c}`} aria-pressed={color === c} onClick={() => setColor(c)}/>
+          ))}
+          {INK_SIZES.map(sz => (
+            <button key={sz} type="button" className={`ink-size${size === sz ? ' on' : ''}`} aria-label={`Size ${sz}`} aria-pressed={size === sz} onClick={() => setSize(sz)}><span style={{ width:sz + 3, height:sz + 3 }}/></button>
+          ))}
+          <span className="ink-sep"/>
+          <button type="button" className="ink-tool" onClick={doUndo} disabled={!undo.current.length}>Undo</button>
+          <select className="ink-select" value={template} onChange={e => setTemplate(e.target.value)} aria-label="Paper">
+            {INK_BLOCK_TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+          <button type="button" className="ink-tool" onClick={() => setH(x => Math.min(INK_BLOCK_MAX, x + INK_BLOCK_GROW))}>+ Space</button>
+          <label className="ink-check" title="On: only the Apple Pencil (or a mouse) writes, so your hand can rest on the screen and fingers scroll">
+            <input type="checkbox" checked={pencilOnly} onChange={e => setPencilOnly(e.target.checked)}/> Pencil only
+          </label>
+          <span style={{ flex:1 }}/>
+          <button type="button" className="btn-primary ink-done" onClick={done} disabled={saving}>{saving ? 'Saving…' : 'Done'}</button>
+        </div>
+      )}
+      <div className="ink-block-paper" onDoubleClick={() => { if (!editing && !readOnly) setEditing(true); }}>
+        {err ? <div className="ink-block-msg">Handwriting unavailable — check your connection</div>
+          : !strokes ? <div className="ink-block-msg">Loading handwriting…</div>
+          : <InkPage page={{ id:ink.id, strokes }} template={template} tool={tool} color={color} inert={!editing}
+              size={size} pencilOnly={pencilOnly} ph={h} onAdd={onAdd} onErase={onErase} onJump={() => {}}/>}
+        {!editing && empty && !readOnly && <button type="button" className="ink-block-empty" onClick={() => setEditing(true)}>Tap to write with your Pencil</button>}
+      </div>
+      {!editing && !readOnly && (
+        <div className="ink-block-actions">
+          <button type="button" className="ink-tool" onClick={() => setEditing(true)}>✎ Write</button>
+          <button type="button" className="ink-tool danger" onClick={onRemove}>Remove handwriting</button>
+        </div>
+      )}
+      {(!readOnly || (ink.text || '').trim()) && (
+        <textarea className="ink-block-text" rows={Math.max(1, (ink.text || '').split('\n').length)} value={ink.text || ''} readOnly={readOnly}
+          onChange={e => onChange({ text:e.target.value })} aria-label="Typed version of this handwriting"
+          placeholder="Typed version (optional) — write here with the Pencil and Scribble turns it into text, or type. It's searchable."/>
+      )}
     </div>
   );
 }
