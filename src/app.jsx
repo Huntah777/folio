@@ -1368,12 +1368,13 @@ const Ic = {
 /* `mermaid` is a real fenced language here — a ```mermaid block renders as a
    diagram instead of highlighted source (see MermaidBlock). Keeping it in the
    same list means the language dropdown can convert a block either way. */
-const LANGS = ['plaintext','javascript','typescript','python','rust','go','csharp','bash','powershell','sql','json','css','jsx','mermaid'];
-const safeLang = lang => (LANGS.includes(lang) ? lang : 'plaintext');
+const LANGS = ['plaintext','javascript','typescript','python','rust','go','csharp','bash','powershell','sql','json','yaml','css','jsx','mermaid'];
+const LANG_ALIASES = { yml:'yaml', js:'javascript', ts:'typescript', py:'python', sh:'bash', shell:'bash', ps1:'powershell', cs:'csharp' };
+const safeLang = lang => { const l = LANG_ALIASES[lang] || lang; return LANGS.includes(l) ? l : 'plaintext'; };
 const LANG_COLORS = {
   plaintext:'#6e7681', javascript:'#f1e05a', typescript:'#3178c6', python:'#3572A5',
   rust:'#dea584', go:'#00ADD8', csharp:'#178600', bash:'#89e051', powershell:'#5391FE',
-  sql:'#e38c00', json:'#cbcb41', css:'#563d7c', jsx:'#61dafb', mermaid:'#ff6f61',
+  sql:'#e38c00', json:'#cbcb41', yaml:'#cb171e', css:'#563d7c', jsx:'#61dafb', mermaid:'#ff6f61',
 };
 /* Hue only — the lightness a tag needs depends on what it sits on, so it's
    applied per theme below rather than baked into a hex here. A pastel that
@@ -1810,9 +1811,9 @@ function CodeBlock({ value='', lang='javascript', onChange, onLangChange, bare=f
       {!bare && (
       <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
         <span style={{width:8,height:8,borderRadius:99,background:langColor,flexShrink:0}}/>
-        <select value={lang} onChange={e=>onLangChange(e.target.value)}
+        <select value={safeLang(lang)} onChange={e=>onLangChange(e.target.value)}
           style={{background:'var(--bg-surface)',border:`1px solid ${langColor}55`,borderRadius:6,color:langColor,fontSize:11,padding:'3px 8px',fontFamily:'Manrope,sans-serif',cursor:'pointer'}}>
-          {LANGS.map(l=><option key={l} value={l} style={{color:LANG_COLORS[l],background:'var(--bg-surface)'}}>{l}</option>)}
+          {LANGS.map(l=><option key={l} value={l}>{l}</option>)}
         </select>
         <button onClick={()=>navigator.clipboard.writeText(value)} style={{background:'none',border:'none',color:'var(--text-secondary)',cursor:'pointer',display:'flex',alignItems:'center',gap:3,fontSize:11}}>
           <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -1908,7 +1909,7 @@ function MermaidBlock({ value, onChange, onLangChange }) {
         <span style={{width:8,height:8,borderRadius:99,background:LANG_COLORS.mermaid,flexShrink:0}}/>
         <select value="mermaid" onChange={e=>onLangChange(e.target.value)}
           style={{background:'var(--bg-surface)',border:`1px solid ${LANG_COLORS.mermaid}55`,borderRadius:6,color:LANG_COLORS.mermaid,fontSize:11,padding:'3px 8px',fontFamily:'Manrope,sans-serif',cursor:'pointer'}}>
-          {LANGS.map(l=><option key={l} value={l} style={{color:LANG_COLORS[l],background:'var(--bg-surface)'}}>{l}</option>)}
+          {LANGS.map(l=><option key={l} value={l}>{l}</option>)}
         </select>
         <button onClick={()=>setEditing(v=>!v)} style={{...btn,color:editing?'var(--accent)':'var(--text-secondary)'}}>
           <span style={{width:12,height:12,display:'flex'}}>{Ic.code}</span>{editing ? 'hide source' : 'edit'}
