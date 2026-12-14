@@ -92,7 +92,7 @@ await page.click(`${modal} button:has-text("Make note")`);
 await page.waitForTimeout(300);
 s = await st();
 const wk = s.notes.find(x => /^Work week/.test(x.title));
-check('a week note has a section per logged day, oldest first', !!wk && (wk.body.match(/^## /gm) || []).length === 2 && wk.body.indexOf('AWS DB patch') < wk.body.indexOf('infra access'), wk && wk.body.slice(0, 300));
+check('a week note has a section per logged day, oldest first', !!wk && (wk.body.match(/^## /gm) || []).length === 2 && (other < today ? wk.body.indexOf('AWS DB patch') < wk.body.indexOf('infra access') : wk.body.indexOf('infra access') < wk.body.indexOf('AWS DB patch'))   /* on a Monday the other day is later in the week */, wk && wk.body.slice(0, 300));
 check('both days link to it', s.worklog.filter(e => (e.noteIds || []).includes(wk?.id)).length === 2);
 const od = s.worklog.find(e => e.date === other);
 check('both days are cleared', od.done.length === 0 && od.happened === '' && s.worklog.find(e => e.date === today).blockers === '');
