@@ -12924,9 +12924,21 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
   const colorHex = id => COURSE_HEX[id] || COURSE_HEX.purple;
 
+  /* ── Paths: a course that holds courses ──
+     A big "path" (several courses sold as one) is a course with kind 'path';
+     each course in it is a full course of its own (modules, lessons, cards,
+     files, study time) with pathId pointing at the path. One level deep. The
+     path's card on the hub adds up everything inside it. */
+  const childrenOf = id => courses.filter(c => c.pathId === id && c.id !== id)
+    .sort((a, b) => (a.pathOrder ?? 1e9) - (b.pathOrder ?? 1e9) || (a.created || 0) - (b.created || 0));
+  const parentOf = c => c?.pathId ? courses.find(p => p.id === c.pathId && p.id !== c.id) || null : null;
+  const isPath = c => !!c && !c.pathId && (c.kind === 'path' || courses.some(x => x.pathId === c.id));
+  const ownLessons  = c => (c.modules || []).flatMap(m => m.lessons || []);
+  const treeLessons = c => [...ownLessons(c), ...(isPath(c) ? childrenOf(c.id).flatMap(ownLessons) : [])];
   const courseProgress = c => {
-    const lessons = (c.modules || []).flatMap(m => m.lessons || []);
+    const lessons = treeLessons(c);
     if (!lessons.length) {
+      if (isPath(c)) { const kids = childrenOf(c.id); return kids.length ? Math.round(kids.filter(k => k.status === 'completed').length / kids.length * 100) : 0; }
       const mods = c.modules || [];
       return mods.length ? Math.round(mods.filter(m => m.completed).length / mods.length * 100) : 0;
     }
@@ -12938,8 +12950,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     return Math.ceil((new Date(endDate) - new Date()) / 86400000);
   };
 
-  const totalLessons = c => (c.modules || []).flatMap(m => m.lessons || []).length;
-  const doneLessons  = c => (c.modules || []).flatMap(m => m.lessons || []).filter(l => l.done).length;
+  const totalLessons = c => treeLessons(c).length;
+  const doneLessons  = c => treeLessons(c).filter(l => l.done).length;
+  const treeIds = c => [c.id, ...(isPath(c) ? childrenOf(c.id).map(k => k.id) : [])];
 
   const updateCourse = (id, patch) =>
     update('courses', prev => (prev || []).map(c => c.id === id ? { ...c, ...patch, updated: Date.now() } : c));
@@ -12949,9 +12962,10 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const formUploads  = useRef([]);
   const formRemovals = useRef([]);
   const resetFormFiles = () => { formUploads.current = []; formRemovals.current = []; };
-  const openAdd = () => {
+  const openAdd = (inPath = null) => {
     resetFormFiles();
-    setForm({ emoji:'📚', title:'', description:'', instructor:'', platform:'', url:'', startDate:'', endDate:'', status:'active', color:nextCourseColor(courses) });
+    setForm({ emoji:'📚', title:'', description:'', instructor:'', platform:inPath?.platform || '', url:'', startDate:'', endDate:'', status:'active',
+      color:inPath ? inPath.color : nextCourseColor(courses), ...(inPath ? { pathId:inPath.id, pathOrder:childrenOf(inPath.id).length } : {}) });
     setEditingId(null); setShowForm(true);
   };
   const openEdit = c => { resetFormFiles(); setForm({ ...c }); setEditingId(c.id); setShowForm(true); };
@@ -12973,8 +12987,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     } else {
       const c = { ...form, ...timing, id: uid(), title: form.title.trim(), modules: [], assignments: [], notes: '', created: Date.now(), updated: Date.now() };
       update('courses', prev => [c, ...(prev || [])]);
-      /* straight into the new course, ready to add its modules (then lessons in each) */
-      startWithModules.current = true;
+      /* straight into the new course, ready to add its modules (then lessons in
+         each) — a new path opens on adding its courses instead */
+      startWithModules.current = c.kind !== 'path';
       setSelectedId(c.id); setModuleInput('');
     }
     formRemovals.current.forEach(k => Files.remove(k));
@@ -12983,8 +12998,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   };
 
   const deleteCourse = id => {
-    if (!confirm('Delete this course and all its data?')) return;
-    update('courses', prev => (prev || []).filter(c => c.id !== id));
+    const kids = courses.filter(c => c.pathId === id).length;
+    if (!confirm(kids ? `Delete this path? Its ${kids} course${kids !== 1 ? 's' : ''} stay — they move back out to your courses.` : 'Delete this course and all its data?')) return;
+    update('courses', prev => (prev || []).filter(c => c.id !== id).map(c => c.pathId === id ? { ...c, pathId:null, updated:Date.now() } : c));
     update('coursesDeleted', prev => [...(prev || []), { id, deletedAt: Date.now() }]);
     for (const f of courses.find(c => c.id === id)?.files || []) Files.remove(f.key);
     const cardIds = flashcards.filter(c => c.courseId === id).map(c => c.id);
@@ -13149,7 +13165,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) closeForm(); }}>
       <div className="modal fadeUp" style={{ width:460, maxWidth:'95vw', maxHeight:'90vh', overflowY:'auto' }}>
         <div style={{ padding:'18px 22px', borderBottom:'1px solid var(--border)', display:'flex', justifyContent:'space-between', alignItems:'center', position:'sticky', top:0, background:'var(--modal-bg)', zIndex:1 }}>
-          <div style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600 }}>{editingId ? 'Edit Course' : 'New Course'}</div>
+          <div style={{ fontFamily:'Fraunces,serif', fontSize:16, fontWeight:600 }}>
+            {editingId ? (form.kind === 'path' ? 'Edit path' : 'Edit Course') : form.pathId ? `New course in “${courses.find(c => c.id === form.pathId)?.title || 'path'}”` : form.kind === 'path' ? 'New path' : 'New Course'}
+          </div>
           <button onClick={closeForm} style={{ background:'none', border:'none', color:'var(--text-secondary)', cursor:'pointer', fontSize:20, lineHeight:1 }}>×</button>
         </div>
         <div style={{ padding:'18px 22px', display:'flex', flexDirection:'column', gap:12 }}>
@@ -13179,6 +13197,17 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             </div>
           </div>
           <div>
+            {!form.pathId && (
+              <div style={{ marginBottom:12 }}>
+                <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:6 }}>Type</div>
+                <div className="course-timing" role="radiogroup" aria-label="Type">
+                  <button type="button" role="radio" aria-checked={form.kind !== 'path'} className={`cafe-chip${form.kind !== 'path' ? ' sel' : ''}`}
+                    onClick={() => setForm(f => ({ ...f, kind:'course' }))} disabled={!!editingId && courses.some(c => c.pathId === editingId)}>Course</button>
+                  <button type="button" role="radio" aria-checked={form.kind === 'path'} className={`cafe-chip${form.kind === 'path' ? ' sel' : ''}`}
+                    onClick={() => setForm(f => ({ ...f, kind:'path' }))}>Path — several courses in one</button>
+                </div>
+              </div>
+            )}
             <div style={{ fontSize:10.5, color:'var(--text-secondary)', marginBottom:6 }}>Timing</div>
             <div className="course-timing" role="radiogroup" aria-label="Timing">
               <button type="button" role="radio" aria-checked={form.timing !== 'flex'} className={`cafe-chip${form.timing !== 'flex' ? ' sel' : ''}`}
@@ -13298,10 +13327,10 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       <div className="cafe-sheet" style={{ padding:isMobile ? '18px 16px' : '26px 30px' }}>
         {/* Back row */}
         <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:isMobile?16:24 }}>
-          <button onClick={() => setSelectedId(null)}
-            style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-secondary)', cursor:'pointer', padding:'5px 12px', fontSize:12, display:'flex', alignItems:'center', gap:5, fontFamily:'Manrope,sans-serif' }}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width:12, height:12 }}><polyline points="15 18 9 12 15 6"/></svg>
-            Courses
+          <button onClick={() => setSelectedId(parentOf(selected)?.id || null)}
+            style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-secondary)', cursor:'pointer', padding:'5px 12px', fontSize:12, display:'flex', alignItems:'center', gap:5, fontFamily:'Manrope,sans-serif', maxWidth:'60%', minWidth:0 }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width:12, height:12, flexShrink:0 }}><polyline points="15 18 9 12 15 6"/></svg>
+            <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{parentOf(selected) ? parentOf(selected).title : 'Courses'}</span>
           </button>
           <div style={{ flex:1 }}/>
           <button onClick={() => openEdit(selected)}
@@ -13338,7 +13367,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 : days<0  ? <span style={{ color:'var(--danger)',   fontWeight:600 }}>{Math.abs(days)}d overdue</span>
                 : days===0? <span style={{ color:'var(--warning)',  fontWeight:600 }}>Today!</span>
                 :           <span style={{ color:days<7?'var(--warning)':'var(--text-primary)', fontWeight:600 }}>{days}d</span> },
-            { label:'Studied',      val:courseStudySecs(selected.id) > 0 ? fmtStudy(courseStudySecs(selected.id)) : '—' },
+            (() => { const t = treeIds(selected).reduce((s2, id) => s2 + courseStudySecs(id), 0); return { label:'Studied', val:t > 0 ? fmtStudy(t) : '—' }; })(),
           ].map(({ label, val }) => (
             <div key={label} className="card" style={{ padding:'12px 16px' }}>
               <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.07em', color:'var(--text-secondary)', textTransform:'uppercase', marginBottom:5 }}>{label}</div>
@@ -13369,6 +13398,57 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             <div style={{ height:'100%', width:`${pct}%`, background:`linear-gradient(90deg,${accent}99,${accent})`, borderRadius:99, transition:'width .4s var(--ease)' }}/>
           </div>
         </div>
+
+        {isPath(selected) && (() => {
+          const kids = childrenOf(selected.id);
+          const movable = courses.filter(c => c.id !== selected.id && !c.pathId && !isPath(c));
+          const reorder = (id, dir) => {
+            const ids = kids.map(k => k.id), i = ids.indexOf(id), j = i + dir;
+            if (j < 0 || j >= ids.length) return;
+            [ids[i], ids[j]] = [ids[j], ids[i]];
+            update('courses', prev => (prev || []).map(c => ids.includes(c.id) ? { ...c, pathOrder:ids.indexOf(c.id), updated:Date.now() } : c));
+          };
+          const doneKids = kids.filter(k => k.status === 'completed' || (totalLessons(k) > 0 && doneLessons(k) === totalLessons(k))).length;
+          return (
+            <div className="card path-courses" aria-label="Courses in this path">
+              <div className="path-head">
+                <div style={{ flex:1, fontSize:11, fontWeight:700, letterSpacing:'.08em', color:'var(--accent)', textTransform:'uppercase' }}>
+                  Courses in this path{kids.length ? ` · ${doneKids}/${kids.length} done` : ''}
+                </div>
+                <button type="button" className="btn-primary" style={{ fontSize:12, padding:'6px 12px' }} onClick={() => openAdd(selected)}>+ Add course</button>
+              </div>
+              {kids.length === 0 && <div className="path-empty">No courses yet — add each course in this path, then modules and lessons inside each.</div>}
+              <ol className="path-list">
+                {kids.map((k, i) => {
+                  const pct = courseProgress(k), tl = totalLessons(k), d = daysLeft(courseDueKey(k)), st = courseStamp(k, d);
+                  return (
+                    <li key={k.id} className="path-row">
+                      <span className="path-n" style={{ background:colorHex(k.color) }}>{i + 1}</span>
+                      <button type="button" className="path-main" onClick={() => setSelectedId(k.id)}>
+                        <span className="path-title">{k.title}</span>
+                        <span className="path-bar"><i style={{ width:`${pct}%`, background:colorHex(k.color) }}/></span>
+                        <span className="path-meta">{k.status === 'completed' ? 'Finished' : `${pct}%`}{tl ? ` · ${doneLessons(k)}/${tl} lessons` : (k.modules || []).length ? ` · ${(k.modules || []).length} modules` : ' · no modules yet'}{st && k.status !== 'completed' ? ` · ${st.text}` : ''}</span>
+                      </button>
+                      <span className="path-ctl">
+                        <button type="button" aria-label={`Move ${k.title} earlier`} disabled={i === 0} onClick={() => reorder(k.id, -1)}>↑</button>
+                        <button type="button" aria-label={`Move ${k.title} later`} disabled={i === kids.length - 1} onClick={() => reorder(k.id, 1)}>↓</button>
+                        <button type="button" aria-label={`Take ${k.title} out of this path`} title="Take out of this path (the course stays)"
+                          onClick={() => updateCourse(k.id, { pathId:null, pathOrder:null })}>×</button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+              {movable.length > 0 && (
+                <select className="path-move" value="" aria-label="Move an existing course into this path"
+                  onChange={e => { const id = e.target.value; if (id) updateCourse(id, { pathId:selected.id, pathOrder:kids.length }); }}>
+                  <option value="">Move an existing course into this path…</option>
+                  {movable.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                </select>
+              )}
+            </div>
+          );
+        })()}
 
         {timerJsx(true, selected.id)}
 
@@ -13576,10 +13656,12 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                   )}
 
                   {mods.length===0 && !addingModule && (
-                    <div className="course-empty-mods">
-                      <div>No modules yet — break the course into modules, then add lessons to each.</div>
-                      <button type="button" className="btn-primary" onClick={() => { setAddingModule(true); setModuleInput(''); }}>+ Add modules</button>
-                    </div>
+                    isPath(selected)
+                      ? <div className="course-empty-mods"><div>Modules and lessons live inside each course in the path, above. Use “+ Module” only for anything that belongs to the path as a whole.</div></div>
+                      : <div className="course-empty-mods">
+                          <div>No modules yet — break the course into modules, then add lessons to each.</div>
+                          <button type="button" className="btn-primary" onClick={() => { setAddingModule(true); setModuleInput(''); }}>+ Add modules</button>
+                        </div>
                   )}
                   {q && !mods.some(m => m.title.toLowerCase().includes(q) || (m.lessons || []).some(l => l.title.toLowerCase().includes(q) || (l.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, ''))))) && (
                     <div style={{ color:'var(--text-muted)', fontSize:13, padding:'8px 0' }}>No lessons match “{lessonQuery}”.</div>
@@ -13819,6 +13901,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
      (reschedule), then paused; days left decides within each group. */
   const courseRank = c => (c.status || 'active') === 'paused' ? 3
     : ({ underway:0, upcoming:1, overdue:2 })[coursePhase(c)] ?? 0;
+  /* courses inside a path are shown in the path, not on their own */
+  const topLevel = c => !parentOf(c);
   const active = courses
     .filter(c => c.status !== 'completed')
     .sort((a, b) => {
@@ -13830,14 +13914,14 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
       if (db === null) return -1;
       return da - db;
     });
-  const completed = courses.filter(c => c.status === 'completed');
+  const completed = courses.filter(c => c.status === 'completed' && topLevel(c));
 
   const today       = todayKey();
   const weekAhead   = (() => { const d = new Date(); d.setDate(d.getDate() + 7); return fmtKey(d); })();
   const openAssigns = active.flatMap(c => (c.assignments || []).filter(a => !a.done && a.due).map(a => ({ a, c })));
   const upNext      = [...openAssigns].sort((x, y) => x.a.due.localeCompare(y.a.due)).slice(0, 4);
   const dueSoon     = openAssigns.filter(x => x.a.due <= weekAhead).length;
-  const lessonsDone = courses.reduce((s, c) => s + doneLessons(c), 0);
+  const lessonsDone = courses.reduce((s, c) => s + ownLessons(c).filter(l => l.done).length, 0);
   const showBoard   = cafe.showUpNext && courses.length > 0;
   const revDueNow   = revisionDue(state);
   const hasRevision = revDueNow.courses.length + revDueNow.lessons.length + plannedLessons(state, today).length > 0;
@@ -13845,7 +13929,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 
   /* Courses actually underway live on their own bookshelf, off the desk, in the
      order you set (most important first). New ones join at the end. */
-  const underway = active.filter(c => (c.status || 'active') === 'active' && coursePhase(c) === 'underway');
+  const underway = active.filter(c => topLevel(c) && (c.status || 'active') === 'active' && coursePhase(c) === 'underway');
   const useShelf = underway.length >= 1;
   const shelf = useShelf ? [...underway].sort((a, b) => {
     const ia = Number.isFinite(a.importance) ? a.importance : Infinity, ib = Number.isFinite(b.importance) ? b.importance : Infinity;
@@ -13853,7 +13937,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   }) : [];
   /* The desk (coming up, on hold, needing a reschedule) goes purely by days
      left, fewest first — no dates last, then by start date and name. */
-  const desk = (useShelf ? active.filter(c => !underway.includes(c)) : active).slice().sort((a, b) => {
+  const desk = active.filter(c => topLevel(c) && !underway.includes(c)).sort((a, b) => {
     const da = daysLeft(courseDueKey(a)), db = daysLeft(courseDueKey(b));
     if (da !== db) return da === null ? 1 : db === null ? -1 : da - db;
     return (a.startDate || '9999').localeCompare(b.startDate || '9999') || (a.title || '').localeCompare(b.title || '');
@@ -13879,7 +13963,8 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     setShelfOrder(ids);
   };
   const focusLine = c => {
-    const total = courseStudySecs(c.id), week = courseWeekSecsOf(state, pom, c.id);
+    const ids = treeIds(c);
+    const total = ids.reduce((s, id) => s + courseStudySecs(id), 0), week = ids.reduce((s, id) => s + courseWeekSecsOf(state, pom, id), 0);
     return (
       <div className="course-focus" title="Focus time from Study timer sessions">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9.5 2.5h5"/></svg>
@@ -13956,7 +14041,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
         </div>
         {focusLine(c)}
         {(() => {
-          const cc = cardsFor(c.id); const due = cc.filter(x => isCardDue(x)).length;
+          const cc = treeIds(c).flatMap(id => cardsFor(id)); const due = cc.filter(x => isCardDue(x)).length;
           return cc.length > 0 && (
             <div style={{ marginTop:4, fontSize:11.5, color:due ? 'var(--warning)' : 'var(--text-secondary)' }}>
               {due ? <><b style={{ fontWeight:700 }}>{due}</b> card{due !== 1 ? 's' : ''} due</> : `${cc.length} cards · all caught up`}
@@ -13972,7 +14057,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     const days = daysLeft(courseDueKey(c));
     const acc  = colorHex(c.color);
     const tl   = totalLessons(c);
-    const due  = cardsFor(c.id).filter(x => isCardDue(x)).length;
+    const due  = treeIds(c).flatMap(id => cardsFor(id)).filter(x => isCardDue(x)).length;
     const stamp = courseStamp(c, days);
     return (
       <div key={c.id} data-book={c.id} className="card cafe-course cafe-book" role="listitem" draggable={!isMobile}
