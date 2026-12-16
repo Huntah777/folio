@@ -4165,6 +4165,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const [selectedTaskIds, setSelectedTaskIds] = useState(new Set());
   const [ctxMenu, setCtxMenu] = useState(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [peek, setPeek] = useState(null);   /* an archived task opened to read */
   /* Done can run to dozens by Sunday: the latest few, grouped by day, the rest
      a tap away; the whole section can be folded (remembered on this device). */
   const [doneOpen, setDoneOpenRaw] = useState(() => { try { return localStorage.getItem(DONE_OPEN_KEY) !== '0'; } catch { return true; } });
@@ -4213,6 +4214,22 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   };
   /* the archive folder a task lands in (week of its creation date) */
   const archiveKeyOf = t => fmtKey(getMondayOfWeek(archiveTsOf(t)));
+  /* Another page (the Work log) asked to show a task: open its card — in Done
+     or the Archive if that's where it is — and scroll to it. */
+  useEffect(() => {
+    const id = state.ui.taskFocus; if (!id) return;
+    const t = state.tasks.find(x => x.id === id);
+    update('ui', { ...state.ui, taskFocus:null });
+    if (!t) return;
+    setExpanded(prev => ({ ...prev, [id]:true }));
+    if (t.archived) {
+      setArchiveOpen(true);
+      const k = archiveKeyOf(t), [y, m] = k.split('-').map(Number);
+      setArchFolders(prev => ({ ...prev, [`y:${y}`]:true, [`q:${y}-${Math.floor((m - 1) / 3) + 1}`]:true, [`m:${y}-${m}`]:true, [k]:true }));
+      setPeek(id);   /* archived rows are compact: open it to read */
+    } else if (t.done) { setDoneOpen(true); setDoneAll(true); }
+    setTimeout(() => { const el = document.querySelector(`[data-task="${CSS.escape(id)}"]`); if (el) { el.scrollIntoView({ block:'center', behavior:'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } }, 120);
+  }, [state.ui.taskFocus]);
   const announceArchived = list => {
     if (!list.length) return;
     setArchiveOpen(true);
@@ -4363,7 +4380,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   /* One task card. A plain function (not a component) so inputs inside it keep focus across renders;
      shared by the list and the columns layout. */
   const taskCard = t => (
-            <div key={t.id} className={`card cafe-taskcard${selectedTaskIds.has(t.id)?' sel':''}${t.done?' done':''}`}
+            <div key={t.id} data-task={t.id} className={`card cafe-taskcard${selectedTaskIds.has(t.id)?' sel':''}${t.done?' done':''}`}
               style={{marginBottom:8,'--spine':t.blocked&&!t.done?'var(--warning)':PRIO_SPINE[t.priority||'none']}}
               onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
               {editing&&editing.id===t.id ? (
@@ -4810,12 +4827,15 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                           {items.map(t=>(
                             <div key={t.id} style={{marginBottom:5}}
                               onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:t.id});}}>
-                              <div className="card cafe-taskcard archive-row" style={{'--spine':'var(--border-strong)'}}>
-                                <span className="archive-row-title">{t.title || '(untitled)'}</span>
+                              <div className="card cafe-taskcard archive-row" data-task={t.id} style={{'--spine':'var(--border-strong)'}}>
+                                <button type="button" className="archive-row-title archive-row-open" onClick={()=>setPeek(t.id)} title="See its notes, subtasks and focus time">{t.title || '(untitled)'}</button>
                                 <span className="archive-row-meta">
                                   <TagChips tags={t.tags||[]} max={2} size={10}/>
                                   {t.due&&<span style={{fontSize:11,color:'var(--text-secondary)',whiteSpace:'nowrap'}}>{friendlyDate(t.due)}</span>}
                                 </span>
+                                <button onClick={()=>setPeek(t.id)} className="icon-btn" title="View notes and subtasks" aria-label={`View ${t.title}`} style={{color:'var(--text-secondary)'}}>
+                                  <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                </button>
                                 <button onClick={()=>unarchiveTask(t.id)} className="icon-btn" title="Restore from archive" style={{color:'var(--text-secondary)'}}>
                                   <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3"/></svg>
                                 </button>
@@ -4874,6 +4894,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       )}
 
       {/* right-click context menu */}
+      {peek && <TaskPeek task={state.tasks.find(t => t.id === peek)} onClose={() => setPeek(null)}/>}
       {ctxMenu&&(
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={()=>setCtxMenu(null)} items={[
           ...(state.tasks.find(t=>t.id===ctxMenu.id)?.archived ? [] : [   /* archived tasks can't be selected: the selection would be invisible */
@@ -7308,6 +7329,59 @@ function WhoInput({ value, onChange, state, label, placeholder }) {
   );
 }
 
+/* A task at a glance — opened from the Work log's Done list: when it was done,
+   the focus it took, its notes (debriefs included) and subtasks. */
+function TaskPeek({ task, onClose, onOpen }) {
+  useEffect(() => { const k = e => { if (e.key === 'Escape') onClose(); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [onClose]);
+  if (!task) return null;
+  const subs = task.subtasks || [], subsDone = subs.filter(x => x.done).length;
+  const focus = task.focusAtDone ?? task.timeSpent ?? 0;
+  const when = task.completedAt ? new Date(task.completedAt).toLocaleString('en-GB', { weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : null;
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp task-peek" role="dialog" aria-label={`Task: ${task.title}`}>
+        <div className="wn-head">
+          <div style={{ flex:1, minWidth:0 }}>
+            <div className="task-peek-title">{task.done ? '✓ ' : ''}{task.title}</div>
+            <div className="task-peek-meta">
+              {task.done ? (when ? `Done ${when}` : 'Done') : 'Not done yet'}
+              {task.archived ? ' · in the Archive' : ''}
+              {focus > 0 ? ` · ${fmtStudy(focus)} focus` : ''}
+              {task.pomDone ? ` · ${task.pomDone} session${task.pomDone !== 1 ? 's' : ''}` : ''}
+              {task.priority && task.priority !== 'none' ? ` · ${task.priority} priority` : ''}
+            </div>
+            {(task.tags || []).length > 0 && (
+              <div style={{ display:'flex', gap:4, flexWrap:'wrap', marginTop:6 }}>
+                {task.tags.map(t => <span key={t} className="tag" style={{ background:`${tagColor(t)}18`, color:tagColor(t) }}>{t}</span>)}
+              </div>
+            )}
+          </div>
+          <button type="button" className="wn-close" aria-label="Close" onClick={onClose}>×</button>
+        </div>
+        <div className="wn-body scrollbar">
+          {subs.length > 0 && (
+            <>
+              <div className="wn-label">Subtasks · {subsDone}/{subs.length}</div>
+              <ul className="task-peek-subs">
+                {subs.map(x => <li key={x.id} className={x.done ? 'done' : undefined}><span aria-hidden="true">{x.done ? '☑︎' : '☐'}</span>{x.title}</li>)}
+              </ul>
+            </>
+          )}
+          <div className="wn-label">Notes</div>
+          {(task.taskNotes || '').trim()
+            ? <div className="task-peek-notes"><MarkdownView content={task.taskNotes}/></div>
+            : <div style={{ fontSize:13, color:'var(--text-muted)' }}>No notes on this task.</div>}
+        </div>
+        <div className="wn-foot">
+          <span style={{ flex:1 }}/>
+          <button type="button" className="cafe-icon-btn" onClick={onClose}>Close</button>
+          {onOpen && <button type="button" className="btn-primary" onClick={onOpen}>Open in Tasks</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function WorkLogView({ state, update, isMobile }) {
   const entries = state.worklog || [];
   const today = todayKey();
@@ -7317,6 +7391,7 @@ function WorkLogView({ state, update, isMobile }) {
   const [who, setWho]       = useState('');
   const [said, setSaid]     = useState('');
   const [noteFor, setNoteFor] = useState(null);
+  const [peekTask, setPeekTask] = useState(null);   /* a ticked-off task opened from Done */
   const entry = entries.find(e => e.date === date) || null;
   const madeNotes = (entry?.noteIds || []).map(id => (state.notes || []).find(n => n.id === id)).filter(Boolean);
   const allTags = [...new Set([...(state.tags || []), ...entries.flatMap(e => e.tags || [])])];
@@ -7430,7 +7505,13 @@ function WorkLogView({ state, update, isMobile }) {
                 <span>{pullable.slice(0, 3).map(t => t.title).join(' · ')}{pullable.length > 3 ? ' …' : ''}</span>
               </button>
             )}
-            <WorkList items={entry?.done} onChange={set('done')} placeholder="Something you did — or paste a list"/>
+            <WorkList items={entry?.done} onChange={set('done')} placeholder="Something you did — or paste a list"
+              renderExtra={it => it.taskId && (state.tasks || []).some(t => t.id === it.taskId) && (
+                <button type="button" className="fc-mini work-open-task" onClick={() => setPeekTask(it.taskId)} aria-label={`Open the task “${it.text}”`} title="See the task — notes, subtasks, focus time">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                  Task
+                </button>
+              )}/>
           </>)}
 
           {section('What happened', null,
@@ -7482,6 +7563,8 @@ function WorkLogView({ state, update, isMobile }) {
           {section('Tags', null, <JournalEntryTags tags={entry?.tags || []} onChange={set('tags')} allTags={allTags}/>)}
         </div>
         {noteFor && <WorkNoteModal state={state} update={update} date={noteFor} onClose={() => setNoteFor(null)}/>}
+        {peekTask && <TaskPeek task={(state.tasks || []).find(t => t.id === peekTask)} onClose={() => setPeekTask(null)}
+          onOpen={() => { setPeekTask(null); update('ui', { ...state.ui, view:'tasks', taskFocus:peekTask }); }}/>}
 
         <ShelfLabel action={past.length ? <span style={{ fontSize:11, opacity:.75 }}>{past.length} day{past.length !== 1 ? 's' : ''}</span> : null}>Earlier days</ShelfLabel>
         <div className="card" style={{ padding:'12px 14px', marginBottom:14, display:'flex', flexDirection:'column', gap:10 }}>
