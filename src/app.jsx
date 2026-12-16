@@ -4102,6 +4102,7 @@ const doneTsOf = t => validTs(t.completedAt, t.updated);
 const weekEndAfter = ts => { const m = getMondayOfWeek(ts); m.setDate(m.getDate() + 7); return m.getTime(); };
 const autoArchivable = (t, now) => !!t.done && !t.archived
   && !(Number(t.unarchivedAt) >= doneTsOf(t)) && weekEndAfter(doneTsOf(t)) <= now;
+const DONE_OPEN_KEY = 'folio_tasks_done_open', DONE_PEEK = 5;
 const archiveWeekLabel = m => 'Week of ' + m.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 
 /* ── MinutesField ──
@@ -4164,6 +4165,11 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
   const [selectedTaskIds, setSelectedTaskIds] = useState(new Set());
   const [ctxMenu, setCtxMenu] = useState(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  /* Done can run to dozens by Sunday: the latest few, grouped by day, the rest
+     a tap away; the whole section can be folded (remembered on this device). */
+  const [doneOpen, setDoneOpenRaw] = useState(() => { try { return localStorage.getItem(DONE_OPEN_KEY) !== '0'; } catch { return true; } });
+  const setDoneOpen = v => { setDoneOpenRaw(v); try { localStorage.setItem(DONE_OPEN_KEY, v ? '1' : '0'); } catch {} };
+  const [doneAll, setDoneAll] = useState(false);
   /* which archive week-folders are open (key → bool); the newest week starts open.
      Remembered on this device. */
   const [archFolders, setArchFoldersRaw] = useState(() => { try { return JSON.parse(localStorage.getItem('folio_archive_folders') || '{}') || {}; } catch { return {}; } });
@@ -4317,7 +4323,8 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     { label:'Today',    items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due===todayKey()&&taskFilter(t))) },
     { label:'Upcoming', items: byDue(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due>todayKey()&&taskFilter(t))) },
     { label:'No date',  items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&!t.due&&taskFilter(t))) },
-    { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)) },
+    /* most recently completed first (older tasks without a completion time go by their last change) */
+    { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)).sort((a,b)=>(Number(b.completedAt)||Number(b.updated)||0)-(Number(a.completedAt)||Number(a.updated)||0)) },
   ];
   const prioCols = [['high','High'],['medium','Medium'],['low','Low'],['none','No priority']].map(([id,label]) => ({
     id, label,
@@ -4694,8 +4701,32 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
         <div key={g.label} style={{marginBottom:28}}>
           {g.label==='Overdue'
             ? <div className="task-overdue-head"><span>Overdue · {g.items.length}</span></div>
-            : <ShelfLabel action={g.label==='Done' ? <span style={{fontSize:11,opacity:.75}}>Moves to Archive when the week ends</span> : null}>{g.label} · {g.items.length}</ShelfLabel>}
-          {g.items.map(taskCard)}
+            : g.label==='Done'
+            ? <ShelfLabel action={<span className="done-head-act">
+                  <span style={{fontSize:11,opacity:.75}}>Moves to Archive when the week ends</span>
+                  <button type="button" className="cafe-shelf-link" aria-expanded={doneOpen} onClick={()=>setDoneOpen(!doneOpen)}>{doneOpen ? 'Hide' : 'Show'}</button>
+                </span>}>Done · {g.items.length}</ShelfLabel>
+            : <ShelfLabel>{g.label} · {g.items.length}</ShelfLabel>}
+          {g.label!=='Done' ? g.items.map(taskCard) : doneOpen && (() => {
+            const shown = doneAll || tagFilter ? g.items : g.items.slice(0, DONE_PEEK);
+            const dayOf = t => { const ts = Number(t.completedAt) || Number(t.updated) || 0; return ts ? fmtKey(new Date(ts)) : ''; };
+            const label = k => !k ? 'Earlier' : k===todayKey() ? 'Today' : k===fmtKey(new Date(Date.now()-864e5)) ? 'Yesterday'
+              : parseKey(k).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+            let last = null;
+            return <>
+              {shown.map(t => { const k = dayOf(t), head = k !== last; last = k; return (
+                <React.Fragment key={t.id}>
+                  {head && <div className="done-day">{label(k)}</div>}
+                  {taskCard(t)}
+                </React.Fragment>
+              ); })}
+              {!tagFilter && g.items.length > DONE_PEEK && (
+                <button type="button" className="done-more" onClick={()=>setDoneAll(!doneAll)}>
+                  {doneAll ? 'Show fewer' : `Show all ${g.items.length}`}
+                </button>
+              )}
+            </>;
+          })()}
         </div>
       ))}
 
