@@ -1648,94 +1648,44 @@ const PROMPTS_DEEP = [
 
 /* ── CBT journaling templates — a fill-in structure plus a short worked
    example for each, inserted into the composer from the "CBT" picker. ── */
-const CBT_TEMPLATES = [
-  {
-    id:'thought-record', label:'Thought record',
-    blurb:'Catch an upsetting thought, test it, and find a more balanced one.',
-    template:
-`**Situation:** (where, when, who — just the facts)
-**Feelings:** (name them, rate 0–100%)
-**Automatic thought:** (what went through my mind?)
-**Evidence for:**
-**Evidence against:**
-**Balanced thought:**
-**Feelings now:** (re-rate 0–100%)`,
-    example:
-`**Situation:** Sent my manager the report at 4pm. No reply by 6.
-**Feelings:** Anxious 80%, embarrassed 50%
-**Automatic thought:** "She hates it. She thinks I'm not good enough for this job."
-**Evidence for:** She usually replies quickly. I rushed the last section.
-**Evidence against:** She was in back-to-back meetings all afternoon. She praised my last two reports. Silence isn't feedback.
-**Balanced thought:** She probably hasn't read it yet. If the last section needs work, she'll say so and I can fix it.
-**Feelings now:** Anxious 30%, embarrassed 10%`,
-  },
-  {
-    id:'distortions', label:'Thinking traps',
-    blurb:'Spot the cognitive distortion behind a thought and reframe it.',
-    template:
-`**The thought:**
-**Thinking trap(s):** (all-or-nothing · catastrophising · mind-reading · fortune-telling · overgeneralising · "should" statements · labelling · discounting the positive · emotional reasoning · personalising)
-**What I'd tell a friend who thought this:**
-**Reframe:**`,
-    example:
-`**The thought:** "I stumbled over one slide, so the whole presentation was a disaster."
-**Thinking trap(s):** All-or-nothing, discounting the positive
-**What I'd tell a friend who thought this:** One stumble in twenty minutes is normal — people remember the ideas, not the pause.
-**Reframe:** Most of it went well and two people asked follow-up questions. Next time I'll rehearse the opening slide once more.`,
-  },
-  {
-    id:'experiment', label:'Behavioural experiment',
-    blurb:'Test a fearful prediction with a small real-world experiment.',
-    template:
-`**Prediction:** (what I fear will happen — how strongly I believe it, 0–100%)
-**Experiment:** (what I'll do to test it, and when)
-**What actually happened:**
-**What I learned:**
-**Belief in the prediction now:** (0–100%)`,
-    example:
-`**Prediction:** If I speak up in tomorrow's lecture, people will think my question is stupid. (75%)
-**Experiment:** Ask one question in the first 20 minutes.
-**What actually happened:** The lecturer said "good question" and two others nodded. Nobody looked at me afterwards.
-**What I learned:** Other people are mostly focused on themselves. My question helped someone else too.
-**Belief in the prediction now:** 20%`,
-  },
-  {
-    id:'decatastrophise', label:'Decatastrophise',
-    blurb:'Walk a worry through worst, best and most likely outcomes.',
-    template:
-`**What I'm worried about:**
-**Worst case:**
-**How I'd cope if it happened:**
-**Best case:**
-**Most likely:**
-**One step I can take now:**`,
-    example:
-`**What I'm worried about:** Failing my exam on Friday.
-**Worst case:** I fail and have to resit in summer.
-**How I'd cope if it happened:** Use the summer to revise properly; a resit isn't the end of the degree.
-**Best case:** I pass comfortably.
-**Most likely:** I pass, maybe not with the grade I want.
-**One step I can take now:** Do two past-paper questions tonight instead of re-reading notes.`,
-  },
-  {
-    id:'positive-log', label:'Positive data log',
-    blurb:'Collect evidence against a negative belief about yourself.',
-    template:
-`**Belief I'm challenging:** (e.g. "I'm useless")
-**Today's evidence that doesn't fit it:**
-1.
-2.
-3.
-**What this says instead:**`,
-    example:
-`**Belief I'm challenging:** "I always let people down."
-**Today's evidence that doesn't fit it:**
-1. Covered Sam's shift at short notice.
-2. Finished the group-project section a day early.
-3. Called Mum back like I said I would.
-**What this says instead:** I'm someone who keeps most of my commitments, even when I'm tired.`,
-  },
-];
+/* One running entry per day (entry.day): check in at different points of the
+   day — each adds a timestamped section (Morning / Midday / Afternoon /
+   Evening / Night) with Thinking / Doing / Feeling — and End of day adds the
+   day's wrap-up to the same entry. */
+const DAY_PARTS = [[21, 'Night'], [17, 'Evening'], [14, 'Afternoon'], [12, 'Midday'], [5, 'Morning'], [0, 'Night']];
+const dayPart = (d = new Date()) => DAY_PARTS.find(([h]) => d.getHours() >= h)[1];
+const hhmmNow = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+const checkInTemplate = (d = new Date()) => `**${dayPart(d)} · ${hhmmNow(d)}**\nThinking: \nDoing: \nFeeling: `;
+const CHECKIN_RE = /^\*\*(Morning|Midday|Afternoon|Evening|Night) · \d\d:\d\d\*\*/gm;
+
+/* End-of-day journal: today at a glance, filled in from Folio (tasks finished,
+   focus, meetings, work log), then the reflection. Works alongside today's
+   prompt; tags the entry #endofday. */
+function endOfDayTemplate(state, now = new Date()) {
+  const day = fmtKey(now);
+  const done = (state.tasks || []).filter(t => t.done && fmtKey(new Date(t.completedAt || t.updated || 0)) === day);
+  const focus = (state.studyLog || {})[day]?.secs || 0;
+  const meets = (state.meetings || []).filter(m => occursOnDay(m, now)).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const wl = (state.worklog || []).find(e => e.date === day);
+  const glance = [
+    done.length ? `- Done: ${done.length} task${done.length !== 1 ? 's' : ''} — ${done.slice(0, 4).map(t => t.title).join(' · ')}${done.length > 4 ? ` (+${done.length - 4} more)` : ''}` : '',
+    focus ? `- Focus: ${fmtStudy(focus)}` : '',
+    meets.length ? `- Meetings: ${meets.map(m => m.title).join(', ')}` : '',
+    wl && (wl.done || []).length ? `- Work log: ${wl.done.length} thing${wl.done.length !== 1 ? 's' : ''} logged` : '',
+  ].filter(Boolean);
+  return [
+    `**Today at a glance** — ${now.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long' })}`,
+    glance.length ? glance.join('\n') : '- (a quiet day in Folio)',
+    '', '**How did today feel?**', '',
+    '', '**What went well**', '- ',
+    '', '**What was hard**', '- ',
+    '', '**What I learned**', '- ',
+    '', '**Grateful for**', '1. ', '2. ', '3. ',
+    '', '**Tomorrow\'s top 3**', '1. ', '2. ', '3. ',
+    '', '**Letting go of**', '',
+  ].join('\n');
+}
+
 function dayOfYear(date) {
   const start = new Date(date.getFullYear(), 0, 0);
   return Math.floor((date - start) / 86400000);
@@ -7622,16 +7572,29 @@ function JournalView({ state, update, isMobile }) {
   const [composerInk, setComposerInk]     = useState(null);   /* handwriting for the entry being written */
   const [posting, setPosting]             = useState(false);
   const [usePrompt, setUsePrompt]         = useState(false);
-  const [cbtId, setCbtId]                 = useState(null);
-  const [showCbtExample, setShowCbtExample] = useState(false);
-  const cbtTemplate = CBT_TEMPLATES.find(t => t.id === cbtId) || null;
-  /* Drops the template into the composer (after anything already written)
-     and tags the entry #cbt so these are easy to find again later. */
-  const insertCbt = t => {
-    setCbtId(t.id); setShowCbtExample(false);
-    setComposerText(txt => txt.trim() ? `${txt.trimEnd()}\n\n${t.template}` : t.template);
-    setComposerTags(tags => tags.includes('#cbt') ? tags : [...tags, '#cbt']);
+  /* Today's running entry: check-ins and the end-of-day wrap-up go into one
+     entry per day. Each adds its section and opens the entry, cursor ready. */
+  const dayEntry = entries.find(e => e.date === todayKey() && e.day) || null;
+  const [focusEnd, setFocusEnd] = useState(0);
+  const addToToday = (section, tags = []) => {
+    const now = Date.now();
+    if (dayEntry && editingId === dayEntry.id) {   /* already open: add below what's being written */
+      const text = `${editText.trimEnd()}\n\n${section}`, tg = [...new Set([...editTags, ...tags])];
+      setEditText(text); setEditTags(tg);
+      update('journal', prev => (prev || []).map(x => x.id === dayEntry.id ? { ...x, body:text, tags:tg, updated:now } : x));
+    } else {
+      const target = dayEntry
+        ? { ...dayEntry, body:`${(dayEntry.body || '').trimEnd()}\n\n${section}`, tags:[...new Set([...(dayEntry.tags || []), ...tags])], updated:now }
+        : { id:uid(), date:todayKey(), created:now, updated:now, body:section, prompt:null, mood:null, tags:['#day', ...tags], day:true };
+      update('journal', prev => dayEntry ? (prev || []).map(x => x.id === target.id ? target : x) : [target, ...(prev || [])]);
+      setViewDate(todayKey()); setSearch(''); setTagFilter('');
+      startEdit(target);
+    }
+    setFocusEnd(n => n + 1);
   };
+  const checkIn = () => addToToday(checkInTemplate());
+  const insertEndOfDay = () => addToToday(`**End of day · ${hhmmNow()}**\n${endOfDayTemplate(state)}`, ['#endofday']);
+  const checkIns = dayEntry ? ((dayEntry.body || '').match(CHECKIN_RE) || []).length : 0;
   const [editingId, setEditingId]         = useState(null);
   const [editText, setEditText]           = useState('');
   const [editMood, setEditMood]           = useState(null);
@@ -7721,13 +7684,30 @@ function JournalView({ state, update, isMobile }) {
     }
     const entry = { id:uid(), date:todayKey(), created:Date.now(), updated:Date.now(), body:composerText.trim(), prompt:usePrompt?prompt:null, mood:composerMood, tags:composerTags, ...(inks.length ? { inks } : {}) };
     update('journal', prev => [entry, ...(prev || [])]);
-    setComposerText(''); setComposerMood(null); setUsePrompt(false); setCbtId(null); setShowCbtExample(false); setComposerInk(null);
+    setComposerText(''); setComposerMood(null); setUsePrompt(false); setComposerInk(null);
     /* A new entry is always dated today — jump the view back to this week so
        it's actually visible, rather than landing silently in a week you're
        not looking at because you were browsing old entries when you wrote it. */
     setViewDate(todayKey());
   };
   const startEdit = e => { setEditingId(e.id); setEditText(e.body); setEditMood(e.mood); setEditTags(e.tags||[]); };
+  /* after a check-in: the open entry's box, cursor at the end, in view */
+  useEffect(() => {
+    if (!focusEnd) return;
+    const el = document.querySelector('textarea.je-edit'); if (!el) return;
+    /* start typing where the new section begins: after its "Thinking: ", or
+       under End of day's first question */
+    const v = el.value, ti = v.lastIndexOf('\nThinking: '), ei = v.lastIndexOf('**End of day · ');
+    const fi = v.lastIndexOf('**How did today feel?**\n');
+    const pos = ti > ei ? ti + '\nThinking: '.length : fi > ei && ei >= 0 ? fi + '**How did today feel?**\n'.length : v.length;
+    el.focus(); el.selectionStart = el.selectionEnd = pos;
+    el.scrollIntoView({ block:'center' });
+  }, [focusEnd]);
+  /* the day's entry saves as you type — it's filled in a bit at a time */
+  const editDayText = v => {
+    setEditText(v);
+    if (dayEntry && editingId === dayEntry.id) update('journal', prev => (prev || []).map(x => x.id === dayEntry.id ? { ...x, body:v, updated:Date.now() } : x));
+  };
   const saveEdit = () => {
     update('journal', entries.map(e=>e.id===editingId?{...e,body:editText.trim(),mood:editMood,tags:editTags,updated:Date.now()}:e));
     setEditingId(null);
@@ -7784,33 +7764,28 @@ function JournalView({ state, update, isMobile }) {
             </span>
           )}
         </div>
-        {/* CBT templates — insert a structure, optionally peek at a worked example */}
-        <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
-          <span style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginRight:2}}>CBT</span>
-          {CBT_TEMPLATES.map(t=>(
-            <button type="button" key={t.id} onClick={()=>insertCbt(t)} title={t.blurb}
-              style={{fontSize:11.5,padding:'4px 10px',borderRadius:999,cursor:'pointer',fontFamily:'Manrope,sans-serif',
-                border:`1px solid ${cbtId===t.id?'var(--accent)':'var(--border)'}`,
-                background:cbtId===t.id?'rgba(129,140,248,.12)':'transparent',
-                color:cbtId===t.id?'var(--accent)':'var(--text-secondary)'}}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-        {cbtTemplate && (
-          <div style={{fontSize:12,color:'var(--text-secondary)',lineHeight:1.5}}>
-            {cbtTemplate.blurb}{' '}
-            <span onClick={()=>setShowCbtExample(v=>!v)} style={{color:'var(--accent)',cursor:'pointer',userSelect:'none'}}>
-              {showCbtExample ? 'Hide example' : 'See an example'}
-            </span>
-            {showCbtExample && (
-              <div style={{marginTop:8,padding:'10px 12px',borderRadius:8,background:'var(--bg-surface)',border:'1px solid var(--border)'}}>
-                <div style={{fontSize:10.5,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:6}}>Worked example</div>
-                <MarkdownView content={cbtTemplate.example}/>
-              </div>
-            )}
-          </div>
-        )}
+        {/* End of day — today at a glance from Folio, then the reflection; lit up from 5pm until it's written */}
+        {(() => {
+          const evening = new Date().getHours() >= 17 && !entries.some(e => e.date === todayKey() && (e.tags || []).includes('#endofday'));
+          return (
+            <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+              <span style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginRight:2}}>Today</span>
+              <button type="button" className="eod-btn checkin" onClick={checkIn}
+                title="Add a check-in to today's entry: what you're thinking, doing and feeling right now">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                {dayPart()} check-in
+              </button>
+              <button type="button" className={`eod-btn${evening ? ' lit' : ''}`} onClick={insertEndOfDay}
+                title="Write about your day: what you got done (filled in), how it felt, what went well and what was hard, gratitude and tomorrow's top 3">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+                End of day
+              </button>
+              <span style={{fontSize:11.5,color:'var(--text-secondary)'}}>
+                {evening ? 'How did today go? · ' : ''}{dayEntry ? `Adds to today's entry · ${checkIns} check-in${checkIns !== 1 ? 's' : ''} so far` : 'Starts one entry for today that you keep adding to'}
+              </span>
+            </div>
+          );
+        })()}
         <textarea value={composerText} onChange={e=>setComposerText(e.target.value)}
           placeholder={usePrompt ? prompt : "Write whatever's on your mind…"} rows={Math.min(14, Math.max(3, composerText.split('\n').length + 1))}
           style={{background:'transparent',border:'none',outline:'none',resize:'vertical',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%'}}/>
@@ -7864,6 +7839,7 @@ function JournalView({ state, update, isMobile }) {
             return (
               <div key={e.id} className="card" style={{padding:'16px 18px',marginBottom:10,position:'relative'}}>
                 <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
+                  {e.day && <span className="day-entry-badge">Day entry</span>}
                   {mood && <span title={mood.label} style={{fontSize:16}}>{mood.emoji}</span>}
                   <span style={{fontSize:11.5,color:'var(--text-muted)'}}>{new Date(e.created).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span>
                   <div style={{flex:1}}/>
@@ -7881,15 +7857,15 @@ function JournalView({ state, update, isMobile }) {
                 )}
                 {isEditing ? (
                   <div style={{display:'flex',flexDirection:'column',gap:10}}>
-                    <textarea value={editText} onChange={ev=>setEditText(ev.target.value)} rows={4}
+                    <textarea className="je-edit" value={editText} onChange={ev=>editDayText(ev.target.value)} rows={Math.min(28, Math.max(5, editText.split('\n').length + 1))}
                       style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:8,padding:10,outline:'none',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%',resize:'vertical'}}/>
                     <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
                       <MoodPicker value={editMood} onChange={setEditMood}/>
                       <JournalEntryTags tags={editTags} onChange={setEditTags} allTags={allJournalTags}/>
                     </div>
                     <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
-                      <button className="btn-ghost" onClick={()=>setEditingId(null)}>Cancel</button>
-                      <button className="btn-primary" onClick={saveEdit}>Save</button>
+                      {!e.day && <button className="btn-ghost" onClick={()=>setEditingId(null)}>Cancel</button>}
+                      <button className="btn-primary" onClick={saveEdit}>{e.day ? 'Done' : 'Save'}</button>
                     </div>
                   </div>
                 ) : (<>
