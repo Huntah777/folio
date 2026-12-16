@@ -3,6 +3,7 @@
    rendered text of every page and the main windows for any that crept back in.
    Deliberate emoji (☕, 📚, or anything with U+FE0F) are fine. */
 import { chromium, BASE } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const RISKY = '▶◀⏸⏹⏺⏭⏮⏯⏩⏪⏫⏬✔✖➡⬅⬆⬇↩↪⤴⤵↔↕↖↗↘↙⚠✏✒✂ℹ⏱⏲⏰⌛⌚☑▪▫◻◼◽◾♻‼⁉〰✳✴❇';
@@ -41,7 +42,7 @@ const scan = () => page.evaluate(RISKY => {
   }
   return [...new Set(hits)];
 }, RISKY);
-const nav = async v => { await page.click(`.sidebar .nav-item:has-text("${v}")`); await page.waitForTimeout(300); };
+const nav = async v => { await go(page, v); await page.waitForTimeout(300); };
 const all = {};
 const record = async label => { const h = await scan(); if (h.length) all[label] = h; };
 for (const v of ['Today', 'Notes', 'Journal', 'Work log', 'Tasks', 'Calendar', 'Tags', 'Folders', 'Student', 'Admin']) { await nav(v); await record(v); }

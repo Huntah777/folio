@@ -1,6 +1,7 @@
 /* Student Hub basics: the greeting name, and the focus picker only offering
    courses that are actually underway (active, started, not past their end). */
 import { chromium, BASE } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const p2 = n => String(n).padStart(2, '0');
@@ -28,9 +29,9 @@ await page.click('button[aria-label="Change your name"]');
 await page.fill('input[aria-label="Your name"]', 'Someone else');
 await page.keyboard.press('Escape');
 check('Escape cancels a change', /, Abdul/.test(await page.textContent('.main')) && (await st()).profile?.name === 'Abdul');
-await page.click('.sidebar .nav-item:has-text("Today")'); await page.waitForTimeout(200);
+await go(page, 'Today'); await page.waitForTimeout(200);
 check('Today greets with the same name', /, Abdul/.test(await page.textContent('.main')));
-await page.click('.sidebar .nav-item:has-text("Student")'); await page.waitForTimeout(200);
+await go(page, 'Student'); await page.waitForTimeout(200);
 console.log('--- focus picker');
 const opts = await page.$$eval('select[aria-label="What are you studying?"] option', o => o.map(x => x.textContent));
 check('only underway courses can be picked (plus General study)', opts.length === 2 && /General study/.test(opts[0]) && /Underway course/.test(opts[1]), opts.join(' | '));

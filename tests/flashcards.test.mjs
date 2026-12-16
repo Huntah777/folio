@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (label, ok, detail) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + label + (!ok && detail ? `  (${detail})` : '')); };
 const { mergeState } = await import(fileUrl('functions/api/state.js'));
@@ -142,7 +143,7 @@ check('clicking it opens a whole-course session in the Student Hub', !!(await pa
 await page.keyboard.press('Escape');
 
 // calendar
-await page.click('.sidebar .nav-item:has-text("Calendar")');
+await go(page, 'Calendar');
 await page.click('.cal-views button:has-text("Month")');
 await page.waitForTimeout(300);
 check('calendar marks revision on today', !!(await page.$('.cal-cell.today .cal-chip.rev')));

@@ -1,5 +1,6 @@
 // Functional smoke test across the redesigned app.
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (label, ok, detail) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + label + (!ok && detail ? `  (${detail})` : '')); };
 const step = async (label, fn) => { try { await fn(); } catch (e) { fails++; console.log(`FAIL ${label}  (threw: ${String(e.message).split('\n')[0]})`); } };
@@ -34,7 +35,7 @@ await page.goto(BASE + '');
 await page.waitForSelector('.main', { timeout: 30000 });
 await page.waitForTimeout(600);
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
-const nav = async label => { await page.click(`.sidebar .nav-item:has-text("${label}")`); await page.waitForTimeout(250); };
+const nav = async label => { await go(page, label); await page.waitForTimeout(250); };
 
 await step('theme migration', async () => {
   check('existing device on Dark is switched to Study Café once', await page.evaluate(() => document.documentElement.dataset.theme) === 'cafe' && await page.evaluate(() => localStorage.getItem('folio_theme_cafe_intro')) === '1');

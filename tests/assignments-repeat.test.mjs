@@ -1,5 +1,6 @@
 import { pickDate, dateValue } from './lib/datehelp.mjs';
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const p2 = n => String(n).padStart(2, '0');
@@ -81,7 +82,7 @@ await pickDate(page, 'Due date', key(20));
 await page.click('.card button:has-text("Save")');
 s = await st();
 check('non-repeating assignment unchanged', !!s.courses[0].assignments.find(a => a.title === 'Final essay' && !a.seriesId));
-await page.click('.sidebar .nav-item:has-text("Calendar")');
+await go(page, 'Calendar');
 await page.waitForTimeout(300);
 check('no CSP violations or page errors', (await page.evaluate(() => window.__csp.length)) === 0 && !errors.length, errors.join('|'));
 await b.close();

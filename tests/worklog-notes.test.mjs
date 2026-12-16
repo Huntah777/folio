@@ -2,6 +2,7 @@
    choosing what goes in and where it lands; add to an existing note; a whole
    week at once; the day links back to the notes made from it. */
 import { chromium, BASE, OUTDIR } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const p2 = n => String(n).padStart(2, '0');
@@ -64,7 +65,7 @@ check('what was left out stays (blockers, the unticked conversation)', day.block
 check('tags stay on the day', day.tags.includes('#payments'));
 
 console.log('--- link back, and add to an existing note');
-await page.click('.sidebar .nav-item:has-text("Journal")'); await page.waitForTimeout(200);
+await go(page, 'Journal'); await page.waitForTimeout(200);
 if (!(await page.$('.work-day'))) { await page.click('.journal-switch button:has-text("Work")'); await page.waitForSelector('.work-day'); }
 check('the day links to the note', /Notes from this day[\s\S]*Payments standup/.test(await page.textContent('.wn-made')));
 check('the cleared fields are empty, ready for new items', (await page.inputValue('textarea[aria-label="What happened"]')) === '' && (await page.inputValue('textarea[aria-label="Decisions"]')) === '');

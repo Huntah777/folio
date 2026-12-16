@@ -3,6 +3,7 @@
    per-course breakdown. Alerts: reaching the minimum, going over the maximum,
    and from Friday being under half the minimum — each once a week. */
 import { chromium, BASE, OUTDIR } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const H = 3600, MIN = 60000;
@@ -94,7 +95,7 @@ console.log('--- general study counts; Today\'s plain focus doesn\'t');
   let log = await page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')).studyLog['2026-12-15']);
   check('general study from the Student Hub is logged as study', log?.byCourse?._general === 25 * 60, JSON.stringify(log));
   await page.click('[data-timer-card] button:has-text("End")');
-  await page.click('.sidebar .nav-item:has-text("Today")'); await page.waitForTimeout(200);
+  await go(page, 'Today'); await page.waitForTimeout(200);
   await page.click('.cafe-top button:has-text("Start 25m focus")');
   await page.clock.runFor(26 * MIN); await page.waitForTimeout(300);
   log = await page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')).studyLog['2026-12-15']);
