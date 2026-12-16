@@ -4317,7 +4317,8 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
     { label:'Today',    items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&t.due===todayKey()&&taskFilter(t))) },
     { label:'Upcoming', items: byDue(state.tasks.filter(t=>!t.archived&&!t.done&&t.due&&t.due>todayKey()&&taskFilter(t))) },
     { label:'No date',  items: byPrio(state.tasks.filter(t=>!t.archived&&!t.done&&!t.due&&taskFilter(t))) },
-    { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)) },
+    /* most recently completed first (older tasks without a completion time go by their last change) */
+    { label:'Done',     items: state.tasks.filter(t=>!t.archived&&t.done&&taskFilter(t)).sort((a,b)=>(Number(b.completedAt)||Number(b.updated)||0)-(Number(a.completedAt)||Number(a.updated)||0)) },
   ];
   const prioCols = [['high','High'],['medium','Medium'],['low','Low'],['none','No priority']].map(([id,label]) => ({
     id, label,
