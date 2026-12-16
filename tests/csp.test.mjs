@@ -1,5 +1,6 @@
 // Every page + risky features under the real CSP; plus XSS attempts.
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 import { makePdf } from './lib/pdf.mjs';
 let fails = 0;
 const check = (label, ok, detail) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + label + (!ok && detail ? `  (${detail})` : '')); };
@@ -43,13 +44,13 @@ check('no in-browser Babel, app comes from /app.js', await page.evaluate(() => !
 
 // every page renders under the CSP
 for (const label of ['Today', 'Notes', 'Journal', 'Tasks', 'Calendar', 'Tags', 'Folders', 'Student', 'Admin']) {
-  await page.click(`.sidebar .nav-item:has-text("${label}")`);
+  await go(page, label);
   await page.waitForTimeout(350);
 }
 check('all pages render with no CSP violations', (await csp()).length === 0, (await csp()).join(' | '));
 
 // features most likely to trip a strict CSP
-await page.click('.sidebar .nav-item:has-text("Notes")');
+await go(page, 'Notes');
 await page.click('.note-card:has-text("Code note")');
 await page.waitForTimeout(500);
 check('Prism highlighting works', (await page.$$('.cafe-editor-sheet code .token')).length > 0);
@@ -79,7 +80,7 @@ check('injected javascript: link is blocked', !injected.href);
 check('…and each attempt was reported as a violation', (await csp()).length >= 2, (await csp()).join(' | '));
 
 // course links: javascript: dropped, bare domains fixed up
-await page.click('.sidebar .nav-item:has-text("Student")');
+await go(page, 'Student');
 await page.click('.cafe-course:has-text("Evil course")');
 check('javascript: course URL gets no link at all', !(await page.$('a:has-text("Open course link")')));
 await page.click('button:has-text("Courses")');

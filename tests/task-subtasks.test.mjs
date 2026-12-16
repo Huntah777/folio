@@ -1,4 +1,5 @@
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const seed = { notes: [{ id: 'x', title: 'x', body: 'x', tags: [], updated: 1, created: 1 }], journal: [], folders: [], tags: [], courses: [], meetings: [],
@@ -28,7 +29,7 @@ await page.waitForTimeout(4300);
 check('the message goes away by itself', !(await page.$('.folio-toast')));
 check('tapping a locked task opens its subtasks so you can see what\'s left', !!(await page.$('text=Step one')));
 // Today board also respects it
-await page.click('.sidebar .nav-item:has-text("Today")'); await page.waitForTimeout(200);
+await go(page, 'Today'); await page.waitForTimeout(200);
 await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('folio_v1')); s.tasks.find(t => t.id === 'p').due = new Date().toISOString().slice(0, 10); localStorage.setItem('folio_v1', JSON.stringify(s)); });
 await page.reload(); await page.waitForSelector('.main');
 const chalk = page.locator('button.cafe-chalk-tick[aria-label="Mark \\"Parent task\\" done"]');
@@ -37,7 +38,7 @@ if (await chalk.count()) { await chalk.click({ force: true }); check('Today boar
 else check('Today board: parent task appears (due today)', false, 'no chalk tick');
 
 console.log('--- finishing subtasks unlocks it');
-await page.click('.sidebar .nav-item:has-text("Tasks")');
+await go(page, 'Tasks');
 await page.locator(`${row('Parent task')} button.icon-btn`).first().click();
 await clickSub('Step one');
 check('one subtask done: parent still locked', !(await parentDone()));

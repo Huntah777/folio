@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const { mergeState } = await import(fileUrl('functions/api/state.js'));
@@ -23,12 +24,12 @@ await ctx.addInitScript(s => { window.__csp = []; document.addEventListener('sec
 await page.goto(BASE + ''); await page.waitForSelector('.main');
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
 // tick a task in Tasks → completedAt
-await page.click('.sidebar .nav-item:has-text("Tasks")');
+await go(page, 'Tasks');
 await page.evaluate(() => { const el = [...document.querySelectorAll('*')].find(n => n.childNodes.length === 1 && n.textContent === 'Fix login bug'); let r = el; while (r && !r.querySelector('span.tick:not(.task-sel)')) r = r.parentElement; r.querySelector('span.tick:not(.task-sel)').click(); });
 await page.waitForTimeout(200);
 let s = await st();
 check('ticking a task records when it was completed', s.tasks.find(t => t.id === 't1').completedAt > NOW - 60000);
-await page.click('.sidebar .nav-item:has-text("Work log")');
+await go(page, 'Work log');
 await page.waitForSelector('.work-day');
 check('Work log in the sidebar opens it, on today', /Today/.test(await page.textContent('.work-day-head')));
 check('Personal | Work switch shown', !!(await page.$('.journal-switch button.on:has-text("Work")')));

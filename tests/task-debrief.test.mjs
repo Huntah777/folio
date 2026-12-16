@@ -2,6 +2,7 @@
    records the focus the task took, and opens a 5-minute debrief whose notes
    are saved into the task's notes. */
 import { chromium, BASE } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const p2 = n => String(n).padStart(2, '0');
@@ -60,7 +61,7 @@ await page.click('.debrief button:has-text("Skip")');
 check('skip closes without touching the notes', !(await page.$('.debrief')) && !(await task('third')).taskNotes);
 
 console.log('--- the Tasks page');
-await page.click('.sidebar .nav-item:has-text("Tasks")'); await page.waitForTimeout(250);
+await go(page, 'Tasks'); await page.waitForTimeout(250);
 check('a done task shows the focus it took', /⏱︎ 20m/.test(await page.textContent('.cafe-taskcard:has-text("See why validate payments")')));
 const before = (await st()).tasks.filter(x => x.done).length;
 await page.locator('.cafe-taskcard:has-text("See why validate payments") [role="checkbox"]').first().click();

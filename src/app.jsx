@@ -1098,7 +1098,7 @@ const LegacyBannerPrefs = {
 /* Name used in greetings — synced via state.profile so it follows you between devices. */
 const DEFAULT_PROFILE_NAME = 'Abdul-Malik';
 const profileName = state => (state?.profile?.name ?? DEFAULT_PROFILE_NAME).trim();
-const SECTION_LABELS = { today:'Today', notes:'Notes', journal:'Journal', work:'Work log', tasks:'Tasks', calendar:'Calendar', tags:'Tags', folders:'Folders', student:'Student', admin:'Admin' };
+const SECTION_LABELS = { today:'Today', notes:'Notes', journal:'Journal', work:'Work log', tasks:'Tasks', calendar:'Calendar', tags:'Tags', folders:'Folders', student:'Study', admin:'Settings' };
 const BANNER_GRADIENTS = [
   'linear-gradient(135deg,#667eea,#764ba2)',
   'linear-gradient(135deg,#f093fb,#f5576c)',
@@ -7001,7 +7001,7 @@ function JournalSwitch({ state, update, current }) {
     <div className="journal-switch" role="tablist" aria-label="Journal">
       {[['journal', 'Personal'], ['work', 'Work']].map(([v, label]) => (
         <button key={v} type="button" role="tab" aria-selected={current === v} className={current === v ? 'on' : undefined}
-          onClick={() => current !== v && update('ui', { ...state.ui, view:v })}>{label}</button>
+          onClick={() => { if (current === v) return; rememberNav(v); update('ui', { ...state.ui, view:v }); }}>{label}</button>
       ))}
     </div>
   );
@@ -7893,6 +7893,25 @@ function InstallBanner() {
 }
 
 /* ── Sidebar ── */
+/* ── Navigation: six sections, the rest inside them ──
+   Notes holds Folders and Tags; Journal holds Personal and the Work log; Study
+   holds the Handwriting lab. Settings sits at the foot. Journal reopens on the
+   side you were last on, Personal or Work log (per device). */
+const NAV_SECTIONS = [
+  { id:'today',    label:'Today',    icon:'today',   views:['today'] },
+  { id:'tasks',    label:'Tasks',    icon:'tasks',   views:['tasks'] },
+  { id:'calendar', label:'Calendar', icon:'cal',     views:['calendar'] },
+  { id:'notes',    label:'Notes',    icon:'notes',   views:['notes', 'folders', 'tags'], subs:[['notes', 'All notes'], ['folders', 'Folders'], ['tags', 'Tags']] },
+  { id:'journal',  label:'Journal',  icon:'journal', views:['journal', 'work'], subs:[['journal', 'Personal'], ['work', 'Work log']], remember:true },
+  { id:'student',  label:'Study',    icon:'student', views:['student', 'ink'], subs:[['student', 'Courses'], ['ink', 'Handwriting lab']] },
+];
+const NAV_LAST_KEY = 'folio_nav_last';
+const sectionOf = view => NAV_SECTIONS.find(s => s.views.includes(view)) || null;
+const navLast = () => { try { return JSON.parse(localStorage.getItem(NAV_LAST_KEY) || '{}') || {}; } catch { return {}; } };
+const rememberNav = view => { const s = sectionOf(view); if (!s || !s.remember) return; try { localStorage.setItem(NAV_LAST_KEY, JSON.stringify({ ...navLast(), [s.id]:view })); } catch {} };
+/* where tapping a section goes: the page you were last on in it */
+const sectionTarget = (sec, current) => sec.views.includes(current) ? sec.views[0] : (sec.remember && sec.views.includes(navLast()[sec.id]) ? navLast()[sec.id] : sec.views[0]);
+
 function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
   const { view } = state.ui;
   const recent = [...state.notes].sort((a,b)=>b.updated-a.updated).slice(0,5);
@@ -7931,7 +7950,8 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
     setExpandedFolders(prev => { const n=new Set(prev); n.has(fid)?n.delete(fid):n.add(fid); return n; });
   };
 
-  const nav = v => update('ui',{...state.ui,view:v,folderId:null,...(v==='calendar'?{calDate:todayKey()}:{})});
+  const nav = v => { rememberNav(v); update('ui',{...state.ui,view:v,folderId:null,...(v==='calendar'?{calDate:todayKey()}:{})}); };
+  const curSection = sectionOf(view);
   const navFolder = fid => update('ui',{...state.ui,view:'notes',folderId:fid});
 
   const newNote = () => {
@@ -7966,18 +7986,6 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
   const updateFolderMeta = (fid, meta) =>
     update('folders', folders.map(f => f.id===fid ? {...f,...meta} : f));
 
-  const navItems = [
-    {id:'today',    label:'Today',    icon:Ic.today},
-    {id:'notes',    label:'Notes',    icon:Ic.notes},
-    {id:'journal',  label:'Journal',  icon:Ic.journal},
-    {id:'work',     label:'Work log', icon:Ic.work},
-    {id:'tasks',    label:'Tasks',    icon:Ic.tasks},
-    {id:'calendar', label:'Calendar', icon:Ic.cal},
-    {id:'tags',     label:'Tags',     icon:Ic.tags},
-    {id:'folders',  label:'Folders',  icon:Ic.folders},
-    {id:'student',  label:'Student',  icon:Ic.student},
-    {id:'admin',    label:'Admin',    icon:Ic.admin},
-  ];
 
   /* Shared inline-input style for folder name inputs */
   const folderInputStyle = {
@@ -8119,10 +8127,10 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
             style={{width:28,height:28,borderRadius:7,flexShrink:0,cursor:'pointer',boxShadow:'0 4px 12px rgba(0,0,0,.45)'}}/>
         </div>
         <div style={{padding:'8px 0',width:'100%',display:'flex',flexDirection:'column',alignItems:'center',gap:2,flexShrink:0}}>
-          {navItems.map(({id,label,icon})=>(
-            <div key={id} className={`nav-item${view===id?' active':''}`} onClick={()=>nav(id)} title={label}
+          {NAV_SECTIONS.map(sec=>(
+            <div key={sec.id} data-nav={sec.id} className={`nav-item${curSection?.id===sec.id?' active':''}`} onClick={()=>nav(sectionTarget(sec, view))} title={sec.label}
               style={{width:'calc(100% - 12px)',justifyContent:'center',padding:'8px 0'}}>
-              <span style={{width:15,height:15,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
+              <span style={{width:15,height:15,display:'flex',alignItems:'center',justifyContent:'center'}}>{Ic[sec.icon]}</span>
             </div>
           ))}
         </div>
@@ -8135,7 +8143,8 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
           </button>
         </div>
         <div style={{flex:1}}/>
-        <div style={{padding:'10px 0',borderTop:'1px solid var(--border)',width:'100%',display:'flex',flexDirection:'column',alignItems:'center',gap:4,flexShrink:0}}>
+        <div style={{padding:'10px 0',borderTop:'1px solid var(--border)',width:'100%',display:'flex',flexDirection:'column',alignItems:'center',gap:6,flexShrink:0}}>
+          <button type="button" data-nav="admin" className={`nav-settings${view==='admin'?' active':''}`} onClick={()=>nav('admin')} title="Settings" aria-label="Settings">{Ic.admin}</button>
           <SyncIconBtn onClick={onSync} syncStatus={syncStatus}/>
         </div>
       </div>
@@ -8158,12 +8167,24 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
 
       {/* nav */}
       <div style={{padding:'10px 8px',flexShrink:0}}>
-        {navItems.map(({id,label,icon})=>(
-          <div key={id} className={`nav-item${view===id&&!state.ui.folderId?' active':''}`} onClick={()=>nav(id)}>
-            <span style={{width:15,height:15,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
-            {label}
-          </div>
-        ))}
+        {NAV_SECTIONS.map(sec=>{
+          const on = curSection?.id===sec.id;
+          return (
+            <React.Fragment key={sec.id}>
+              <div data-nav={sec.id} className={`nav-item${on&&(!sec.subs||view===sec.views[0])&&!state.ui.folderId?' active':''}${on&&sec.subs?' open':''}`} onClick={()=>nav(sectionTarget(sec, view))}>
+                <span style={{width:15,height:15,display:'flex',alignItems:'center',justifyContent:'center'}}>{Ic[sec.icon]}</span>
+                {sec.label}
+              </div>
+              {on && sec.subs && (
+                <div className="nav-subs">
+                  {sec.subs.filter(([v])=>v!==sec.views[0]).map(([v,l])=>(
+                    <div key={v} data-nav={v} className={`nav-item nav-sub${view===v?' active':''}`} onClick={()=>nav(v)}>{l}</div>
+                  ))}
+                </div>
+              )}
+            </React.Fragment>
+          );
+        })}
       </div>
 
       <div className="divider" style={{margin:'4px 8px'}}/>
@@ -8298,6 +8319,7 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
           );})()}
         </div>
         <div style={{display:'flex',alignItems:'center',gap:5}}>
+          <button type="button" data-nav="admin" className={`nav-settings${view==='admin'?' active':''}`} onClick={()=>nav('admin')} title="Settings" aria-label="Settings">{Ic.admin}</button>
           <SyncIconBtn onClick={onSync} syncStatus={syncStatus}/>
         </div>
       </div>
@@ -8305,11 +8327,15 @@ function Sidebar({ state, update, syncStatus, onSync, collapsed, onToggle }) {
   );
 }
 
-/* ── MobileNav ── */
-function MobileNav({ state, update, syncStatus }) {
+/* ── MobileNav ──
+   Four tabs and More — roomy enough to read on a phone. More opens a sheet with
+   everything else (Journal, Work log, Study, Folders, Tags, Settings, sync);
+   when you're on one of those, the More tab shows its name. */
+const MOBILE_TABS = ['today', 'tasks', 'calendar', 'notes'];
+function MobileNav({ state, update, syncStatus, onSync }) {
   const { view } = state.ui;
-  const goAdmin = () => update('ui',{...state.ui,view:'admin'});
-  const nav = v => update('ui',{...state.ui,view:v,...(v==='calendar'?{calDate:todayKey()}:{})});
+  const [more, setMore] = useState(false);
+  const nav = v => { rememberNav(v); setMore(false); update('ui',{...state.ui,view:v,...(v==='calendar'?{calDate:todayKey()}:{})}); };
   const pending = state.tasks.filter(t=>!t.done&&t.due===todayKey()).length;
   const spinning = syncStatus==='syncing' || syncStatus==='saving';
   const dotColor =
@@ -8318,55 +8344,54 @@ function MobileNav({ state, update, syncStatus }) {
     syncStatus==='syncing' ? 'var(--accent)' :
     syncStatus==='offline' ? 'var(--danger)' :
     syncStatus==='unauth'  ? 'var(--warning)' : null;
-  const navBtnStyle = active => ({
-    flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',
-    gap:2,border:'none',cursor:'pointer',overflow:'hidden',
-    /* iOS 27: the selected tab sits in its own pill, darker than the bar. */
-    background:active?'var(--tab-selected)':'transparent',borderRadius:'var(--r-md)',margin:'4px 1px',
-    color:active?'var(--accent)':'var(--text-muted)',
-    /* Sentence case like iOS tab labels — and narrower, which matters with
-       eight tabs on a 390px screen. */
-    fontSize:10.5,fontFamily:'Manrope,sans-serif',fontWeight:600,
-    letterSpacing:0,whiteSpace:'nowrap',textOverflow:'ellipsis',
-    transition:'color 110ms,background 160ms var(--ease)',position:'relative',padding:'5px 2px',
-  });
-  const navUtilStyle = extra => ({
-    flex:'0 0 44px',width:44,display:'flex',alignItems:'center',justifyContent:'center',
-    background:'none',border:'none',cursor:'pointer',color:'var(--text-muted)',
-    transition:'color 110ms',position:'relative',padding:'6px 0',
-    ...extra,
-  });
+  const sec = sectionOf(view);
+  const inMore = !MOBILE_TABS.includes(view);   /* Folders and Tags live in More on a phone */
+  const moreLabel = view === 'admin' ? 'Settings' : view === 'work' ? 'Work log' : view === 'folders' ? 'Folders' : view === 'tags' ? 'Tags' : view === 'ink' ? 'Handwriting' : sec && !MOBILE_TABS.includes(sec.id) ? sec.label : 'More';
+  const moreIcon = view === 'admin' ? Ic.admin : view === 'work' ? Ic.work : view === 'folders' ? Ic.folders : view === 'tags' ? Ic.tags : sec && !MOBILE_TABS.includes(sec.id) ? Ic[sec.icon] : null;
+  useEffect(() => { if (!more) return; const k = e => { if (e.key === 'Escape') setMore(false); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [more]);
+  const tiles = [
+    ['journal', 'Journal', Ic.journal], ['work', 'Work log', Ic.work], ['student', 'Study', Ic.student], ['ink', 'Handwriting', Ic.edit],
+    ['folders', 'Folders', Ic.folders], ['tags', 'Tags', Ic.tags], ['admin', 'Settings', Ic.admin],
+  ];
+  const syncText = { synced:'Synced', saving:'Saving…', syncing:'Syncing…', offline:'Offline — will sync when back', unauth:'Sign in again to sync', local:'On this device only' }[syncStatus] || 'Sync';
   return (
-    <div className="mobile-nav">
-      {[
-        {id:'today',   label:'Today',  icon:Ic.today},
-        {id:'notes',   label:'Notes',  icon:Ic.notes},
-        {id:'journal', label:'Log',    icon:Ic.journal},
-        {id:'tasks',   label:'Tasks',  icon:Ic.tasks},
-        {id:'calendar',label:'Cal',    icon:Ic.cal},
-        {id:'tags',    label:'Tags',   icon:Ic.tags},
-        {id:'folders', label:'Folder', icon:Ic.folders},
-        {id:'student', label:'Student',icon:Ic.student},
-      ].map(({id,label,icon})=>(
-        <button key={id} onClick={()=>nav(id)} style={navBtnStyle(view===id||(id==='journal'&&view==='work'))}>
-          <span style={{width:20,height:20,display:'flex',alignItems:'center',justifyContent:'center'}}>{icon}</span>
-          {label}
-          {id==='tasks'&&pending>0&&(
-            <span style={{position:'absolute',top:4,right:'calc(50% - 16px)',background:'var(--accent)',borderRadius:99,fontSize:8,fontWeight:700,color:'#fff',minWidth:14,height:14,display:'flex',alignItems:'center',justifyContent:'center',padding:'0 3px'}}>
-              {pending}
-            </span>
-          )}
-        </button>
-      ))}
-      <div style={{display:'flex',flexShrink:0,borderLeft:'1px solid var(--border)'}}>
-        <button onClick={goAdmin} style={navUtilStyle({color:view==='admin'?'var(--accent)':'var(--text-muted)'})} title="Admin">
-          <svg style={{width:15,height:15,animation:spinning?'spin 0.8s linear infinite':'none'}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
-          </svg>
-          {dotColor && <span style={{position:'absolute',top:4,right:4,width:6,height:6,borderRadius:99,background:dotColor,border:'1.5px solid var(--bg-sidebar)'}}/>}
+    <>
+      <div className="mobile-nav">
+        {[['today', 'Today', Ic.today], ['tasks', 'Tasks', Ic.tasks], ['calendar', 'Calendar', Ic.cal], ['notes', 'Notes', Ic.notes]].map(([id, label, icon]) => {
+          const active = id === 'notes' ? view === 'notes' : view === id;
+          return (
+            <button key={id} type="button" data-nav={id} className={`mnav-tab${active ? ' on' : ''}`} onClick={() => nav(id)} aria-current={active ? 'page' : undefined}>
+              <span className="mnav-ico">{icon}</span>
+              {label}
+              {id === 'tasks' && pending > 0 && <span className="mnav-badge">{pending}</span>}
+            </button>
+          );
+        })}
+        <button type="button" data-nav="more" className={`mnav-tab${inMore || more ? ' on' : ''}`} onClick={() => setMore(v => !v)} aria-expanded={more} aria-haspopup="dialog">
+          <span className="mnav-ico">{moreIcon || <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>}</span>
+          {inMore ? moreLabel : 'More'}
+          {dotColor && syncStatus !== 'synced' && <span className="mnav-dot" style={{ background:dotColor }}/>}
         </button>
       </div>
-    </div>
+      {more && (
+        <div className="mnav-sheet-bg" onClick={e => { if (e.target === e.currentTarget) setMore(false); }}>
+          <div className="mnav-sheet" role="dialog" aria-label="More">
+            <div className="mnav-grid">
+              {tiles.map(([v, label, icon]) => (
+                <button key={v} type="button" data-nav={v} className={`mnav-tile${view === v ? ' on' : ''}`} onClick={() => nav(v)}>
+                  <span className="mnav-ico">{icon}</span>{label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="mnav-sync" onClick={() => { onSync?.(); }}>
+              <svg style={{ width:15, height:15, animation:spinning ? 'spin 0.8s linear infinite' : 'none' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+              <span>{syncText}</span>
+              {dotColor && <span className="mnav-dot static" style={{ background:dotColor }}/>}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -10218,7 +10243,7 @@ function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, g
       <div style={{maxWidth:760,margin:'0 auto',padding: isMobile ? '20px 16px 40px' : '32px 40px 60px'}}>
         <CafeHero isMobile={isMobile}
           eyebrow={<><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></>}
-          title="Admin"
+          title="Settings"
           subtitle="Notifications, sync, and how Folio looks."
           actions={<AmbienceButton/>}/>
         <div className="cafe-sheet" style={{padding:isMobile?'14px 16px 18px':'18px 26px 26px'}}>
@@ -15298,7 +15323,7 @@ function App() {
         </div>
       </div>
       {!notesFullView && (
-        <MobileNav state={state} update={update} syncStatus={syncStatus}/>
+        <MobileNav state={state} update={update} syncStatus={syncStatus} onSync={syncNow}/>
       )}
       {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
       {installBanner && <InstallBanner/>}

@@ -1,4 +1,5 @@
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const p2 = n => String(n).padStart(2, '0');
@@ -15,7 +16,7 @@ const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message));
 await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); localStorage.setItem('folio_cal_view', 'month'); sessionStorage.setItem('s', '1'); }, seed);
 await page.goto(BASE + ''); await page.waitForSelector('.cal-cell');
-const nav = v => page.click(`.sidebar .nav-item:has-text("${v}")`);
+const nav = v => go(page, v);
 
 /* every first-of-month cell must sit under the right weekday header */
 const gridAligned = (page, headerSel, cellSel) => page.evaluate(({ headerSel, cellSel }) => {

@@ -3,6 +3,7 @@
    strokes; an optional typed version makes it searchable ("both"). A mouse
    stands in for the Pencil here (fingers scroll when "Pencil only" is on). */
 import { chromium, BASE } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const seed = { notes: [{ id: 'n1', emoji: '📝', title: 'Lecture notes', body: 'Typed intro.', tags: [], links: [], images: [], files: [], created: 1, updated: 1 }],
@@ -59,14 +60,14 @@ await page.click('.ink-block-bar button:has-text("Done")'); await page.waitForTi
 check('write more later', (await note()).inks[0].strokes.length === 3);
 
 console.log('--- find it');
-await page.click('.sidebar .nav-item:has-text("Notes")'); await page.waitForTimeout(200);
+await go(page, 'Notes'); await page.waitForTimeout(200);
 const search = page.locator('input[placeholder*="Search"]').first();
 await search.fill('krebs'); await page.waitForTimeout(200);
 check('search finds the note by its handwriting\'s typed version', /Lecture notes/.test(await page.textContent('.main')));
 await search.fill('');
 check('note card shows it has handwriting', /handwriting/.test(await page.textContent('.main')));
 console.log('--- journal');
-await page.click('.sidebar .nav-item:has-text("Journal")'); await page.waitForSelector('.card textarea');
+await go(page, 'Journal'); await page.waitForSelector('.card textarea');
 await page.click('button[aria-label="Add handwriting"]');
 await page.waitForSelector('.ink-block.editing');
 await scribble('.ink-block .ink-canvas', 2);

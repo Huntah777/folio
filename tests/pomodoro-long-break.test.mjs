@@ -1,4 +1,5 @@
 import { chromium, BASE, ROOT, OUTDIR, fileUrl } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 const OUT = OUTDIR;
 let fails = 0;
 const check = (label, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + label + (!ok && d ? '  (' + d + ')' : '')); };
@@ -44,12 +45,12 @@ for (let i = 1; i <= 4; i++) {
     check('after focus 4: LONG break offered (10:00)', await has('Focus done — time for a long break') && await has('Start long break') && (await ring()) === '10:00 remaining');
     await page.screenshot({ path: `${OUT}/l1-long-ready.png`, clip: { x: 1020, y: 130, width: 340, height: 400 } });
     // floating widget shows it too (on a page without its own timer card)
-    await page.click('.nav-item:has-text("Tasks")');
+    await go(page, 'Tasks');
     const w = 'div[style*="z-index: 9000"]';
     await page.waitForSelector(w);
     check('widget badge says "Long break ready", button "Start long break"', await page.$eval(w, el => /Long break ready/i.test(el.innerText) && /Start long break/.test(el.innerText)));
     await page.screenshot({ path: `${OUT}/l2-widget-long.png`, clip: { x: 1090, y: 540, width: 270, height: 330 } });
-    await page.click('.nav-item:has-text("Student")');
+    await go(page, 'Student');
     await page.waitForSelector(`${Z} button:has-text("Start long break")`);
     await page.click(`${Z} button:has-text("Start long break")`);
     check('long break running: status, cycle line, 10:00 ring', await has('On a long break') && await has('Cycle complete — rest up') && (await ring()) === '10:00 remaining');

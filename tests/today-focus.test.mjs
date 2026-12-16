@@ -2,6 +2,7 @@
    be pointed at an open task (time + sessions land on the task) or an
    underway course. Student Hub keeps its course-only Study timer. */
 import { chromium, BASE } from './lib/env.mjs';
+import { go } from './lib/nav.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const p2 = n => String(n).padStart(2, '0');
@@ -64,7 +65,7 @@ check('running card names the course', /Underway course/.test(await card()));
 await page.click('[data-timer-card] button:has-text("End")');
 
 console.log('--- Student Hub unchanged');
-await page.click('.sidebar .nav-item:has-text("Student")'); await page.waitForTimeout(250);
+await go(page, 'Student'); await page.waitForTimeout(250);
 check('Student Hub still has the Study timer with a course picker', /Study timer/.test(await page.textContent('.main')) && !!(await page.$('select[aria-label="What are you studying?"]')));
 check('no page errors', !errors.length, errors.join('|'));
 await b.close();
