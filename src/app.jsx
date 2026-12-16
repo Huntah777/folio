@@ -10034,6 +10034,26 @@ function pomPlayClick(pom, setPom, task) {
    it was on), records how much focus the task took (task.focusAtDone), and
    opens a 5-minute debrief to write up what you did — saved into the task's
    notes. The App listens for this event; both places that tick tasks send it. */
+/* ── Daily routines ──
+   Tasks Folio adds for you on set days at a set time. Each day's copy has a
+   fixed id (routine-<id>-<date>), so two devices make the same task rather
+   than two, and one you delete (tombstoned) doesn't come back that day. Added
+   the first time Folio is open at or after the time. */
+const ROUTINES = [
+  { id:'calendar', title:'Update my calendar in Folio', at:'08:55', days:[1, 2, 3, 4, 5], tags:['#work'], priority:'high', timeBlock:15 },
+];
+/* Off in automated test browsers (navigator.webdriver) unless a test turns them
+   on — otherwise every test's task counts would depend on the time of day. */
+const routinesOn = () => { try { return !navigator.webdriver || !!window.__folioRoutines; } catch { return true; } };
+function routineTasksDue(state, now = new Date()) {
+  if (!routinesOn()) return [];
+  const day = fmtKey(now), hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const have = new Set([...(state.tasks || []).map(t => t.id), ...(state.tasksDeleted || []).map(d => d.id)]);
+  return ROUTINES.filter(r => r.days.includes(now.getDay()) && hm >= r.at)
+    .map(r => ({ id:`routine-${r.id}-${day}`, title:r.title, done:false, priority:r.priority, due:day, tags:[...r.tags],
+      timeBlock:r.timeBlock, subtasks:[], routine:r.id, created:now.getTime(), updated:now.getTime() }))
+    .filter(t => !have.has(t.id));
+}
 const DEBRIEF_SECS = 5 * 60;
 const announceTaskDone = id => { try { window.dispatchEvent(new CustomEvent('folio-task-done', { detail:{ id } })); } catch {} };
 /* focus a running work session has built up so far (what pomStop will bank) */
@@ -14726,6 +14746,17 @@ function App() {
     update('tasks', prev => (prev || []).map(t => autoArchivable(t, now) ? { ...t, archived:true, archivedAt:now, updated:now } : t));
     folioNotice(due.length === 1 ? `Week done — “${due[0].title}” moved to the Archive.` : `Week done — ${due.length} finished tasks moved to the Archive.`);
   }, [state?.tasks, weekTick]);
+
+  /* Daily routines (see ROUTINES): checked on load, as tasks change and each minute. */
+  useEffect(() => {
+    if (!state?.tasks) return;
+    const add = routineTasksDue(state);
+    if (!add.length) return;
+    update('tasks', prev => { const ids = new Set((prev || []).map(t => t.id)); return [...add.filter(t => !ids.has(t.id)), ...(prev || [])]; });
+    const tags = [...new Set(add.flatMap(t => t.tags))].filter(t => !(state.tags || []).includes(t));
+    if (tags.length) update('tags', prev => [...new Set([...(prev || []), ...tags])]);
+    folioNotice(add.length === 1 ? `Added for today: “${add[0].title}”` : `Added ${add.length} routine tasks for today.`);
+  }, [state?.tasks, state?.tasksDeleted, weekTick]);
 
   /* A task ticked off anywhere: stop the focus timer wherever it is (its time
      is banked first), note the focus the task took, open the 5-minute debrief. */
