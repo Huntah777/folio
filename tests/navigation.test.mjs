@@ -1,5 +1,5 @@
 /* Navigation: six sections (Today, Tasks, Calendar, Notes, Journal, Study) and
-   Settings at the foot; Folders/Tags sit inside Notes, Work log inside Journal,
+   Settings at the foot; Tags sits inside Today, Folders inside Notes, Work log inside Journal,
    Handwriting lab inside Study. On a phone: four tabs and More. */
 import { chromium, BASE } from './lib/env.mjs';
 let fails = 0;
@@ -16,11 +16,13 @@ const sections = () => page.$$eval('.sidebar .nav-item[data-nav]:not(.nav-sub)',
 
 console.log('--- sidebar');
 check('six sections, in order', (await sections()).join('|') === 'Today|Tasks|Calendar|Notes|Journal|Study', (await sections()).join('|'));
-check('no sub-pages listed until you\'re in a section', !(await page.$('.nav-sub')));
-await page.click('.sidebar [data-nav="notes"]');
-check('in Notes: Folders and Tags appear under it', (await page.$$eval('.nav-sub', n => n.map(x => x.textContent))).join('|') === 'Folders|Tags');
+check('only the section you\'re in lists its sub-pages (Today → Tags)', (await page.$$eval('.nav-sub', n => n.map(x => x.textContent))).join('|') === 'Tags');
+await page.click('.sidebar [data-nav="today"]');
+check('in Today: Tags appears under it', (await page.$$eval('.nav-sub', n => n.map(x => x.textContent))).join('|') === 'Tags');
 await page.click('.sidebar [data-nav="tags"]');
-check('…and open', await view() === 'tags' && !!(await page.$('.sidebar [data-nav="tags"].active')));
+check('…and opens, Today staying open around it', await view() === 'tags' && !!(await page.$('.sidebar [data-nav="tags"].active')) && !!(await page.$('.sidebar [data-nav="today"].open')));
+await page.click('.sidebar [data-nav="notes"]');
+check('in Notes: just Folders under it', (await page.$$eval('.nav-sub', n => n.map(x => x.textContent))).join('|') === 'Folders');
 await page.click('.sidebar [data-nav="notes"]');
 check('Notes always opens your notes', await view() === 'notes');
 await page.click('.sidebar [data-nav="journal"]'); await page.click('.sidebar [data-nav="work"]');

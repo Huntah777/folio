@@ -7894,14 +7894,14 @@ function InstallBanner() {
 
 /* ── Sidebar ── */
 /* ── Navigation: six sections, the rest inside them ──
-   Notes holds Folders and Tags; Journal holds Personal and the Work log; Study
+   Today holds Tags (they span notes, tasks and the journal); Notes holds Folders; Journal holds Personal and the Work log; Study
    holds the Handwriting lab. Settings sits at the foot. Journal reopens on the
    side you were last on, Personal or Work log (per device). */
 const NAV_SECTIONS = [
-  { id:'today',    label:'Today',    icon:'today',   views:['today'] },
+  { id:'today',    label:'Today',    icon:'today',   views:['today', 'tags'], subs:[['today', 'Today'], ['tags', 'Tags']] },
   { id:'tasks',    label:'Tasks',    icon:'tasks',   views:['tasks'] },
   { id:'calendar', label:'Calendar', icon:'cal',     views:['calendar'] },
-  { id:'notes',    label:'Notes',    icon:'notes',   views:['notes', 'folders', 'tags'], subs:[['notes', 'All notes'], ['folders', 'Folders'], ['tags', 'Tags']] },
+  { id:'notes',    label:'Notes',    icon:'notes',   views:['notes', 'folders'], subs:[['notes', 'All notes'], ['folders', 'Folders']] },
   { id:'journal',  label:'Journal',  icon:'journal', views:['journal', 'work'], subs:[['journal', 'Personal'], ['work', 'Work log']], remember:true },
   { id:'student',  label:'Study',    icon:'student', views:['student', 'ink'], subs:[['student', 'Courses'], ['ink', 'Handwriting lab']] },
 ];
