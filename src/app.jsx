@@ -965,7 +965,7 @@ function retagEverywhere(state, update, from, to) {
 }
 
 /* Collections that carry soft-delete tombstones — see mergeById above. */
-const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses','flashcards','worklog'];
+const TOMBSTONE_COLLECTIONS = ['notes','tasks','meetings','journal','courses','flashcards','worklog','people'];
 
 /* Restoring a full-state backup (Admin → Data → Import) is a deliberate
    "make the app look like this snapshot" action, unlike a routine sync merge
@@ -4933,6 +4933,164 @@ function recurLabel(m) {
   return null;
 }
 
+/* ── People ──
+   A glossary of the people you meet, learnt from what you type as attendees.
+   state.people: [{ id, name, email, hidden?, created, updated }] — synced per
+   person. The id comes from the email (or the name when there's none), so two
+   devices learning the same person make the same record. Anyone named in a
+   meeting but not stored yet still shows (found in meetings); "removing" one
+   of those stores it as hidden so it stays gone. Meetings keep attendees as
+   a plain "Name, Name" string. */
+const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+const personId = (name, email) => 'p-' + String(email || name || '').trim().toLowerCase().replace(/[^a-z0-9@._-]+/g, '-').slice(0, 80);
+/* "Sam Patel <sam@x.com>", "sam@x.com" or "Sam Patel" */
+function parsePerson(raw) {
+  const t = String(raw || '').trim().replace(/^["']|["']$/g, '');
+  if (!t) return null;
+  const m = t.match(/^(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>$/);
+  if (m) return { name:m[1].replace(/^["']|["']$/g, '').trim(), email:m[2].toLowerCase() };
+  if (EMAIL_RE.test(t)) return { name:'', email:t.toLowerCase() };
+  return { name:t, email:'' };
+}
+const splitAttendees = s => String(s || '').split(/\s*[,;]\s*/).map(x => x.trim()).filter(Boolean);
+const personLabel = p => p.name || p.email;
+/* Everyone: stored people plus names found in meetings, with how often and
+   when you last met them. */
+function peopleIndex(state) {
+  const by = new Map();
+  for (const p of state.people || []) by.set(p.id, { ...p, meetings:0, last:'', stored:true });
+  const find = token => {
+    const t = token.toLowerCase();
+    for (const p of by.values()) if ((p.email && p.email === t) || (p.name && p.name.toLowerCase() === t)) return p;
+    return null;
+  };
+  for (const m of state.meetings || []) for (const tok of splitAttendees(m.attendees)) {
+    const parsed = parsePerson(tok); if (!parsed) continue;
+    let p = find(parsed.email || parsed.name) || (parsed.email && parsed.name ? find(parsed.name) : null);
+    if (!p) { const id = personId(parsed.name, parsed.email); p = { id, name:parsed.name, email:parsed.email, meetings:0, last:'', stored:false }; by.set(id, p); }
+    p.meetings++;
+    const d = m.exceptionDate || m.date || '';
+    if (d && d <= todayKey() && d > p.last) p.last = d;
+  }
+  return [...by.values()].filter(p => !p.hidden);
+}
+
+/* Attendees as chips with suggestions from the people you've met; whatever
+   you add is remembered (onLearn). */
+function AttendeesInput({ value, onChange, state, onLearn, placeholder = 'Names or emails' }) {
+  const [text, setText] = useState('');
+  const [hi, setHi] = useState(0);
+  const chips = splitAttendees(value);
+  const people = useMemo(() => peopleIndex(state), [state.people, state.meetings]);
+  const q = text.trim().toLowerCase();
+  const sugg = q ? people.filter(p => !chips.some(c => c.toLowerCase() === personLabel(p).toLowerCase())
+      && ((p.name || '').toLowerCase().includes(q) || (p.email || '').includes(q)))
+    .sort((a, b) => b.meetings - a.meetings || personLabel(a).localeCompare(personLabel(b))).slice(0, 6) : [];
+  const add = raw => {
+    const parsed = typeof raw === 'string' ? parsePerson(raw) : raw;
+    if (!parsed || !(parsed.name || parsed.email)) return;
+    const known = people.find(p => (parsed.email && p.email === parsed.email) || (parsed.name && p.name && p.name.toLowerCase() === parsed.name.toLowerCase()));
+    const person = known ? { ...known, name:known.name || parsed.name, email:known.email || parsed.email } : parsed;
+    const label = personLabel(person);
+    if (!chips.some(c => c.toLowerCase() === label.toLowerCase())) onChange([...chips, label].join(', '));
+    onLearn(person);
+    setText(''); setHi(0);
+  };
+  const remove = c => onChange(chips.filter(x => x !== c).join(', '));
+  return (
+    <div className="att">
+      <div className="att-box" onClick={e => e.currentTarget.querySelector('input')?.focus()}>
+        {chips.map(c => {
+          const p = people.find(x => personLabel(x).toLowerCase() === c.toLowerCase());
+          return (
+            <span key={c} className="att-chip" title={p?.email || c}>
+              {c}{p?.email && p.name && <span className="att-mail">{p.email}</span>}
+              <button type="button" aria-label={`Remove ${c}`} onClick={() => remove(c)}>×</button>
+            </span>
+          );
+        })}
+        <input value={text} placeholder={chips.length ? '' : placeholder} aria-label="Attendees"
+          onChange={e => { const v = e.target.value; if (/[,;]$/.test(v)) { add(v.slice(0, -1)); return; } setText(v); setHi(0); }}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown' && sugg.length) { e.preventDefault(); setHi(h => Math.min(sugg.length - 1, h + 1)); }
+            else if (e.key === 'ArrowUp' && sugg.length) { e.preventDefault(); setHi(h => Math.max(0, h - 1)); }
+            else if (e.key === 'Enter' && (text.trim() || sugg.length)) { e.preventDefault(); sugg[hi] ? add(sugg[hi]) : add(text); }
+            else if (e.key === 'Backspace' && !text && chips.length) remove(chips[chips.length - 1]);
+          }}
+          onBlur={() => { if (text.trim()) add(text); }}
+          onPaste={e => { const t = e.clipboardData?.getData('text') || ''; if (/[,;\n]/.test(t)) { e.preventDefault(); t.split(/[,;\n]+/).forEach(add); } }}/>
+      </div>
+      {sugg.length > 0 && (
+        <div className="att-sugg" role="listbox" aria-label="People you've met">
+          {sugg.map((p, i) => (
+            <button key={p.id} type="button" role="option" aria-selected={i === hi} className={i === hi ? 'on' : undefined}
+              onMouseDown={e => { e.preventDefault(); add(p); }}>
+              <span className="att-av">{(personLabel(p)[0] || '?').toUpperCase()}</span>
+              <span className="att-name">{p.name || p.email}</span>
+              {p.name && p.email && <span className="att-mail">{p.email}</span>}
+              {p.meetings > 0 && <span className="att-n">{p.meetings} meeting{p.meetings !== 1 ? 's' : ''}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* The glossary: everyone you've met, with their email — edit, add, remove. */
+function PeopleModal({ state, update, onClose }) {
+  const [q, setQ] = useState('');
+  const [adding, setAdding] = useState('');
+  useEffect(() => { const k = e => { if (e.key === 'Escape') onClose(); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [onClose]);
+  const people = peopleIndex(state).sort((a, b) => b.meetings - a.meetings || personLabel(a).localeCompare(personLabel(b)));
+  const qq = q.trim().toLowerCase();
+  const shown = people.filter(p => !qq || (p.name || '').toLowerCase().includes(qq) || (p.email || '').includes(qq));
+  const save = (p, patch) => update('people', prev => {
+    const list = prev || [], now = Date.now(), cur = list.find(x => x.id === p.id);
+    const next = { id:p.id, name:p.name, email:p.email, created:cur?.created || now, ...(cur || {}), ...patch, updated:now };
+    return cur ? list.map(x => x.id === p.id ? next : x) : [...list, next];
+  });
+  const addNew = () => { const parsed = parsePerson(adding); if (!parsed) return; save({ id:personId(parsed.name, parsed.email), ...parsed }, parsed); setAdding(''); };
+  const withEmail = people.filter(p => p.email).length;
+  return (
+    <div className="modal-bg" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal fadeUp people-modal" role="dialog" aria-label="People">
+        <div className="wn-head">
+          <div style={{ flex:1 }}>
+            <div style={{ fontFamily:'Fraunces,serif', fontSize:17, fontWeight:600 }}>People</div>
+            <div style={{ fontSize:11.5, color:'var(--text-secondary)' }}>{people.length} people · {withEmail} with an email — learnt from your meetings</div>
+          </div>
+          <button type="button" className="wn-close" aria-label="Close" onClick={onClose}>×</button>
+        </div>
+        <div className="wn-body scrollbar">
+          <form className="people-add" onSubmit={e => { e.preventDefault(); addNew(); }}>
+            <input className="input" value={adding} onChange={e => setAdding(e.target.value)} placeholder="Add someone — Name <email@work.com>" aria-label="Add a person"/>
+            <button type="submit" className="btn-primary" disabled={!adding.trim()} style={{ opacity:adding.trim() ? 1 : .5 }}>Add</button>
+          </form>
+          {people.length > 6 && <input type="search" className="input" value={q} onChange={e => setQ(e.target.value)} placeholder="Find someone…" aria-label="Find someone"/>}
+          {shown.length === 0 && <div style={{ fontSize:13, color:'var(--text-muted)', padding:'6px 2px' }}>{people.length ? 'No one matches.' : 'No one yet — add attendees to a meeting and they\'ll appear here.'}</div>}
+          <div className="people-list">
+            {shown.map(p => (
+              <div key={p.id} className="people-row">
+                <span className="att-av big">{(personLabel(p)[0] || '?').toUpperCase()}</span>
+                <div className="people-fields">
+                  <input defaultValue={p.name} placeholder="Name" aria-label={`Name of ${personLabel(p)}`}
+                    onBlur={e => { const v = e.target.value.trim(); if (v !== (p.name || '')) save(p, { name:v }); }}/>
+                  <input defaultValue={p.email} placeholder="email@…" aria-label={`Email of ${personLabel(p)}`} inputMode="email"
+                    onBlur={e => { const v = e.target.value.trim().toLowerCase(); if (v !== (p.email || '')) save(p, { email:v }); }}/>
+                </div>
+                <span className="people-meta">{p.meetings ? `${p.meetings} meeting${p.meetings !== 1 ? 's' : ''}` : 'No meetings'}{p.last ? ` · last ${parseKey(p.last).toLocaleDateString('en-GB', { day:'numeric', month:'short' })}` : ''}</span>
+                <button type="button" className="work-x" aria-label={`Remove ${personLabel(p)}`} title="Remove from People (meetings keep their names)"
+                  onClick={() => save(p, { hidden:true })}>×</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CalendarView({ state, update, isMobile }) {
   const cafeUI = useContext(CafeCtx);
   const [showModal, setShowModal] = useState(false);
@@ -4953,6 +5111,26 @@ function CalendarView({ state, update, isMobile }) {
   const [view, setViewRaw] = useState(() => { try { const v = localStorage.getItem(CAL_VIEW_KEY); if (CAL_VIEWS.some(x => x.id === v)) return v; } catch {} return isMobile ? 'day' : 'week'; });
   const setView = v => { setViewRaw(v); try { localStorage.setItem(CAL_VIEW_KEY, v); } catch {} };
   const [editDay, setEditDay] = useState(null);   /* the occurrence's day an edit/delete is about */
+  const [showPeople, setShowPeople] = useState(false);
+  /* attendees typed into the open dialog, remembered only when the meeting is
+     saved (a cancelled dialog's half-typed name isn't kept) */
+  const pendingPeople = useRef({});
+  const holdPerson = p => { if (p) pendingPeople.current[personLabel(p).toLowerCase()] = p; };
+  const learnAttendees = attendees => {
+    for (const label of splitAttendees(attendees)) learnPerson(pendingPeople.current[label.toLowerCase()] || parsePerson(label));
+    pendingPeople.current = {};
+  };
+  /* remember a person typed as an attendee (new, or a name/email added to someone known) */
+  const learnPerson = p => {
+    if (!p || !(p.name || p.email)) return;
+    update('people', prev => {
+      const list = prev || [], now = Date.now();
+      const cur = list.find(x => (p.email && x.email === p.email) || (p.name && x.name && x.name.toLowerCase() === p.name.toLowerCase()) || x.id === p.id);
+      if (!cur) return [...list, { id:p.id || personId(p.name, p.email), name:p.name || '', email:p.email || '', created:now, updated:now }];
+      const patch = { ...(!cur.name && p.name ? { name:p.name } : {}), ...(!cur.email && p.email ? { email:p.email } : {}), ...(cur.hidden ? { hidden:false } : {}) };
+      return Object.keys(patch).length ? list.map(x => x === cur ? { ...x, ...patch, updated:now } : x) : list;
+    });
+  };
 
   useEffect(() => {
     if (notifPerm !== 'granted' || !('serviceWorker' in navigator)) {
@@ -5046,6 +5224,7 @@ function CalendarView({ state, update, isMobile }) {
   /* a new meeting on a day (the selected one by default), optionally at a time
      — clicking an empty slot in the time grid fills both */
   const openModal = (dateKey = selDate, time = null) => {
+    pendingPeople.current = {};
     setForm({ ...BLANK_FORM, date:dateKey, ...(time ? { time } : {}), recurrenceDays:[parseKey(dateKey).getDay()] });
     setShowModal(true);
   };
@@ -5063,6 +5242,7 @@ function CalendarView({ state, update, isMobile }) {
       updated: Date.now(),
     };
     update('meetings',[...state.meetings, m]);
+    learnAttendees(m.attendees);
     setShowModal(false);
   };
 
@@ -5077,6 +5257,7 @@ function CalendarView({ state, update, isMobile }) {
   };
 
   const openEditMeeting = (m, dayKey = selDate) => {
+    pendingPeople.current = {};
     setEditModal(m);
     setEditDay(dayKey);
     setConfirmDel(null);
@@ -5152,6 +5333,7 @@ function CalendarView({ state, update, isMobile }) {
       update('meetings', state.meetings.map(x=>x.id===m.id?{...x,...updates,updated:Date.now()}:x));
     }
     if (day !== fromKey) update('ui', { ...state.ui, calDate:day });
+    learnAttendees(updates.attendees);
     setEditModal(null);
   };
 
@@ -5374,6 +5556,10 @@ function CalendarView({ state, update, isMobile }) {
             ))}
           </div>
           <button type="button" className="btn-primary cal-add" onClick={() => openModal(view === 'month' || view === 'day' ? selDate : (gridDays.some(d => fmtKey(d) === today) ? today : fmtKey(gridDays[0])))}>+ {isMobile ? 'Meeting' : 'Add meeting'}</button>
+          <button type="button" className="cal-icon cal-people-btn" onClick={() => setShowPeople(true)} title="People you meet, with their emails" aria-label="People">
+            <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            {!isMobile && <span style={{fontSize:12.5,fontWeight:700}}>People</span>}
+          </button>
           <button onClick={requestNotifPerm} className="cal-icon"
             title={notifPerm!=='granted'?'Enable alerts':pushActive?'Background push active':'Alerts on (foreground only)'}
             style={{color:notifPerm==='granted'?(pushActive?'var(--warning)':'var(--success)'):'var(--text-muted)'}}>
@@ -5574,6 +5760,8 @@ function CalendarView({ state, update, isMobile }) {
       </div>
       )}
 
+      {showPeople && <PeopleModal state={state} update={update} onClose={() => setShowPeople(false)}/>}
+
       {/* ── add meeting modal ── */}
       {showModal&&(
         <div className="modal-bg" onClick={e=>{if(e.target===e.currentTarget)setShowModal(false)}}>
@@ -5610,7 +5798,7 @@ function CalendarView({ state, update, isMobile }) {
               {/* attendees */}
               <div>
                 <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Attendees</label>
-                <input className="input" value={form.attendees} onChange={e=>setForm({...form,attendees:e.target.value})} placeholder="Names or emails"/>
+                <AttendeesInput value={form.attendees} onChange={v=>setForm(f=>({...f,attendees:v}))} state={state} onLearn={holdPerson}/>
               </div>
 
               {/* recurrence type */}
@@ -5724,7 +5912,12 @@ function CalendarView({ state, update, isMobile }) {
               </div>
               <div>
                 <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Attendees</label>
-                <input className="input" value={editForm.attendees} onChange={e=>setEditForm({...editForm,attendees:e.target.value})} placeholder="Names or emails"/>
+                <AttendeesInput value={editForm.attendees} onChange={v=>setEditForm(f=>({...f,attendees:v}))} state={state} onLearn={holdPerson}/>
+                {(() => { const ppl = peopleIndex(state), mails = splitAttendees(editForm.attendees).map(c => ppl.find(p => personLabel(p).toLowerCase() === c.toLowerCase())?.email).filter(Boolean);
+                  return mails.length > 0 && <button type="button" className="cafe-shelf-link att-copy" onClick={() => { const list = mails.join('; ');
+                    Promise.resolve().then(() => navigator.clipboard.writeText(list))
+                      .then(() => folioNotice(`Copied ${mails.length} email${mails.length !== 1 ? 's' : ''}.`))
+                      .catch(() => folioNotice(`Couldn't copy — ${list}`)); }}>Copy {mails.length} email{mails.length !== 1 ? 's' : ''}</button>; })()}
               </div>
               {editScope==='all' && (
                 <div>

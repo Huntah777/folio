@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=1a41597a81"></script>
+<script src="/boot.js?v=f04d37a20c"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=1a41597a81"></script>
+<script src="/tw-config.js?v=f04d37a20c"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -221,6 +221,32 @@ input:focus,textarea:focus{outline:none}
 .tick.on{background:var(--accent);border-color:var(--accent)}
 
 /* cal */
+.att{display:flex;flex-direction:column;gap:6px}
+.att-box{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:40px;box-sizing:border-box;padding:5px 8px;border-radius:10px;background:var(--bg-surface-2);border:1px solid var(--border);cursor:text}
+.att-box:focus-within{border-color:var(--accent)}
+.att-box input{flex:1;min-width:120px;background:none;border:none;outline:none;color:var(--text-primary);font-family:'Manrope',sans-serif;font-size:14px;padding:4px 2px}
+.att-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;border-radius:99px;padding:3px 4px 3px 10px;background:var(--accent-ring);color:var(--text-primary);font-size:12.5px;font-weight:700}
+.att-chip .att-mail{font-weight:500;color:var(--text-secondary);font-size:11.5px}
+.att-chip button{border:none;background:none;color:var(--text-secondary);cursor:pointer;font-size:15px;line-height:1;padding:0 4px}
+.att-sugg{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:10px;padding:4px;background:var(--modal-bg)}
+.att-sugg button{display:flex;align-items:center;gap:8px;background:none;border:none;border-radius:7px;padding:6px 8px;text-align:left;cursor:pointer;font-family:'Manrope',sans-serif;color:var(--text-primary);min-width:0}
+.att-sugg button.on,.att-sugg button:hover{background:var(--accent-soft)}
+.att-av{width:24px;height:24px;border-radius:99px;background:var(--accent);color:#fff;font-size:11.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.att-av.big{width:32px;height:32px;font-size:13px}
+.att-name{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att-sugg .att-mail{font-size:11.5px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.att-n{font-size:11px;color:var(--text-muted);white-space:nowrap;margin-left:auto}
+.att-copy{margin-top:6px;font-size:12px!important}
+.people-modal{width:560px;max-width:100%;max-height:100%;display:flex;flex-direction:column;overflow:hidden}
+.people-add{display:flex;gap:8px}
+.people-list{display:flex;flex-direction:column;gap:6px}
+.people-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:var(--fill);border:1px solid var(--border);min-width:0}
+.people-fields{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.people-fields input{background:none;border:1px solid transparent;border-radius:6px;color:var(--text-primary);font-family:'Manrope',sans-serif;font-size:13.5px;font-weight:700;padding:2px 6px;outline:none;min-width:0}
+.people-fields input + input{font-weight:500;font-size:12.5px;color:var(--text-secondary)}
+.people-fields input:focus{border-color:var(--accent);background:var(--bg-surface-2)}
+.people-meta{font-size:11.5px;color:var(--text-muted);white-space:nowrap}
+@media(max-width:600px){.people-meta{display:none}}
 .cal-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}
 .cal-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .cal-nav{display:flex;gap:4px}
@@ -1003,7 +1029,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=1a41597a81"></script>
+<script src="/app.js?v=f04d37a20c"></script>
 
 </body>
 </html>
