@@ -1,6 +1,7 @@
-/* Ticking a task off stops the focus timer wherever it is (banking its time),
-   records the focus the task took, and opens a 5-minute debrief whose notes
-   are saved into the task's notes. */
+/* Ticking a task off stops the focus timer if it's on that task (banking its
+   time), records the focus the task took, and opens a 5-minute debrief whose
+   notes are saved into the task's notes. A timer on something else — or a
+   break — carries on beside the debrief. */
 import { chromium, BASE } from './lib/env.mjs';
 import { go } from './lib/nav.mjs';
 let fails = 0;
@@ -46,15 +47,16 @@ t = await task('pay');
 check('debrief saved under the task\'s existing notes, with the focus time', /^Ran locally first\.\n\n\*\*Debrief · .* · 20m focus\*\*\nIt was the client secret needing to be updated\.$/.test(t.taskNotes), t.taskNotes);
 check('the panel closes', !(await page.$('.debrief')));
 
-console.log('--- a timer on something else stops too');
+console.log('--- a timer on something else keeps going');
 await page.selectOption('select[aria-label="What are you focusing on?"]', 't:other');
 await page.click('.cafe-top button:has-text("Start 25m focus")');
 await page.clock.runFor(5 * MIN); await page.waitForTimeout(200);
 await page.click('button[aria-label="Mark \\"Update CR\\" done"]');
 await page.waitForSelector('.debrief');
-check('ticking another task stops the running timer anyway', /Start 25m focus/.test(await page.textContent('.cafe-top')));
-check('…and banks its 5 minutes on the task it was on', (await task('other')).timeSpent === 300, String((await task('other')).timeSpent));
-check('the debrief says no focus was logged on this one', /No focus time logged/.test(await page.textContent('.debrief')));
+check('ticking a different task leaves the running timer alone', /Focusing/.test(await page.textContent('[data-timer-card]')) && /Deploy to live/.test(await page.textContent('[data-timer-card]')));
+check('the debrief says no focus was logged on this one, timer not stopped', /No focus time logged/.test(await page.textContent('.debrief')) && !/timer stopped/.test(await page.textContent('.debrief')));
+await page.click('[data-timer-card] button:has-text("End")'); await page.waitForTimeout(150);
+check('the other task still gets its 5 minutes when you end it', (await task('other')).timeSpent === 300, String((await task('other')).timeSpent));
 await page.clock.runFor(5 * MIN + 1000); await page.waitForTimeout(150);
 check('after 5 minutes: time\'s up (it stays until you close it)', /time's up/.test(await page.textContent('.debrief')));
 await page.click('.debrief button:has-text("Skip")');
