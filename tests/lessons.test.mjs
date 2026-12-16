@@ -86,8 +86,9 @@ check('completed date and time saved', l7.done && `${d7.getHours()}:${d7.getMinu
 check('revision is worked out from the completion date', !!(await page.$('.modal >> text=Next revision: Today')));
 await page.keyboard.press('Escape');
 await page.click('.sidebar .nav-item:has-text("Calendar")');
+await page.click('.cal-views button:has-text("Month")');
 await page.waitForTimeout(300);
-check('calendar shows the scheduled lesson', !!(await page.$('.cal-cell.today .cal-rev.plan')) && !!(await page.$('.cal-study-row:has-text("Small one renamed")')) && /18:30/.test(await page.textContent('.cal-study-row:has-text("Small one renamed")')));
+check('calendar shows the scheduled lesson', !!(await page.$('.cal-cell.today .cal-chip.plan')) && !!(await page.$('.cal-study-row:has-text("Small one renamed")')) && /18:30/.test(await page.textContent('.cal-study-row:has-text("Small one renamed")')));
 await page.click('.sidebar .nav-item:has-text("Today")');
 await page.waitForTimeout(300);
 check('Today chalkboard lists the lesson with its time', !!(await page.$('.cafe-board .cafe-board-row:has-text("Small one renamed")')) && /18:30/.test(await page.textContent('.cafe-board')));

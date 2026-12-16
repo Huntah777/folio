@@ -4864,6 +4864,13 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
 
 /* ── CalendarView ── */
 const BLANK_FORM = { title:'', time:'09:00', duration:30, attendees:'', recurrence:'none', recurrenceDays:[], recurrenceEnd:'' };
+const CAL_VIEW_KEY = 'folio_cal_view';
+const CAL_VIEWS = [
+  { id:'day',      label:'Day',       short:'Day' },
+  { id:'workweek', label:'Work week', short:'Work' },
+  { id:'week',     label:'Week',      short:'Week' },
+  { id:'month',    label:'Month',     short:'Month' },
+];
 
 function occursOnDay(m, d) {
   const key = fmtKey(d);
@@ -4910,6 +4917,11 @@ function CalendarView({ state, update, isMobile }) {
   const [editScope,  setEditScope]  = useState('all');
   const [confirmDel, setConfirmDel] = useState(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  /* Day · Work week · Week · Month, remembered per device. Week on a computer,
+     Day on a phone (a week of columns is too narrow there). */
+  const [view, setViewRaw] = useState(() => { try { const v = localStorage.getItem(CAL_VIEW_KEY); if (CAL_VIEWS.some(x => x.id === v)) return v; } catch {} return isMobile ? 'day' : 'week'; });
+  const setView = v => { setViewRaw(v); try { localStorage.setItem(CAL_VIEW_KEY, v); } catch {} };
+  const [editDay, setEditDay] = useState(null);   /* the occurrence's day an edit/delete is about */
 
   useEffect(() => {
     if (notifPerm !== 'granted' || !('serviceWorker' in navigator)) {
@@ -4936,6 +4948,18 @@ function CalendarView({ state, update, isMobile }) {
   const calDate = state.ui.calDate ? parseKey(state.ui.calDate) : new Date();
   const selDate = state.ui.calDate || todayKey();
   const { times: selSalahTimes } = useSalahTimes(selDate, state.salah);
+  /* the whole month's prayer times (plus the next month's, for a week that
+     runs over) so every day in the week shows its own */
+  const [salahDays, setSalahDays] = useState(null);
+  useEffect(() => {
+    const sl = state.salah;
+    if (!sl?.enabled || sl.lat == null || sl.lng == null) { setSalahDays(null); return; }
+    let dead = false;
+    const next = (() => { const d = parseKey(selDate); d.setDate(d.getDate() + 7); return fmtKey(d); })();
+    Promise.all([...new Set([selDate.slice(0, 7), next.slice(0, 7)])].map(m => loadSalahMonth(`${m}-01`, sl).catch(() => null)))
+      .then(rs => { if (!dead) setSalahDays(Object.assign({}, ...rs.map(r => r?.days || {}))); });
+    return () => { dead = true; };
+  }, [selDate.slice(0, 7), state.salah?.enabled, state.salah?.lat, state.salah?.lng, state.salah?.method, state.salah?.asr]);
 
   const year = calDate.getFullYear(), month = calDate.getMonth();
   const firstDay = monIdx(new Date(year,month,1).getDay());
@@ -4944,10 +4968,9 @@ function CalendarView({ state, update, isMobile }) {
   const isToday = selDate === today;
 
   useEffect(() => {
-    if (!isToday) return;
     const id = setInterval(() => setNowTick(Date.now()), 30000);
     return () => clearInterval(id);
-  }, [isToday]);
+  }, []);
 
   const cells = [];
   for(let i=0;i<firstDay;i++) cells.push(null);
@@ -4982,13 +5005,19 @@ function CalendarView({ state, update, isMobile }) {
   const cardTotal = d => d ? [...d.cards.values()].reduce((s, x) => s + x.n, 0) : 0;
   const selDayMeetings = meetingsOnDay(parseKey(selDate)).sort((a,b)=>a.time.localeCompare(b.time));
 
-  const nav = dir => { const d=new Date(year,month+dir,1); update('ui',{...state.ui,calDate:fmtKey(d)}); };
-
-  const resetForm = () => {
-    /* default weekly days to the day-of-week of the selected date */
-    setForm({...BLANK_FORM, recurrenceDays:[parseKey(selDate).getDay()]});
+  const nav = dir => {
+    const d = view === 'month' ? new Date(year, month + dir, 1)
+      : (() => { const x = parseKey(selDate); x.setDate(x.getDate() + dir * (view === 'day' ? 1 : 7)); return x; })();
+    update('ui', { ...state.ui, calDate:fmtKey(d) });
   };
-  const openModal = () => { resetForm(); setShowModal(true); };
+  const goDay = (k, v) => { update('ui', { ...state.ui, calDate:k }); if (v) setView(v); };
+
+  /* a new meeting on a day (the selected one by default), optionally at a time
+     — clicking an empty slot in the time grid fills both */
+  const openModal = (dateKey = selDate, time = null) => {
+    setForm({ ...BLANK_FORM, date:dateKey, ...(time ? { time } : {}), recurrenceDays:[parseKey(dateKey).getDay()] });
+    setShowModal(true);
+  };
 
   const addMeeting = e => {
     e.preventDefault();
@@ -4996,7 +5025,7 @@ function CalendarView({ state, update, isMobile }) {
     const m = {
       id: uid(),
       title: form.title, time: form.time, duration: form.duration,
-      attendees: form.attendees, date: selDate, noteId: '',
+      attendees: form.attendees, date: form.date || selDate, noteId: '',
       recurrence: form.recurrence,
       recurrenceDays: form.recurrence==='weekly' ? form.recurrenceDays : [],
       recurrenceEnd: form.recurrence!=='none' ? form.recurrenceEnd : '',
@@ -5006,23 +5035,26 @@ function CalendarView({ state, update, isMobile }) {
     setShowModal(false);
   };
 
-  const openMeetingNote = m => {
+  const openMeetingNote = (m, dayKey = selDate) => {
     const recLine = recurLabel(m) ? `\n**Recurrence:** ${recurLabel(m)}${m.recurrenceEnd?' until '+m.recurrenceEnd:''}` : '';
     const body = `## Attendees\n${m.attendees||'—'}\n\n## Agenda\n- \n\n## Notes\n\n## Action Items\n- [ ] ${recLine}`;
-    const n = { id:uid(), emoji:'🗓', title:`${m.title} — ${selDate}`, body, tags:['#meeting'], links:[], images:[], created:Date.now(), updated:Date.now() };
+    const n = { id:uid(), emoji:'🗓', title:`${m.title} — ${dayKey}`, body, tags:['#meeting'], links:[], images:[], created:Date.now(), updated:Date.now() };
+    if (m.noteId && state.notes.some(x => x.id === m.noteId)) { update('ui', { ...state.ui, view:'notes', noteId:m.noteId }); return; }
     update('notes',[n,...state.notes]);
     update('meetings',state.meetings.map(x=>x.id===m.id?{...x,noteId:n.id,updated:Date.now()}:x));
     update('ui',{...state.ui,view:'notes',noteId:n.id});
   };
 
-  const openEditMeeting = m => {
+  const openEditMeeting = (m, dayKey = selDate) => {
     setEditModal(m);
+    setEditDay(dayKey);
+    setConfirmDel(null);
     setEditScope('all');
     setEditForm({
       title:m.title, time:m.time, duration:m.duration, attendees:m.attendees||'',
       recurrence:m.recurrence||'none', recurrenceDays:m.recurrenceDays||[],
       recurrenceEnd:m.recurrenceEnd||'',
-      day: m.exceptionDate || ((m.recurrence && m.recurrence !== 'none') ? selDate : m.date),
+      day: m.exceptionDate || ((m.recurrence && m.recurrence !== 'none') ? dayKey : m.date),
     });
   };
 
@@ -5058,6 +5090,13 @@ function CalendarView({ state, update, isMobile }) {
     update('ui', { ...state.ui, calDate:toKey });
   };
 
+  /* dropped in the time grid: that day, that time (one occurrence of a series) */
+  const dropMeetingAt = (id, fromKey, toKey, time) => {
+    const m = state.meetings.find(x => x.id === id);
+    if (!m || (toKey === fromKey && time === m.time)) return;
+    update('meetings', movedMeetings(state.meetings, m, fromKey, toKey, 'one', { time }));
+  };
+
   const submitEditMeeting = e => {
     e.preventDefault();
     if (!editForm.title.trim()) return;
@@ -5070,11 +5109,12 @@ function CalendarView({ state, update, isMobile }) {
       recurrenceDays:editForm.recurrence==='weekly'?editForm.recurrenceDays:[],
       recurrenceEnd:editForm.recurrence!=='none'?editForm.recurrenceEnd:'',
     };
-    const day = editForm.day || selDate;
-    const fromKey = m.exceptionDate || (isRecurring ? selDate : m.date);
+    const occDay = editDay || selDate;
+    const day = editForm.day || occDay;
+    const fromKey = m.exceptionDate || (isRecurring ? occDay : m.date);
     if (isRecurring && editScope==='one' && !m.exceptionDate) {
       const { recurrence, recurrenceDays, recurrenceEnd, ...occUpdates } = updates;
-      update('meetings', movedMeetings(state.meetings, m, selDate, day, 'one', occUpdates));
+      update('meetings', movedMeetings(state.meetings, m, occDay, day, 'one', occUpdates));
     } else if (day !== fromKey) {
       update('meetings', movedMeetings(state.meetings, m, fromKey, day, 'all', updates));
     } else {
@@ -5098,12 +5138,12 @@ function CalendarView({ state, update, isMobile }) {
     setConfirmDel(m.id === confirmDel ? null : m.id);
   };
 
-  const doDeleteOne = m => {
+  const doDeleteOne = (m, dayKey = selDate) => {
     if (m.exceptionDate) {
       update('meetings', state.meetings.filter(x=>x.id!==m.id));
       tombstoneMeetings([m.id]);
     } else {
-      update('meetings', state.meetings.map(x=>x.id===m.id?{...x,exceptions:[...(x.exceptions||[]),selDate],updated:Date.now()}:x));
+      update('meetings', state.meetings.map(x=>x.id===m.id?{...x,exceptions:[...(x.exceptions||[]),dayKey],updated:Date.now()}:x));
     }
     setConfirmDel(null);
   };
@@ -5125,33 +5165,193 @@ function CalendarView({ state, update, isMobile }) {
     color: active ? '#fff' : 'var(--text-secondary)',
   });
 
-  return (
-    <div className={isMobile?'cal-phone-scroll':undefined} style={{display:'flex',flex:1,minHeight:0,overflowX:'hidden',overflowY:isMobile?'auto':'hidden',flexDirection:isMobile?'column':'row'}}>
+  /* ── what's on a day ── */
+  const tasksDueOn = k => (state.tasks || []).filter(t => !t.done && !t.archived && t.due === k);
+  /* all-day items: study plan, revision, assignments, course ends, tasks due */
+  const allDayItems = k => {
+    const out = [], sd = studyOn(k);
+    if (sd) {
+      sd.planned.forEach(x => out.push({ key:'p' + x.lesson.id, tone:'plan', label:x.lesson.title, meta:`${x.lesson.planTime ? x.lesson.planTime + ' · ' : ''}${x.course.title}`,
+        go:() => goRevise(update, state, x.course.id, x.lesson.id, false), tick:() => patchLesson(update, x.course.id, x.lesson.id, { done:true, doneAt:Date.now(), revisions:0, lastRevised:null }) }));
+      const revN = cardTotal(sd) + sd.lessons.length;
+      if (revN) out.push({ key:'rev', tone:'rev', label:`Revise ${revN}`, meta:[cardTotal(sd) ? `${cardTotal(sd)} card${cardTotal(sd) !== 1 ? 's' : ''}` : '', sd.lessons.length ? `${sd.lessons.length} lesson${sd.lessons.length !== 1 ? 's' : ''}` : ''].filter(Boolean).join(' · '),
+        go:() => { const c = [...sd.cards.values()][0]?.course || sd.lessons[0]?.course; if (c) goRevise(update, state, c.id); } });
+      sd.assigns.forEach(x => out.push({ key:'a' + x.a.id, tone:'due', label:x.a.title, meta:`${x.a.due < today ? 'Overdue' : 'Due'} · ${x.course.title}`, go:() => goRevise(update, state, x.course.id, null, false) }));
+      sd.ends.forEach(c => out.push({ key:'e' + c.id, tone:'due', label:`${c.title} ends`, meta:'Course target date', go:() => goRevise(update, state, c.id, null, false) }));
+    }
+    tasksDueOn(k).forEach(t => out.push({ key:'t' + t.id, tone:'task', label:t.title, meta:`Task${t.priority && t.priority !== 'none' ? ' · ' + t.priority : ''}`, go:() => update('ui', { ...state.ui, view:'tasks' }) }));
+    return out;
+  };
+  const prayersOn = d => {
+    if (!state.salah?.enabled || state.salah?.lat === null) return [];
+    const pt = fmtKey(d) === selDate && selSalahTimes ? selSalahTimes : (salahDays ? salahDayFrom(salahDays, fmtKey(d), state.salah) : null);
+    if (!pt) return [];
+    return PRAYER_NAMES.filter(p => state.salah.prayers?.[p] !== false && pt[p] && pt[p] !== '--:--')
+      .map(p => { const [h, m] = String(pt[p]).split(':').map(Number); return { name:PRAYER_LABELS[p], time:String(pt[p]).slice(0, 5), mins:h * 60 + m }; });
+  };
+  const toMins = t => { const [h, m] = String(t || '00:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  const hhmm = mins => `${String(Math.floor(mins / 60) % 24).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 
-      {/* ── month grid ── */}
-      <div style={{flex:1,padding:isMobile?'10px 6px':'24px 24px 24px 40px',overflow:isMobile?'visible':'auto',minWidth:0}}
-        className={[isMobile?'':'scrollbar', cafeUI?'cafe-cal-sheet':''].join(' ').trim() || undefined}>
-        <div style={{display:'flex',alignItems:'center',gap:isMobile?6:16,marginBottom:isMobile?10:20,flexWrap:isMobile?'wrap':'nowrap'}}>
-          <button onClick={()=>nav(-1)} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:16,flexShrink:0}}>‹</button>
-          <h2 style={{fontFamily:'Fraunces,serif',fontSize:isMobile?16:22,fontWeight:600,flex:1,minWidth:0}}>{MONTHS[month]} {year}</h2>
-          <button onClick={()=>nav(1)} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:16,flexShrink:0}}>›</button>
-          <button onClick={()=>update('ui',{...state.ui,calDate:today})} style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 10px',cursor:'pointer',fontSize:isMobile?11:12,flexShrink:0}}>Today</button>
-          <button onClick={requestNotifPerm}
+  /* ── time grid (Day, Work week, Week) ── */
+  const HOUR_H = isMobile ? 52 : 58;
+  const gridDays = view === 'day' ? [parseKey(selDate)]
+    : (() => { const m = getMondayOfWeek(parseKey(selDate).getTime()); return Array.from({ length:view === 'workweek' ? 5 : 7 }, (_, i) => { const d = new Date(m); d.setDate(m.getDate() + i); return d; }); })();
+  const gridMeetings = gridDays.map(d => meetingsOnDay(d).map(m => ({ m, start:toMins(m.time), end:toMins(m.time) + Math.max(15, Number(m.duration) || 30) })).sort((a, b) => a.start - b.start || b.end - a.end));
+  const startH = Math.min(7, ...gridMeetings.flat().map(x => Math.floor(x.start / 60)));
+  const endH = Math.max(20, ...gridMeetings.flat().map(x => Math.ceil(x.end / 60)));
+  const gridH = (endH - startH) * HOUR_H;
+  const yOf = mins => (mins - startH * 60) / 60 * HOUR_H;
+  /* side-by-side lanes for meetings that overlap */
+  const laneOut = evs => {
+    const out = []; let cluster = [], clusterEnd = -1;
+    const flush = () => { const lanes = []; cluster.forEach(ev => { let i = lanes.findIndex(end => end <= ev.start); if (i < 0) { i = lanes.length; lanes.push(0); } lanes[i] = ev.end; ev.lane = i; }); cluster.forEach(ev => out.push({ ...ev, lanes:lanes.length })); cluster = []; };
+    evs.forEach(ev => { if (ev.start >= clusterEnd && cluster.length) flush(); cluster.push(ev); clusterEnd = Math.max(clusterEnd, ev.end); });
+    if (cluster.length) flush();
+    return out;
+  };
+  const bodyRef = useRef(null);
+  /* open the grid at the start of the working day (or an hour before now, today) */
+  useLayoutEffect(() => {
+    const el = bodyRef.current; if (!el || view === 'month') return;
+    const showsToday = gridDays.some(d => fmtKey(d) === today);
+    const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    const first = Math.min(...gridMeetings.flat().map(x => x.start), 8 * 60);
+    el.scrollTop = Math.max(0, yOf(showsToday ? Math.min(nowM - 60, first) : first) - 8);
+    /* on a narrow screen the week scrolls sideways: start at today (or the selected day) */
+    const idx = gridDays.findIndex(d => fmtKey(d) === (showsToday ? today : selDate));
+    const col = el.querySelectorAll('.cal-col')[idx];
+    if (idx > 0 && col && el.scrollWidth > el.clientWidth) el.scrollLeft = col.offsetLeft - 54;
+  }, [view, selDate]);
+  const slotTime = (e, el) => { const r = el.getBoundingClientRect(); const mins = startH * 60 + (e.clientY - r.top) / HOUR_H * 60; return hhmm(Math.max(0, Math.min(23 * 60 + 45, Math.round(mins / 15) * 15))); };
+  const nowD = new Date(nowTick), nowM = nowD.getHours() * 60 + nowD.getMinutes();
+  const dayHead = d => {
+    const k = fmtKey(d), items = allDayItems(k), cap = view === 'day' ? 99 : 3;
+    return (
+      <div key={k} className={`cal-col-head${k === today ? ' today' : ''}${k === selDate && view !== 'day' ? ' sel' : ''}`}>
+        <button type="button" className="cal-col-date" onClick={() => goDay(k, view === 'day' ? null : 'day')} title={view === 'day' ? undefined : 'Open this day'}>
+          <span className="cal-col-dow">{d.toLocaleDateString('en-GB', { weekday:view === 'day' ? 'long' : 'short' })}</span>
+          <span className="cal-col-num">{d.getDate()}</span>
+        </button>
+        {items.length > 0 && (
+          <div className="cal-allday">
+            {items.slice(0, cap).map(it => (
+              <div key={it.key} className={`cal-chip ${it.tone}`} role="button" tabIndex={0} title={`${it.label} — ${it.meta}`} onClick={it.go} onKeyDown={e => { if (e.key === 'Enter') it.go(); }}>
+                <span className="cal-chip-label">{it.label}</span>
+                {view === 'day' && <span className="cal-chip-meta">{it.meta}</span>}
+                {view === 'day' && it.tick && <button type="button" className="fc-mini" onClick={e => { e.stopPropagation(); it.tick(); }}>Done</button>}
+              </div>
+            ))}
+            {items.length > cap && <button type="button" className="cal-more" onClick={() => goDay(k, 'day')}>+{items.length - cap} more</button>}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const timeGrid = (
+    <div className="cal-grid" style={{ '--cols':gridDays.length, '--hour':HOUR_H + 'px' }}>
+      <div className="cal-grid-body scrollbar" ref={bodyRef}>
+        <div className="cal-grid-head">
+          <div className="cal-gutter-head"/>
+          {gridDays.map(dayHead)}
+        </div>
+        <div className="cal-grid-inner" style={{ height:gridH }}>
+          <div className="cal-gutter">
+            {Array.from({ length:endH - startH }, (_, i) => <span key={i} style={{ top:i * HOUR_H }}>{String(startH + i).padStart(2, '0')}:00</span>)}
+          </div>
+          {gridDays.map((d, di) => {
+            const k = fmtKey(d), past = k < today;
+            return (
+              <div key={k} className={`cal-col${k === today ? ' today' : ''}${past ? ' past' : ''}`}
+                onClick={e => { if (e.target === e.currentTarget) openModal(k, slotTime(e, e.currentTarget)); }}
+                onDragOver={e => { if ([...e.dataTransfer.types].includes('text/x-meeting')) { e.preventDefault(); e.currentTarget.classList.add('drop'); } }}
+                onDragLeave={e => e.currentTarget.classList.remove('drop')}
+                onDrop={e => { e.currentTarget.classList.remove('drop'); const raw = e.dataTransfer.getData('text/x-meeting'); if (!raw) return; e.preventDefault();
+                  const [id, fromKey, grab] = raw.split('|'); const t = toMins(slotTime({ clientY:e.clientY - Number(grab || 0) }, e.currentTarget)); dropMeetingAt(id, fromKey || k, k, hhmm(t)); }}>
+                {prayersOn(d).map(p => (
+                  <div key={p.name} className="cal-prayer" style={{ top:yOf(p.mins) }} title={`${p.name} ${p.time}`}><span>{p.name} {p.time}</span></div>
+                ))}
+                {laneOut(gridMeetings[di]).map(({ m, start, end, lane, lanes }) => {
+                  const rec = !!recurLabel(m), h = Math.max(22, (end - start) / 60 * HOUR_H - 2), isPast = k < today || (k === today && end <= nowM);
+                  return (
+                    <div key={m.id} className={`cal-ev cal-meeting${rec ? ' rec' : ''}${isPast ? ' done' : ''}${h < 40 ? ' short' : ''}${h < 40 && (view !== 'day' || lanes > 2) ? ' tiny' : ''}`} role="button" tabIndex={0}
+                      style={{ top:yOf(start) + 1, height:h, left:`calc(${lane / lanes * 100}% + 3px)`, width:`calc(${100 / lanes}% - 6px)` }}
+                      draggable={!isMobile} title={`${m.title} · ${m.time}–${hhmm(end)}${m.attendees ? ' · ' + m.attendees : ''}${rec ? ' · ' + recurLabel(m) : ''}`}
+                      onDragStart={e => { const r = e.currentTarget.getBoundingClientRect(); e.dataTransfer.setData('text/x-meeting', `${m.id}|${k}|${Math.round(e.clientY - r.top)}`); e.dataTransfer.effectAllowed = 'move'; }}
+                      onClick={() => openEditMeeting(m, k)} onKeyDown={e => { if (e.key === 'Enter') openEditMeeting(m, k); }}>
+                      <span className="cal-ev-title">{rec && <span className="cal-ev-rec" aria-label="Repeats">↻︎</span>}{m.title}</span>
+                      <span className="cal-ev-time">{m.time}–{hhmm(end)}</span>
+                      {h >= 58 && m.attendees && <span className="cal-ev-who">{m.attendees}</span>}
+                      {view === 'day' && h >= 72 && (
+                        <button type="button" className="cal-ev-note" onClick={e => { e.stopPropagation(); openMeetingNote(m, k); }}>{m.noteId ? 'Open note' : '+ Note'}</button>
+                      )}
+                    </div>
+                  );
+                })}
+                {k === today && nowM >= startH * 60 && nowM <= endH * 60 && <div className="cal-now" style={{ top:yOf(nowM) }}><i/></div>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ── month ── */
+  const monthGrid = (
+    <div className="cal-month">
+      <div className="cal-month-head">{WEEK_ORDER.map(i => DAY_SHORT[i]).map((d, i) => <div key={i}>{isMobile ? d[0] : d}</div>)}</div>
+      <div className="cal-month-grid">
+        {cells.map((d, i) => d === null ? <div key={`e${i}`} className="cal-cell empty"/> : (() => {
+          const k = fmtKey(d), ms = meetingsOnDay(d).sort((a, b) => a.time.localeCompare(b.time)), items = allDayItems(k);
+          const cap = isMobile ? 2 : 3, shown = [...ms.map(m => ({ m })), ...items].slice(0, cap), more = ms.length + items.length - shown.length;
+          return (
+            <div key={k} className={`cal-cell${k === today ? ' today' : ''}${k === selDate ? ' sel' : ''}${k < today ? ' past' : ''}`}
+              onClick={() => goDay(k)} onDoubleClick={() => goDay(k, 'day')}
+              onDragOver={e => { if ([...e.dataTransfer.types].includes('text/x-meeting')) { e.preventDefault(); e.currentTarget.classList.add('drop'); } }}
+              onDragLeave={e => e.currentTarget.classList.remove('drop')}
+              onDrop={e => { e.currentTarget.classList.remove('drop'); const raw = e.dataTransfer.getData('text/x-meeting'); if (raw) { e.preventDefault(); const [id, fromKey] = raw.split('|'); const m = state.meetings.find(x => x.id === id); if (m) dropMeetingAt(id, fromKey || selDate, k, m.time); update('ui', { ...state.ui, calDate:k }); } }}>
+              <div className="cal-cell-num">{d.getDate()}</div>
+              {shown.map((x, j) => x.m
+                ? <div key={x.m.id + j} className={`cal-mchip${recurLabel(x.m) ? ' rec' : ''}`} title={`${x.m.time} ${x.m.title}`}>{!isMobile && <b>{x.m.time}</b>}{x.m.title}</div>
+                : <div key={x.key} className={`cal-chip ${x.tone}`} title={`${x.label} — ${x.meta}`}><span className="cal-chip-label">{x.label}</span></div>)}
+              {more > 0 && <div className="cal-more">+{more} more</div>}
+            </div>
+          );
+        })())}
+      </div>
+    </div>
+  );
+
+  const title = view === 'month' ? `${MONTHS[month]} ${year}`
+    : view === 'day' ? parseKey(selDate).toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' })
+    : (() => { const a = gridDays[0], b = gridDays[gridDays.length - 1]; const f = (d, y) => d.toLocaleDateString('en-GB', { day:'numeric', month:'short', ...(y ? { year:'numeric' } : {}) }); return `${f(a)} – ${f(b, true)}`; })();
+
+  return (
+    <div className={isMobile && view === 'month' ? 'cal-phone-scroll' : undefined} style={{display:'flex',flex:1,minHeight:0,overflowX:'hidden',overflowY:isMobile && view === 'month'?'auto':'hidden',flexDirection:isMobile?'column':'row'}}>
+
+      <div className={['cal-main', cafeUI?'cafe-cal-sheet':''].join(' ').trim()} style={{padding:isMobile?'10px 8px':'18px 22px 18px 26px'}}>
+        <div className="cal-bar">
+          <div className="cal-nav">
+            <button type="button" onClick={()=>nav(-1)} aria-label="Previous">‹</button>
+            <button type="button" onClick={()=>update('ui',{...state.ui,calDate:today})} className="cal-today-btn">Today</button>
+            <button type="button" onClick={()=>nav(1)} aria-label="Next">›</button>
+          </div>
+          <h2 className="cal-title">{title}</h2>
+          <div className="cal-views" role="tablist" aria-label="Calendar view">
+            {CAL_VIEWS.map(v => (
+              <button key={v.id} type="button" role="tab" aria-selected={view === v.id} className={view === v.id ? 'on' : undefined} onClick={() => setView(v.id)}>{isMobile ? v.short : v.label}</button>
+            ))}
+          </div>
+          <button type="button" className="btn-primary cal-add" onClick={() => openModal(view === 'month' || view === 'day' ? selDate : (gridDays.some(d => fmtKey(d) === today) ? today : fmtKey(gridDays[0])))}>+ {isMobile ? 'Meeting' : 'Add meeting'}</button>
+          <button onClick={requestNotifPerm} className="cal-icon"
             title={notifPerm!=='granted'?'Enable alerts':pushActive?'Background push active':'Alerts on (foreground only)'}
-            style={{background:notifPerm==='granted'?(pushActive?'rgba(245,158,11,0.12)':'rgba(16,185,129,0.08)'):'none',
-              border:`1px solid ${notifPerm==='granted'?(pushActive?'rgba(245,158,11,.45)':'rgba(16,185,129,.4)'):'var(--border)'}`,
-              borderRadius:7,color:notifPerm==='granted'?(pushActive?'var(--warning)':'var(--success)'):'var(--text-muted)',
-              padding:'5px 8px',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center',gap:4,transition:'all 120ms'}}>
-            <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
-              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-            </svg>
-            {notifPerm==='granted' && pushActive && <span style={{fontSize:9,fontWeight:700,letterSpacing:'.04em',textTransform:'uppercase'}}>BG</span>}
+            style={{color:notifPerm==='granted'?(pushActive?'var(--warning)':'var(--success)'):'var(--text-muted)'}}>
+            <svg style={{width:14,height:14}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            {notifPerm==='granted' && pushActive && <span style={{fontSize:9,fontWeight:700,letterSpacing:'.04em'}}>BG</span>}
           </button>
           {cafeUI&&(
-            <button type="button" onClick={cafeUI.openAmbience} title="Ambience" aria-label="Ambience"
-              style={{background:'none',border:'1px solid var(--border)',borderRadius:7,color:'var(--text-secondary)',padding:'5px 8px',cursor:'pointer',flexShrink:0,display:'flex',alignItems:'center'}}>
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
+            <button type="button" onClick={cafeUI.openAmbience} title="Ambience" aria-label="Ambience" className="cal-icon">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="18" r="2" fill="currentColor"/></svg>
             </button>
           )}
         </div>
@@ -5160,45 +5360,20 @@ function CalendarView({ state, update, isMobile }) {
             background:pushToast==='active'?'rgba(245,158,11,0.08)':'rgba(16,185,129,0.07)',
             border:`1px solid ${pushToast==='active'?'rgba(245,158,11,0.25)':'rgba(16,185,129,0.25)'}`,
             color:pushToast==='active'?'var(--warning)':'var(--success)',fontSize:12,animation:'fadeIn 200ms ease'}}>
-            <svg style={{width:13,height:13,flexShrink:0}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
             {pushToast==='active'
               ? 'Background alerts active — you\'ll be notified even when the app is closed'
               : 'Alerts on (open app only) — connect sync to enable background alerts'}
           </div>
         )}
-        <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4,marginBottom:isMobile?3:6}}>
-          {WEEK_ORDER.map(i=>DAY_SHORT[i]).map(d=><div key={d} style={{fontSize:isMobile?9:11,color:'var(--text-muted)',textAlign:'center',fontWeight:600,padding:'4px 0'}}>{isMobile?d[0]:d}</div>)}
-        </div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:isMobile?2:4}}>
-          {cells.map((d,i)=> d===null ? <div key={`e${i}`}/> : (
-            <div key={d.toISOString()} className={`cal-cell${fmtKey(d)===today?' today':''}${fmtKey(d)===selDate?' sel':''}`}
-              onClick={()=>update('ui',{...state.ui,calDate:fmtKey(d)})}
-              onDragOver={e=>{ if([...e.dataTransfer.types].includes('text/x-meeting')){ e.preventDefault(); e.currentTarget.classList.add('drop'); } }}
-              onDragLeave={e=>e.currentTarget.classList.remove('drop')}
-              onDrop={e=>{ e.currentTarget.classList.remove('drop'); const id=e.dataTransfer.getData('text/x-meeting'); if(id){ e.preventDefault(); dropMeeting(id, fmtKey(d)); } }}>
-              <div style={{fontSize:isMobile?10:12,fontWeight:fmtKey(d)===today?700:400,color:fmtKey(d)===today?'var(--accent)':'var(--text-tertiary)',marginBottom:2}}>{d.getDate()}</div>
-              {(()=>{ const sd=studyOn(fmtKey(d)); if(!sd) return null; const revN=cardTotal(sd)+sd.lessons.length; return (<>
-                {sd.planned.length>0 && <div className="cal-rev plan" title={sd.planned.map(x=>(x.lesson.planTime?x.lesson.planTime+' ':'')+x.lesson.title).join(', ')}>{isMobile?sd.planned.length:`${sd.planned.length} lesson${sd.planned.length!==1?'s':''}`}</div>}
-                {revN>0 && <div className="cal-rev rev" title={`${cardTotal(sd)} cards, ${sd.lessons.length} lessons to revise`}>{isMobile?revN:`Revise ${revN}`}</div>}
-                {(sd.assigns.length>0||sd.ends.length>0) && <div className="cal-rev due" title={[...sd.assigns.map(x=>x.a.title),...sd.ends.map(c=>c.title+' ends')].join(', ')}>{isMobile?'!':sd.assigns.length?`${sd.assigns.length} due`:'Ends'}</div>}
-              </>); })()}
-              {meetingsOnDay(d).slice(0,3).map((m,idx)=>(
-                <div key={m.id+idx} style={{display:'flex',alignItems:'center',gap:2,marginBottom:2}}>
-                  <div style={{width:'60%',height:isMobile?3:4,borderRadius:3,background: m.recurrence&&m.recurrence!=='none' ? 'var(--success)' : 'var(--accent)'}}/>
-                  {!isMobile&&m.recurrence&&m.recurrence!=='none'&&<span style={{fontSize:8,color:'var(--success)'}}>↻</span>}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
+        {view === 'month' ? monthGrid : timeGrid}
+        {view !== 'month' && !isMobile && <div className="cal-hint">Click an empty time to add a meeting · click a meeting to edit · drag to move it</div>}
       </div>
 
-      {/* resize handle — desktop only */}
-      {!isMobile && (
+      {view === 'month' && !isMobile && (
         <div className="resize-handle"
           onMouseDown={e=>{
             const startX=e.clientX, startW=panelWidth;
-            const onMove=mv=>setPanelWidth(Math.max(200,Math.min(520,startW-(mv.clientX-startX))));
+            const onMove=mv=>setPanelWidth(Math.max(240,Math.min(520,startW-(mv.clientX-startX))));
             const onUp=()=>{document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);document.body.style.cursor='';document.body.style.userSelect='';};
             document.body.style.cursor='col-resize';document.body.style.userSelect='none';
             document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);e.preventDefault();
@@ -5206,7 +5381,8 @@ function CalendarView({ state, update, isMobile }) {
         />
       )}
 
-      {/* ── day panel ── */}
+      {/* ── day panel (Month view): the day's timeline ── */}
+      {view === 'month' && (
       <div className={cafeUI?'cafe-panel':undefined} style={{width:isMobile?'100%':panelWidth,borderLeft:isMobile?'none':'1px solid var(--border)',borderTop:isMobile?'1px solid var(--border)':'none',display:'flex',flexDirection:'column',overflow:isMobile?'visible':'hidden',flexShrink:0,minHeight:isMobile?160:undefined}}>
         <div style={{padding:'20px 16px 12px',borderBottom:'1px solid var(--border)',flexShrink:0}}>
           <div style={{fontFamily:'Fraunces,serif',fontSize:16,fontWeight:600,marginBottom:2}}>
@@ -5311,7 +5487,7 @@ function CalendarView({ state, update, isMobile }) {
                   const m=item.meeting,recLabel=recurLabel(m),isDelConf=confirmDel===m.id;
                   return(
                     <div key={item.key} className="cal-meeting" draggable={!isMobile} title={isMobile?undefined:'Drag onto another day to move it'}
-                      onDragStart={e=>{e.dataTransfer.setData('text/x-meeting',m.id);e.dataTransfer.effectAllowed='move';}}
+                      onDragStart={e=>{e.dataTransfer.setData('text/x-meeting',`${m.id}|${selDate}|0`);e.dataTransfer.effectAllowed='move';}}
                       style={{display:'flex',alignItems:'flex-start',gap:10,marginBottom:12,position:'relative'}}>
                       <div style={{width:22,height:22,borderRadius:'50%',background:recLabel?'rgba(16,185,129,0.12)':'rgba(129,140,248,0.12)',border:`1.5px solid ${recLabel?'rgba(16,185,129,0.4)':'rgba(129,140,248,0.4)'}`,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,marginTop:1,zIndex:1}}>
                         <div style={{width:6,height:6,borderRadius:'50%',background:recLabel?'var(--success)':'var(--accent)'}}/>
@@ -5365,6 +5541,7 @@ function CalendarView({ state, update, isMobile }) {
           })()}
         </div>
       </div>
+      )}
 
       {/* ── add meeting modal ── */}
       {showModal&&(
@@ -5380,6 +5557,11 @@ function CalendarView({ state, update, isMobile }) {
               <div>
                 <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Title</label>
                 <input className="input" value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="Meeting title" autoFocus required/>
+              </div>
+
+              <div>
+                <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>Day</label>
+                <DateField value={form.date||selDate} onChange={k=>k&&setForm({...form,date:k,recurrenceDays:form.recurrence==='weekly'?form.recurrenceDays:[parseKey(k).getDay()]})} allowClear={false} ariaLabel="Meeting day"/>
               </div>
 
               {/* time + duration */}
@@ -5406,7 +5588,7 @@ function CalendarView({ state, update, isMobile }) {
                 <div style={{display:'flex',gap:6}}>
                   {['none','daily','weekly','monthly'].map(r=>(
                     <button type="button" key={r} onClick={()=>{
-                      const days = r==='weekly' ? [parseKey(selDate).getDay()] : [];
+                      const days = r==='weekly' ? [parseKey(form.date||selDate).getDay()] : [];
                       setForm({...form, recurrence:r, recurrenceDays:days});
                     }} style={tog(form.recurrence===r)}>
                       {r==='none'?'None':r[0].toUpperCase()+r.slice(1)}
@@ -5442,7 +5624,7 @@ function CalendarView({ state, update, isMobile }) {
                     <label style={{fontSize:12,color:'var(--text-secondary)',display:'block',marginBottom:5}}>
                       End date <span style={{color:'var(--text-muted)'}}>(optional)</span>
                     </label>
-                    <DateField value={form.recurrenceEnd||''} onChange={k=>setForm({...form,recurrenceEnd:k})} min={selDate} placeholder="No end date" ariaLabel="End date"/>
+                    <DateField value={form.recurrenceEnd||''} onChange={k=>setForm({...form,recurrenceEnd:k})} min={form.date||selDate} placeholder="No end date" ariaLabel="End date"/>
                   </div>
                 )}
               </div>
@@ -5474,7 +5656,7 @@ function CalendarView({ state, update, isMobile }) {
                     <button type="button" key={v} onClick={()=>setEditScope(v)} style={tog(editScope===v)}>{l}</button>
                   ))}
                 </div>
-                {editScope==='one'&&<div style={{fontSize:10,color:'var(--text-secondary)',marginTop:6}}>Creates a separate entry for {selDate} only.</div>}
+                {editScope==='one'&&<div style={{fontSize:10,color:'var(--text-secondary)',marginTop:6}}>Creates a separate entry for {editDay||selDate} only.</div>}
               </div>
             )}
 
@@ -5488,7 +5670,7 @@ function CalendarView({ state, update, isMobile }) {
                 <DateField value={editForm.day||''} onChange={k=>k&&setEditForm({...editForm,day:k})} allowClear={false}/>
                 {(() => {
                   const isRec = editModal.recurrence && editModal.recurrence!=='none' && !editModal.exceptionDate;
-                  const from = editModal.exceptionDate || (isRec ? selDate : editModal.date);
+                  const from = editModal.exceptionDate || (isRec ? (editDay||selDate) : editModal.date);
                   if (!editForm.day || editForm.day === from) return null;
                   const n = Math.round((parseKey(editForm.day) - parseKey(from)) / 86400000);
                   const when = parseKey(editForm.day).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'short'});
@@ -5545,6 +5727,25 @@ function CalendarView({ state, update, isMobile }) {
                   )}
                 </div>
               )}
+              <div className="cal-edit-extra">
+                <button type="button" className="cafe-icon-btn" onClick={()=>{ const m=editModal; setEditModal(null); openMeetingNote(m, editDay||selDate); }}>
+                  {editModal.noteId ? 'Open meeting note' : 'Create meeting note'}
+                </button>
+                {confirmDel===editModal.id ? (
+                  <span className="cal-del-confirm">
+                    <span>Delete</span>
+                    <button type="button" onClick={()=>{ doDeleteOne(editModal, editDay||selDate); setEditModal(null); }}>This occurrence</button>
+                    <button type="button" className="all" onClick={()=>{ doDeleteAll(editModal); setEditModal(null); }}>All occurrences</button>
+                    <button type="button" className="cancel" onClick={()=>setConfirmDel(null)}>Cancel</button>
+                  </span>
+                ) : (
+                  <button type="button" className="cafe-icon-btn cal-del-btn" onClick={()=>{
+                    const m=editModal, rec=(m.recurrence&&m.recurrence!=='none')||m.exceptionDate;
+                    if (rec) { setConfirmDel(m.id); return; }
+                    if (confirm(`Delete "${m.title}"?`)) { update('meetings', state.meetings.filter(x=>x.id!==m.id)); tombstoneMeetings([m.id]); setEditModal(null); }
+                  }}>Delete</button>
+                )}
+              </div>
               <div style={{display:'flex',gap:8,justifyContent:'flex-end',paddingTop:4}}>
                 <button type="button" className="btn-ghost" onClick={()=>setEditModal(null)}>Cancel</button>
                 <button type="submit" className="btn-primary">Save changes</button>

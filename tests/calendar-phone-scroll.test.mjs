@@ -13,7 +13,7 @@ for (const [w, h] of [[390, 844], [375, 667]]) {
   const ctx = await b.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
+  await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); localStorage.setItem('folio_cal_view', 'month'); sessionStorage.setItem('s', '1'); }, seed);
   await page.goto(BASE); await page.waitForSelector('.cal-meeting');
   console.log(`--- ${w}×${h}`);
   const last = page.locator('.cal-meeting:has-text("Meeting 9")');

@@ -13,7 +13,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message));
-await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
+await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); localStorage.setItem('folio_cal_view', 'month'); sessionStorage.setItem('s', '1'); }, seed);
 await page.goto(BASE + ''); await page.waitForSelector('.cal-cell');
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
 const occurs = (s, title, k) => page.evaluate(({ s, title, k }) => s.meetings.filter(m => m.title === title).some(m => occursOnDay(m, parseKey(k))), { s, title, k });
@@ -65,7 +65,7 @@ check('dragging a series occurrence moves just that one', await occurs(s, 'Stand
 check('no page errors', !errors.length, errors.join('|'));
 await ctx.close();
 { const c3 = await b.newContext({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' }); const pg = await c3.newPage();
-  await c3.addInitScript(s => { localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); }, seed);
+  await c3.addInitScript(s => { localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); localStorage.setItem('folio_cal_view', 'month'); }, seed);
   await pg.goto(BASE + ''); await pg.waitForSelector('.cal-cell');
   await pg.click('.cal-meeting:has-text("Dentist") button[title="Edit meeting"]');
   const ok = await pg.evaluate(() => !!document.querySelector('form button.pill') && document.scrollingElement.scrollWidth <= innerWidth);

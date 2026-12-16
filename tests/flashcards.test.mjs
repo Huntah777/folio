@@ -143,8 +143,9 @@ await page.keyboard.press('Escape');
 
 // calendar
 await page.click('.sidebar .nav-item:has-text("Calendar")');
+await page.click('.cal-views button:has-text("Month")');
 await page.waitForTimeout(300);
-check('calendar marks revision on today', !!(await page.$('.cal-cell.today .cal-rev.rev')));
+check('calendar marks revision on today', !!(await page.$('.cal-cell.today .cal-chip.rev')));
 check('calendar day panel lists study items', !!(await page.$('.cal-study-row:has-text("Revise Biology")')));
 await page.click(`.cal-cell:has(div:text-is("${new Date(Date.now() + 2 * DAY).getDate()}"))`).catch(() => {});
 check('assignment shows on its due day', new Date(Date.now() + 2 * DAY).getMonth() !== new Date().getMonth() || !!(await page.$('.cal-study-row:has-text("Essay")')));
