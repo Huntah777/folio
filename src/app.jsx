@@ -1648,6 +1648,34 @@ const PROMPTS_DEEP = [
 
 /* ── CBT journaling templates — a fill-in structure plus a short worked
    example for each, inserted into the composer from the "CBT" picker. ── */
+/* End-of-day journal: today at a glance, filled in from Folio (tasks finished,
+   focus, meetings, work log), then the reflection. Works alongside today's
+   prompt; tags the entry #endofday. */
+function endOfDayTemplate(state, now = new Date()) {
+  const day = fmtKey(now);
+  const done = (state.tasks || []).filter(t => t.done && fmtKey(new Date(t.completedAt || t.updated || 0)) === day);
+  const focus = (state.studyLog || {})[day]?.secs || 0;
+  const meets = (state.meetings || []).filter(m => occursOnDay(m, now)).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const wl = (state.worklog || []).find(e => e.date === day);
+  const glance = [
+    done.length ? `- Done: ${done.length} task${done.length !== 1 ? 's' : ''} — ${done.slice(0, 4).map(t => t.title).join(' · ')}${done.length > 4 ? ` (+${done.length - 4} more)` : ''}` : '',
+    focus ? `- Focus: ${fmtStudy(focus)}` : '',
+    meets.length ? `- Meetings: ${meets.map(m => m.title).join(', ')}` : '',
+    wl && (wl.done || []).length ? `- Work log: ${wl.done.length} thing${wl.done.length !== 1 ? 's' : ''} logged` : '',
+  ].filter(Boolean);
+  return [
+    `**Today at a glance** — ${now.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long' })}`,
+    glance.length ? glance.join('\n') : '- (a quiet day in Folio)',
+    '', '**How did today feel?**', '',
+    '', '**What went well**', '- ',
+    '', '**What was hard**', '- ',
+    '', '**What I learned**', '- ',
+    '', '**Grateful for**', '1. ', '2. ', '3. ',
+    '', '**Tomorrow\'s top 3**', '1. ', '2. ', '3. ',
+    '', '**Letting go of**', '',
+  ].join('\n');
+}
+
 const CBT_TEMPLATES = [
   {
     id:'thought-record', label:'Thought record',
@@ -7627,6 +7655,11 @@ function JournalView({ state, update, isMobile }) {
   const cbtTemplate = CBT_TEMPLATES.find(t => t.id === cbtId) || null;
   /* Drops the template into the composer (after anything already written)
      and tags the entry #cbt so these are easy to find again later. */
+  const insertEndOfDay = () => {
+    const tpl = endOfDayTemplate(state);
+    setComposerText(txt => txt.trim() ? `${txt.trimEnd()}\n\n${tpl}` : tpl);
+    setComposerTags(tags => tags.includes('#endofday') ? tags : [...tags, '#endofday']);
+  };
   const insertCbt = t => {
     setCbtId(t.id); setShowCbtExample(false);
     setComposerText(txt => txt.trim() ? `${txt.trimEnd()}\n\n${t.template}` : t.template);
@@ -7784,6 +7817,21 @@ function JournalView({ state, update, isMobile }) {
             </span>
           )}
         </div>
+        {/* End of day — today at a glance from Folio, then the reflection; lit up from 5pm until it's written */}
+        {(() => {
+          const evening = new Date().getHours() >= 17 && !entries.some(e => e.date === todayKey() && (e.tags || []).includes('#endofday'));
+          return (
+            <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+              <span style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginRight:2}}>Templates</span>
+              <button type="button" className={`eod-btn${evening ? ' lit' : ''}`} onClick={insertEndOfDay}
+                title="Write about your day: what you got done (filled in), how it felt, what went well and what was hard, gratitude and tomorrow's top 3">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+                End of day
+              </button>
+              {evening && <span style={{fontSize:11.5,color:'var(--text-secondary)'}}>How did today go?</span>}
+            </div>
+          );
+        })()}
         {/* CBT templates — insert a structure, optionally peek at a worked example */}
         <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
           <span style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginRight:2}}>CBT</span>
