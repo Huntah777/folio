@@ -76,7 +76,9 @@ for (let i = 0; i < 6 && !(await page.$('text=Nicely done')); i++) {
     check('code blanks are typed right inside the code', (await page.$$('.fc-session pre.fc-code.cloze input.fc-blank.code')).length === 2);
     await page.fill('input[aria-label="Blank 1"]', 'def'); await page.fill('input[aria-label="Blank 2"]', 'retrun');
     await page.click('.fc-session button:has-text("Check")');
-    check('typo inside code marked nearly right', !!(await page.$('.fc-blank.code.close')) && !!(await page.$('.fc-blank.code.right')));
+    await page.waitForSelector('.fc-blank.code.close', { timeout: 3000 }).catch(() => {});
+    check('typo inside code marked nearly right', !!(await page.$('.fc-blank.code.close')) && !!(await page.$('.fc-blank.code.right')),
+      JSON.stringify(await page.$$eval('.fc-session .fc-blank', bs => bs.map(x => x.className + '=' + (x.value ?? x.textContent)))));
   } else if (await page.$('.fc-session pre.fc-code code')) {
     check('question code is syntax-highlighted', (await page.$$('.fc-session pre.fc-code code .token')).length > 0);
     await page.click('.fc-session button:has-text("Show answer")');
@@ -94,6 +96,7 @@ await page.click('.fc-session button:has-text("Done")');
 await page.click('button[aria-label="Flashcards for Functions"]');
 page.once('dialog', d => d.accept());
 await page.click('.modal .fc-row:has-text("What does this print") button[aria-label="Delete card"]');
+for (let i = 0; i < 30 && !deleted.includes(c1.backImages[0].key); i++) await page.waitForTimeout(100);   /* the delete request is async */
 check('deleting a card deletes its screenshot', deleted.includes(c1.backImages[0].key));
 check('no CSP violations or page errors', (await page.evaluate(() => window.__csp.length)) === 0 && !errors.length, errors.join('|'));
 await ctx.close();
