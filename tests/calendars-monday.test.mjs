@@ -13,7 +13,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message));
-await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
+await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); localStorage.setItem('folio_cal_view', 'month'); sessionStorage.setItem('s', '1'); }, seed);
 await page.goto(BASE + ''); await page.waitForSelector('.cal-cell');
 const nav = v => page.click(`.sidebar .nav-item:has-text("${v}")`);
 
@@ -34,7 +34,7 @@ const monthOk = await page.evaluate(() => {
   const g = document.querySelector('.cal-cell').parentElement; const hdr = g.previousElementSibling.children;
   const cells = [...g.children]; const cx = e => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; };
   const d = new Date(); const first = new Date(d.getFullYear(), d.getMonth(), 1); const idx = (first.getDay() + 6) % 7;
-  const firstCell = cells.filter(c => c.className.includes('cal-cell'))[0];
+  const firstCell = cells.filter(c => c.className.includes('cal-cell') && !c.className.includes('empty'))[0];
   return Math.abs(cx(firstCell) - cx(hdr[idx])) < 6;
 });
 check('the 1st of the month sits under its real weekday', monthOk);
