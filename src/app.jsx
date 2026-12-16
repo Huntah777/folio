@@ -10546,6 +10546,19 @@ function routineTasksDue(state, now = new Date()) {
     .filter(t => !have.has(t.id));
 }
 const DEBRIEF_SECS = 5 * 60;
+const POM_SAVE_KEY = 'folio_pom_v1', DEBRIEF_SAVE_KEY = 'folio_debriefs_v1';
+const loadPom = () => {
+  try {
+    const p = JSON.parse(localStorage.getItem(POM_SAVE_KEY) || 'null');
+    if (!p || typeof p !== 'object' || !['work', 'break'].includes(p.phase) || !(p.workSecs > 0)) return null;
+    /* a running phase counts from the wall clock, so it resumes with the right time left */
+    if (!p.paused && !p.awaitingStart && p.endsAt) p.remaining = Math.max(0, Math.round((p.endsAt - Date.now()) / 1000));
+    return p;
+  } catch { return null; }
+};
+const loadDebriefs = () => {
+  try { const a = JSON.parse(localStorage.getItem(DEBRIEF_SAVE_KEY) || '[]'); return Array.isArray(a) ? a.filter(d => d && d.id && d.taskId).slice(-6) : []; } catch { return []; }
+};
 const announceTaskDone = id => { try { window.dispatchEvent(new CustomEvent('folio-task-done', { detail:{ id } })); } catch {} };
 /* focus a running work session has built up so far (what pomStop will bank) */
 const pomPartialSecs = pom => {
@@ -10555,9 +10568,19 @@ const pomPartialSecs = pom => {
   return partial > 30 ? partial : 0;
 };
 
-function DebriefPanel({ debrief, update, onClose, isMobile }) {
+function DebriefPanel({ debrief, others = [], update, onClose, onSwitch, onText, isMobile }) {
   const [now, setNow] = useState(Date.now());
-  const [text, setText] = useState('');
+  const [text, setTextRaw] = useState(debrief.text || '');
+  const setText = v => { setTextRaw(v); onText?.(v); };   /* kept through a reload */
+  /* sit beside the floating focus timer (or above it on a phone), never on it */
+  const [place, setPlace] = useState({});
+  useLayoutEffect(() => {
+    const el = document.querySelector('[data-pom-widget]');
+    if (!el) { setPlace(p => (p.right || p.bottom) ? {} : p); return; }
+    const r = el.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+    const next = !isMobile && r.left - 12 - 380 >= 16 ? { right:W - r.left + 12 } : { bottom:H - r.top + 10 };
+    setPlace(p => p.right === next.right && p.bottom === next.bottom ? p : next);
+  });
   const rang = useRef(false);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
   const left = Math.max(0, Math.round((debrief.endsAt - now) / 1000));
@@ -10576,7 +10599,16 @@ function DebriefPanel({ debrief, update, onClose, isMobile }) {
   };
   const total = DEBRIEF_SECS, r = 15, circ = 2 * Math.PI * r;
   return (
-    <div className="debrief" role="dialog" aria-label="Task debrief" style={{ bottom:isMobile ? 'calc(var(--nav-total) + 12px)' : 24 }}>
+    <div className="debrief" role="dialog" aria-label="Task debrief"
+      style={{ bottom:place.bottom ?? (isMobile ? 'calc(var(--nav-total) + 12px)' : 24), ...(place.right ? { right:place.right } : {}) }}>
+      {others.length > 0 && (
+        <div className="debrief-tabs" aria-label="Other debriefs">
+          {others.map(o => {
+            const l = Math.max(0, Math.round((o.endsAt - now) / 1000));
+            return <button key={o.id} type="button" onClick={() => onSwitch?.(o.id)} title={`Debrief: ${o.title}`}>✓ <span>{o.title}</span> {l ? fmtClock(l) : 'done'}</button>;
+          })}
+        </div>
+      )}
       <div className="debrief-head">
         <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
           <circle cx="18" cy="18" r={r} fill="none" stroke="var(--fill-active)" strokeWidth="3"/>
@@ -10774,7 +10806,7 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
   if (mini) {
     const rm = 11, cm = 2 * Math.PI * rm;
     return (
-      <div className="pom-mini" role="timer" aria-live="off" aria-label={`${badgeLabel}: ${fmt(pom.remaining)} left`}
+      <div className="pom-mini" data-pom-widget role="timer" aria-live="off" aria-label={`${badgeLabel}: ${fmt(pom.remaining)} left`}
         style={{ bottom:isMobile ? 'calc(var(--nav-total) + 12px)' : 24, '--pa':accent }}>
         <button type="button" className="pom-mini-main" onClick={() => setMini(false)} title="Show the full timer">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
@@ -10795,7 +10827,7 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
   }
 
   return (
-    <div style={{position:'fixed',bottom:isMobile?'calc(var(--nav-total) + 12px)':24,right:16,
+    <div data-pom-widget style={{position:'fixed',bottom:isMobile?'calc(var(--nav-total) + 12px)':24,right:16,
       background:'var(--modal-bg)',border:`1px solid ${accent}30`,borderRadius:16,
       padding:'14px 16px',width:220,
       boxShadow:`var(--shadow-3),0 0 0 1px ${accent}30`,
@@ -14841,8 +14873,22 @@ function App() {
     window.addEventListener('folio-update-ready', on);
     return () => window.removeEventListener('folio-update-ready', on);
   }, []);
-  const [pom, setPom] = useState(null);
-  const [debrief, setDebrief] = useState(null);   /* { taskId, title, focus, sessions, stopped, endsAt } */
+  /* The focus timer and any open debriefs live through a reload: saved on this
+     device as they change. A timer that ran out while the page was away is
+     caught up on (its time banked, the break offered) as soon as it's back. */
+  const [pom, setPom] = useState(loadPom);
+  const [debriefs, setDebriefs] = useState(loadDebriefs);   /* [{ id, taskId, title, focus, sessions, stopped, endsAt, text }] */
+  const [debriefOn, setDebriefOn] = useState(null);        /* which one is open; the newest by default */
+  useEffect(() => { try { pom ? localStorage.setItem(POM_SAVE_KEY, JSON.stringify(pom)) : localStorage.removeItem(POM_SAVE_KEY); } catch {} }, [pom]);
+  useEffect(() => { try { debriefs.length ? localStorage.setItem(DEBRIEF_SAVE_KEY, JSON.stringify(debriefs)) : localStorage.removeItem(DEBRIEF_SAVE_KEY); } catch {} }, [debriefs]);
+  /* a restored running timer: book its chime and notification again */
+  const pomRearmed = useRef(false);
+  useEffect(() => {
+    if (pomRearmed.current || !pom || !state) return;
+    pomRearmed.current = true;
+    if (!pom.paused && !pom.awaitingStart && pom.endsAt > Date.now())
+      schedulePomodoroNotification(buildPomNotif(pom, (state.tasks || []).find(t => t.id === pom.taskId)));
+  }, [!!state]);
   const timerCardOnScreen = useTimerCardOnScreen(!!pom);
   /* Floating media player: any view can ask for it with openMedia(). Device-
      local and never synced; lives here so it survives view changes. */
@@ -15258,11 +15304,15 @@ function App() {
       const { pom:p, tasks } = liveRef.current;
       const t = tasks.find(x => x.id === e.detail?.id);
       if (!t) return;
-      const onThis = p && p.taskId === t.id;
+      /* only a timer that's on this task stops; a break, or focus on something
+         else, carries on — the debrief runs beside it */
+      const onThis = !!p && p.taskId === t.id;
       const focus = (t.timeSpent || 0) + (onThis ? pomPartialSecs(p) : 0);
-      if (p) pomStop(p, setPom, tasks, update, tasks.find(x => x.id === p.taskId));
+      if (onThis) pomStop(p, setPom, tasks, update, t);
       update('tasks', prev => (prev || []).map(x => x.id === t.id ? { ...x, focusAtDone:focus } : x));
-      setDebrief({ taskId:t.id, title:t.title, focus, sessions:t.pomDone || 0, stopped:!!p, endsAt:Date.now() + DEBRIEF_SECS * 1000 });
+      const d = { id:uid(), taskId:t.id, title:t.title, focus, sessions:t.pomDone || 0, stopped:onThis, endsAt:Date.now() + DEBRIEF_SECS * 1000, text:'' };
+      setDebriefs(prev => [...prev.filter(x => x.taskId !== t.id), d].slice(-6));
+      setDebriefOn(d.id);
       playChime('click');
     };
     window.addEventListener('folio-task-done', onDone);
@@ -15384,8 +15434,14 @@ function App() {
       )}
       {mediaReq && <MediaPanel req={mediaReq} state={state} update={update} isMobile={isMobile} onClose={()=>setMediaReq(null)}/>}
       <PomodoroWidget pom={pom} setPom={setPom} tasks={state.tasks} update={update} isMobile={isMobile}
-        hidden={timerCardOnScreen || !!debrief}/>
-      {debrief && <DebriefPanel key={debrief.taskId + debrief.endsAt} debrief={debrief} update={update} isMobile={isMobile} onClose={() => setDebrief(null)}/>}
+        hidden={timerCardOnScreen}/>
+      {debriefs.length > 0 && (() => {
+        const cur = debriefs.find(d => d.id === debriefOn) || debriefs[debriefs.length - 1];
+        return <DebriefPanel key={cur.id} debrief={cur} others={debriefs.filter(d => d.id !== cur.id)} update={update} isMobile={isMobile}
+          onSwitch={setDebriefOn}
+          onText={text => setDebriefs(prev => prev.map(d => d.id === cur.id ? { ...d, text } : d))}
+          onClose={() => { setDebriefs(prev => prev.filter(d => d.id !== cur.id)); setDebriefOn(null); }}/>;
+      })()}
     </div>
   );
 }
