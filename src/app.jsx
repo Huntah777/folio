@@ -4191,6 +4191,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
       return;
     }
     update('tasks', state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
+    if (cur && !cur.done) announceTaskDone(cur.id);
   };
   const toggleSub = (tid,sid) => update('tasks', state.tasks.map(t => {
     if (t.id!==tid) return t;
@@ -4427,6 +4428,9 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     </span>
                   )}
                   <div style={{flex:1}}/>
+                  {t.done && (t.focusAtDone ?? t.timeSpent) > 0 && (
+                    <span className="task-took" title="Focus time this task took">⏱︎ {fmtStudy(t.focusAtDone ?? t.timeSpent)}</span>
+                  )}
                   {(()=>{ const st = taskStamp(t);
                     return st && <span className="cafe-stamp" style={{color:st.color,flexShrink:0,margin:'0 4px'}}
                       title={t.due ? `Due ${friendlyDate(t.due)}` : undefined}>{st.text}</span>; })()}
@@ -5569,6 +5573,7 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
     const cur = state.tasks.find(t=>t.id===id);
     if (taskLocked(cur)) { folioNotice(lockedNotice(cur)); return; }
     update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
+    if (cur && !cur.done) announceTaskDone(cur.id);
   };
   const { times: todaySalahTimes, status: todaySalahStatus, retry: retrySalah } = useSalahTimes(todayKey(), state.salah);
   const go = (view, extra) => update('ui', { ...state.ui, view, ...extra });
@@ -10024,11 +10029,74 @@ function pomPlayClick(pom, setPom, task) {
   }
 }
 
+/* ── Task done → stop the focus, 5-minute debrief ──
+   Ticking a task off stops any running focus timer (its time goes to the task
+   it was on), records how much focus the task took (task.focusAtDone), and
+   opens a 5-minute debrief to write up what you did — saved into the task's
+   notes. The App listens for this event; both places that tick tasks send it. */
+const DEBRIEF_SECS = 5 * 60;
+const announceTaskDone = id => { try { window.dispatchEvent(new CustomEvent('folio-task-done', { detail:{ id } })); } catch {} };
+/* focus a running work session has built up so far (what pomStop will bank) */
+const pomPartialSecs = pom => {
+  if (!pom || pom.awaitingStart || pom.phase !== 'work') return 0;
+  const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
+  const partial = pom.workSecs - remaining;
+  return partial > 30 ? partial : 0;
+};
+
+function DebriefPanel({ debrief, update, onClose, isMobile }) {
+  const [now, setNow] = useState(Date.now());
+  const [text, setText] = useState('');
+  const rang = useRef(false);
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  const left = Math.max(0, Math.round((debrief.endsAt - now) / 1000));
+  useEffect(() => {
+    if (left === 0 && !rang.current) { rang.current = true; playChime('break'); systemNoticeIfAway('Debrief time\'s up', `Save your notes on “${debrief.title}”.`, 'debrief'); }
+  }, [left]);
+  const save = () => {
+    const body = text.trim();
+    if (body) {
+      const head = `**Debrief · ${new Date().toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })} · ${debrief.focus ? fmtStudy(debrief.focus) + ' focus' : 'no focus time logged'}**`;
+      update('tasks', prev => (prev || []).map(t => t.id !== debrief.taskId ? t
+        : { ...t, taskNotes:`${(t.taskNotes || '').trim() ? t.taskNotes.trimEnd() + '\n\n' : ''}${head}\n${body}`, updated:Date.now() }));
+      folioNotice('Debrief saved to the task\'s notes.');
+    }
+    onClose();
+  };
+  const total = DEBRIEF_SECS, r = 15, circ = 2 * Math.PI * r;
+  return (
+    <div className="debrief" role="dialog" aria-label="Task debrief" style={{ bottom:isMobile ? 'calc(var(--nav-total) + 12px)' : 24 }}>
+      <div className="debrief-head">
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r={r} fill="none" stroke="var(--fill-active)" strokeWidth="3"/>
+          <circle cx="18" cy="18" r={r} fill="none" stroke={left ? 'var(--success)' : 'var(--warning)'} strokeWidth="3" strokeDasharray={circ}
+            strokeDashoffset={circ * (1 - (total - left) / total)} strokeLinecap="round" transform="rotate(-90 18 18)"/>
+        </svg>
+        <div style={{ flex:1, minWidth:0 }}>
+          <div className="debrief-kicker">{left ? `Debrief · ${fmtClock(left)}` : 'Debrief · time\'s up'}</div>
+          <div className="debrief-title" title={debrief.title}>✓ {debrief.title}</div>
+        </div>
+        <button type="button" className="debrief-x" aria-label="Skip the debrief" title="Skip" onClick={onClose}>×</button>
+      </div>
+      <div className="debrief-took">
+        {debrief.focus ? <>Took <b>{fmtStudy(debrief.focus)}</b> of focus{debrief.sessions ? ` · ${debrief.sessions} session${debrief.sessions !== 1 ? 's' : ''}` : ''}</> : 'No focus time logged on this task'}
+        {debrief.stopped && <span> · timer stopped</span>}
+      </div>
+      <textarea autoFocus value={text} onChange={e => setText(e.target.value)} aria-label="Debrief notes" rows={isMobile ? 4 : 6}
+        placeholder={'What did you do to get it done?\nWhat fixed it / what was the cause?\nAnything to remember next time?'}/>
+      <div className="debrief-foot">
+        <button type="button" className="cafe-icon-btn" onClick={onClose}>Skip</button>
+        <button type="button" className="btn-primary" onClick={save}>{text.trim() ? 'Save to task notes' : 'Close'}</button>
+      </div>
+    </div>
+  );
+}
+
 function pomStop(pom, setPom, tasks, update, task) {
   if (!pom.awaitingStart && pom.phase === 'work') {
     const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
     const partial = pom.workSecs - remaining;
-    if (task && partial > 30) update('tasks', tasks.map(t => t.id === task.id
+    if (task && partial > 30) update('tasks', prev => (prev || []).map(t => t.id === task.id
       ? { ...t, timeSpent: (t.timeSpent || 0) + partial } : t));
     logStudy(pom, update, partial, false);
   }
@@ -10040,7 +10108,7 @@ function pomSkip(pom, setPom, tasks, update, task) {
   if (pom.phase === 'work') {
     const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
     const partial = pom.workSecs - remaining;
-    if (task && partial > 30) update('tasks', tasks.map(t => t.id === task.id
+    if (task && partial > 30) update('tasks', prev => (prev || []).map(t => t.id === task.id
       ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + partial } : t));
     logStudy(pom, update, partial, true);
   }
@@ -14263,6 +14331,7 @@ function App() {
     return () => window.removeEventListener('folio-update-ready', on);
   }, []);
   const [pom, setPom] = useState(null);
+  const [debrief, setDebrief] = useState(null);   /* { taskId, title, focus, sessions, stopped, endsAt } */
   const timerCardOnScreen = useTimerCardOnScreen(!!pom);
   /* Floating media player: any view can ask for it with openMedia(). Device-
      local and never synced; lives here so it survives view changes. */
@@ -14658,6 +14727,26 @@ function App() {
     folioNotice(due.length === 1 ? `Week done — “${due[0].title}” moved to the Archive.` : `Week done — ${due.length} finished tasks moved to the Archive.`);
   }, [state?.tasks, weekTick]);
 
+  /* A task ticked off anywhere: stop the focus timer wherever it is (its time
+     is banked first), note the focus the task took, open the 5-minute debrief. */
+  const liveRef = useRef({});
+  liveRef.current = { pom, tasks:state?.tasks || [] };
+  useEffect(() => {
+    const onDone = e => {
+      const { pom:p, tasks } = liveRef.current;
+      const t = tasks.find(x => x.id === e.detail?.id);
+      if (!t) return;
+      const onThis = p && p.taskId === t.id;
+      const focus = (t.timeSpent || 0) + (onThis ? pomPartialSecs(p) : 0);
+      if (p) pomStop(p, setPom, tasks, update, tasks.find(x => x.id === p.taskId));
+      update('tasks', prev => (prev || []).map(x => x.id === t.id ? { ...x, focusAtDone:focus } : x));
+      setDebrief({ taskId:t.id, title:t.title, focus, sessions:t.pomDone || 0, stopped:!!p, endsAt:Date.now() + DEBRIEF_SECS * 1000 });
+      playChime('click');
+    };
+    window.addEventListener('folio-task-done', onDone);
+    return () => window.removeEventListener('folio-task-done', onDone);
+  }, [update]);
+
   /* Weekly study goal alerts — once each per week on this device: reaching the
      minimum, going over the maximum, and (Friday onwards) being under half the
      minimum. In-app notice, plus a system notification when you're elsewhere. */
@@ -14773,7 +14862,8 @@ function App() {
       )}
       {mediaReq && <MediaPanel req={mediaReq} state={state} update={update} isMobile={isMobile} onClose={()=>setMediaReq(null)}/>}
       <PomodoroWidget pom={pom} setPom={setPom} tasks={state.tasks} update={update} isMobile={isMobile}
-        hidden={timerCardOnScreen}/>
+        hidden={timerCardOnScreen || !!debrief}/>
+      {debrief && <DebriefPanel key={debrief.taskId + debrief.endsAt} debrief={debrief} update={update} isMobile={isMobile} onClose={() => setDebrief(null)}/>}
     </div>
   );
 }
