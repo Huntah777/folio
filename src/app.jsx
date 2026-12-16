@@ -7267,6 +7267,47 @@ function WorkNoteModal({ state, update, date, onClose }) {
   );
 }
 
+/* Work log "Who": free text (a person, a meeting, "Standup (Sam, Priya)"),
+   with suggestions from People for the name being typed — after a comma or an
+   opening bracket too. Picking one fills that name in. */
+function WhoInput({ value, onChange, state, label, placeholder }) {
+  const [focus, setFocus] = useState(false);
+  const [hi, setHi] = useState(0);
+  const people = useMemo(() => peopleIndex(state), [state.people, state.meetings]);
+  const m = String(value || '').match(/^(.*[,(;&]\s*|)([^,(;&]*)$/);
+  const head = m ? m[1] : '', tail = (m ? m[2] : String(value || '')).trimStart();
+  const q = tail.trim().toLowerCase();
+  const sugg = focus && q ? people.filter(p => ((p.name || '').toLowerCase().includes(q) || (p.email || '').includes(q)) && personLabel(p).toLowerCase() !== q)
+    .sort((a, b) => b.meetings - a.meetings || personLabel(a).localeCompare(personLabel(b))).slice(0, 5) : [];
+  const pick = p => { onChange(head + personLabel(p)); setHi(0); };
+  return (
+    <div className="who-input">
+      <input value={value} aria-label={label} placeholder={placeholder} autoComplete="off"
+        onChange={e => { onChange(e.target.value); setHi(0); }}
+        onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+        onKeyDown={e => {
+          if (!sugg.length) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(sugg.length - 1, h + 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(0, h - 1)); }
+          else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(sugg[hi]); }
+          else if (e.key === 'Escape') setFocus(false);
+        }}/>
+      {sugg.length > 0 && (
+        <div className="att-sugg who-sugg" role="listbox" aria-label="People">
+          {sugg.map((p, i) => (
+            <button key={p.id} type="button" role="option" aria-selected={i === hi} className={i === hi ? 'on' : undefined}
+              onMouseDown={e => { e.preventDefault(); pick(p); }}>
+              <span className="att-av">{(personLabel(p)[0] || '?').toUpperCase()}</span>
+              <span className="att-name">{p.name || p.email}</span>
+              {p.name && p.email && <span className="att-mail">{p.email}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WorkLogView({ state, update, isMobile }) {
   const entries = state.worklog || [];
   const today = todayKey();
@@ -7409,14 +7450,14 @@ function WorkLogView({ state, update, isMobile }) {
             )}
             {(entry?.convos || []).map(c => (
               <div key={c.id} className="work-convo">
-                <input value={c.who} aria-label="Who" placeholder="Who" onChange={e => set('convos')(entry.convos.map(x => x.id === c.id ? { ...x, who:e.target.value } : x))}/>
+                <WhoInput value={c.who} label="Who" placeholder="Who" state={state} onChange={v => set('convos')(entry.convos.map(x => x.id === c.id ? { ...x, who:v } : x))}/>
                 <textarea value={c.said} aria-label="What was said" placeholder="What was said" rows={Math.min(6, Math.max(1, (c.said || '').split('\n').length))}
                   onChange={e => set('convos')(entry.convos.map(x => x.id === c.id ? { ...x, said:e.target.value } : x))}/>
                 <button type="button" className="work-x" aria-label="Remove conversation" onClick={() => set('convos')(entry.convos.filter(x => x.id !== c.id))}>×</button>
               </div>
             ))}
             <div className="work-convo new">
-              <input value={who} aria-label="New conversation: who" placeholder="Who (person, meeting)" onChange={e => setWho(e.target.value)}/>
+              <WhoInput value={who} label="New conversation: who" placeholder="Who (person, meeting)" state={state} onChange={setWho}/>
               <textarea value={said} aria-label="New conversation: what was said" placeholder="What was said" rows={1}
                 onChange={e => setSaid(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addConvo(); } }}/>
