@@ -1533,6 +1533,27 @@ const MOODS = [
   { id:'rough', emoji:'😣', label:'Rough', color:'#f43f5e' },
 ];
 const moodById = id => MOODS.find(m=>m.id===id) || null;
+/* How a day went, mood by mood: entry.moods = [{ at, mood }] on the day entry. */
+function MoodTrail({ moods, compact }) {
+  const list = (moods || []).filter(x => moodById(x.mood));
+  if (!list.length) return null;
+  return (
+    <div className={`mood-trail${compact ? ' compact' : ''}`} aria-label="Mood through the day">
+      {list.map((x, i) => {
+        const m = moodById(x.mood);
+        return (
+          <React.Fragment key={x.at}>
+            {i > 0 && <span className="mood-trail-arrow" aria-hidden="true">→</span>}
+            <span className="mood-trail-step" title={`${m.label} at ${new Date(x.at).toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit' })}`} style={{ '--mc':m.color }}>
+              <span className="mood-trail-emoji">{m.emoji}</span>
+              <span className="mood-trail-time">{new Date(x.at).toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit' })}</span>
+            </span>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
 
 const PROMPTS_MORNING = [
   /* intention & focus */
@@ -7703,6 +7724,28 @@ function JournalView({ state, update, isMobile }) {
     el.focus(); el.selectionStart = el.selectionEnd = pos;
     el.scrollIntoView({ block:'center' });
   }, [focusEnd]);
+  /* mood on the day entry: each pick is logged with its time (a change within
+     10 minutes corrects the last one), and an empty "Feeling:" in the current
+     check-in is filled in */
+  const setDayMood = id => {
+    if (!dayEntry || editingId !== dayEntry.id) { setEditMood(id); return; }
+    /* clicking the current mood again is "still feeling this" — logged too */
+    if (!id) id = editMood; if (!id) return;
+    setEditMood(id);
+    const now = Date.now(), m = moodById(id);
+    const v = editText, fi = v.lastIndexOf('\nFeeling: ');
+    let text = v;
+    if (fi >= 0) { const lineEnd = v.indexOf('\n', fi + 1); const rest = (lineEnd < 0 ? v.slice(fi + 10) : v.slice(fi + 10, lineEnd)).trim();
+      if (!rest) text = v.slice(0, fi + 10) + `${m.label} ${m.emoji}` + (lineEnd < 0 ? '' : v.slice(lineEnd)); }
+    if (text !== v) setEditText(text);
+    update('journal', prev => (prev || []).map(x => {
+      if (x.id !== dayEntry.id) return x;
+      const moods = [...(x.moods || [])], last = moods[moods.length - 1];
+      if (last && now - last.at < 10 * 60000) moods[moods.length - 1] = { at:last.at, mood:id };
+      else moods.push({ at:now, mood:id });
+      return { ...x, mood:id, moods, body:text, updated:now };
+    }));
+  };
   /* the day's entry saves as you type — it's filled in a bit at a time */
   const editDayText = v => {
     setEditText(v);
@@ -7840,7 +7883,8 @@ function JournalView({ state, update, isMobile }) {
               <div key={e.id} className="card" style={{padding:'16px 18px',marginBottom:10,position:'relative'}}>
                 <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
                   {e.day && <span className="day-entry-badge">Day entry</span>}
-                  {mood && <span title={mood.label} style={{fontSize:16}}>{mood.emoji}</span>}
+                  {e.day && (e.moods || []).length > 1 && !isEditing ? <MoodTrail moods={e.moods} compact/>
+                    : mood && <span title={mood.label} style={{fontSize:16}}>{mood.emoji}</span>}
                   <span style={{fontSize:11.5,color:'var(--text-muted)'}}>{new Date(e.created).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span>
                   <div style={{flex:1}}/>
                   {!isEditing && (<>
@@ -7860,9 +7904,11 @@ function JournalView({ state, update, isMobile }) {
                     <textarea className="je-edit" value={editText} onChange={ev=>editDayText(ev.target.value)} rows={Math.min(28, Math.max(5, editText.split('\n').length + 1))}
                       style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:8,padding:10,outline:'none',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%',resize:'vertical'}}/>
                     <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
-                      <MoodPicker value={editMood} onChange={setEditMood}/>
+                      {e.day && <span className="mood-now">How are you feeling now?</span>}
+                      <MoodPicker value={editMood} onChange={setDayMood}/>
                       <JournalEntryTags tags={editTags} onChange={setEditTags} allTags={allJournalTags}/>
                     </div>
+                    {e.day && <MoodTrail moods={e.moods}/>}
                     <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
                       {!e.day && <button className="btn-ghost" onClick={()=>setEditingId(null)}>Cancel</button>}
                       <button className="btn-primary" onClick={saveEdit}>{e.day ? 'Done' : 'Save'}</button>
