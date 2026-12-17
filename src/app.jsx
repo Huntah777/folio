@@ -1533,6 +1533,27 @@ const MOODS = [
   { id:'rough', emoji:'😣', label:'Rough', color:'#f43f5e' },
 ];
 const moodById = id => MOODS.find(m=>m.id===id) || null;
+/* How a day went, mood by mood: entry.moods = [{ at, mood }] on the day entry. */
+function MoodTrail({ moods, compact }) {
+  const list = (moods || []).filter(x => moodById(x.mood));
+  if (!list.length) return null;
+  return (
+    <div className={`mood-trail${compact ? ' compact' : ''}`} aria-label="Mood through the day">
+      {list.map((x, i) => {
+        const m = moodById(x.mood);
+        return (
+          <React.Fragment key={x.at}>
+            {i > 0 && <span className="mood-trail-arrow" aria-hidden="true">→</span>}
+            <span className="mood-trail-step" title={`${m.label} at ${new Date(x.at).toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit' })}`} style={{ '--mc':m.color }}>
+              <span className="mood-trail-emoji">{m.emoji}</span>
+              <span className="mood-trail-time">{new Date(x.at).toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit' })}</span>
+            </span>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
 
 const PROMPTS_MORNING = [
   /* intention & focus */
@@ -4402,6 +4423,12 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     </span>
                   )}
                   <div style={{flex:1}}/>
+                  {!t.done && t.parked && pom?.taskId !== t.id && (
+                    <span className="task-parked" title={`Left for later — ${fmtClock(t.parked.remaining)} of ${t.parked.phase === 'work' ? 'focus' : 'break'} left`}><svg viewBox="0 0 24 24" width="9" height="9" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg> {fmtClock(t.parked.remaining)} left</span>
+                  )}
+                  {!t.done && (t.timeSpent || 0) > 0 && (
+                    <span className="task-took" title="Focus on this task so far">⏱︎ {fmtStudy(t.timeSpent)} so far</span>
+                  )}
                   {t.done && (t.focusAtDone ?? t.timeSpent) > 0 && (
                     <span className="task-took" title="Focus time this task took">⏱︎ {fmtStudy(t.focusAtDone ?? t.timeSpent)}</span>
                   )}
@@ -4428,6 +4455,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                     <button onClick={()=>{
                       if(pom?.taskId===t.id) { pomPlayClick(pom,setPom,t); return; }
                       if(pom) pomStop(pom,setPom,state.tasks,update,state.tasks.find(x=>x.id===pom.taskId));
+                      if(t.parked && pomResume(t,setPom,update)) return;   /* left for later: pick it up */
                       if(t.timeBlock){
                         const capSecs=t.timeBlock*60, endsAt=Date.now()+capSecs*1000;
                         const next={taskId:t.id,mode:'cap',phase:'work',remaining:capSecs,endsAt,
@@ -4442,7 +4470,7 @@ function TasksView({ state, update, isMobile, pom, setPom }) {
                         schedulePomodoroNotification(buildPomNotif(next,t));
                       }
                     }} className="icon-btn"
-                      title={pom?.taskId===t.id?(pom.awaitingStart?'Start next phase':pom.paused?'Resume timer':'Pause timer'):(t.timeBlock?`Start ${t.timeBlock}m cap timer`:'Start pomodoro')}
+                      title={pom?.taskId===t.id?(pom.awaitingStart?'Start next phase':pom.paused?'Resume timer':'Pause timer'):t.parked?`Pick up where you left off (${fmtClock(t.parked.remaining)} left)`:(t.timeBlock?`Start ${t.timeBlock}m cap timer`:'Start pomodoro')}
                       style={{color:pom?.taskId===t.id?(pom.awaitingStart||pom.paused?'var(--warning)':'var(--success)'):'var(--text-muted)'}}>
                       {pom?.taskId===t.id&&!pom.paused&&!pom.awaitingStart
                         ? <svg style={{width:13,height:13}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
@@ -7703,6 +7731,28 @@ function JournalView({ state, update, isMobile }) {
     el.focus(); el.selectionStart = el.selectionEnd = pos;
     el.scrollIntoView({ block:'center' });
   }, [focusEnd]);
+  /* mood on the day entry: each pick is logged with its time (a change within
+     10 minutes corrects the last one), and an empty "Feeling:" in the current
+     check-in is filled in */
+  const setDayMood = id => {
+    if (!dayEntry || editingId !== dayEntry.id) { setEditMood(id); return; }
+    /* clicking the current mood again is "still feeling this" — logged too */
+    if (!id) id = editMood; if (!id) return;
+    setEditMood(id);
+    const now = Date.now(), m = moodById(id);
+    const v = editText, fi = v.lastIndexOf('\nFeeling: ');
+    let text = v;
+    if (fi >= 0) { const lineEnd = v.indexOf('\n', fi + 1); const rest = (lineEnd < 0 ? v.slice(fi + 10) : v.slice(fi + 10, lineEnd)).trim();
+      if (!rest) text = v.slice(0, fi + 10) + `${m.label} ${m.emoji}` + (lineEnd < 0 ? '' : v.slice(lineEnd)); }
+    if (text !== v) setEditText(text);
+    update('journal', prev => (prev || []).map(x => {
+      if (x.id !== dayEntry.id) return x;
+      const moods = [...(x.moods || [])], last = moods[moods.length - 1];
+      if (last && now - last.at < 10 * 60000) moods[moods.length - 1] = { at:last.at, mood:id };
+      else moods.push({ at:now, mood:id });
+      return { ...x, mood:id, moods, body:text, updated:now };
+    }));
+  };
   /* the day's entry saves as you type — it's filled in a bit at a time */
   const editDayText = v => {
     setEditText(v);
@@ -7840,7 +7890,8 @@ function JournalView({ state, update, isMobile }) {
               <div key={e.id} className="card" style={{padding:'16px 18px',marginBottom:10,position:'relative'}}>
                 <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
                   {e.day && <span className="day-entry-badge">Day entry</span>}
-                  {mood && <span title={mood.label} style={{fontSize:16}}>{mood.emoji}</span>}
+                  {e.day && (e.moods || []).length > 1 && !isEditing ? <MoodTrail moods={e.moods} compact/>
+                    : mood && <span title={mood.label} style={{fontSize:16}}>{mood.emoji}</span>}
                   <span style={{fontSize:11.5,color:'var(--text-muted)'}}>{new Date(e.created).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span>
                   <div style={{flex:1}}/>
                   {!isEditing && (<>
@@ -7860,9 +7911,11 @@ function JournalView({ state, update, isMobile }) {
                     <textarea className="je-edit" value={editText} onChange={ev=>editDayText(ev.target.value)} rows={Math.min(28, Math.max(5, editText.split('\n').length + 1))}
                       style={{background:'var(--bg-surface)',border:'1px solid var(--glass-border)',borderRadius:8,padding:10,outline:'none',fontFamily:'Manrope,sans-serif',fontSize:14,color:'var(--text-primary)',lineHeight:1.6,width:'100%',resize:'vertical'}}/>
                     <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
-                      <MoodPicker value={editMood} onChange={setEditMood}/>
+                      {e.day && <span className="mood-now">How are you feeling now?</span>}
+                      <MoodPicker value={editMood} onChange={setDayMood}/>
                       <JournalEntryTags tags={editTags} onChange={setEditTags} allTags={allJournalTags}/>
                     </div>
+                    {e.day && <MoodTrail moods={e.moods}/>}
                     <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
                       {!e.day && <button className="btn-ghost" onClick={()=>setEditingId(null)}>Cancel</button>}
                       <button className="btn-primary" onClick={saveEdit}>{e.day ? 'Done' : 'Save'}</button>
@@ -10619,13 +10672,43 @@ const loadDebriefs = () => {
   try { const a = JSON.parse(localStorage.getItem(DEBRIEF_SAVE_KEY) || '[]'); return Array.isArray(a) ? a.filter(d => d && d.id && d.taskId).slice(-6) : []; } catch { return []; }
 };
 const announceTaskDone = id => { try { window.dispatchEvent(new CustomEvent('folio-task-done', { detail:{ id } })); } catch {} };
-/* focus a running work session has built up so far (what pomStop will bank) */
+/* focus a running work session has built up so far (what pomStop will bank) —
+   less anything already banked when the session was left for later */
 const pomPartialSecs = pom => {
   if (!pom || pom.awaitingStart || pom.phase !== 'work') return 0;
   const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
-  const partial = pom.workSecs - remaining;
+  const partial = pom.workSecs - remaining - (pom.banked || 0);
   return partial > 30 ? partial : 0;
 };
+
+/* ── Leave a task's session for later ──
+   Puts the running session on hold *on the task* (task.parked: phase, time
+   left, sessions done…), banking the focus so far, and frees the timer.
+   Starting focus on that task again picks it up where it was. `banked` is the
+   part of this work phase already credited, so it isn't counted twice. */
+function pomPark(pom, setPom, update, task) {
+  if (!pom || !task) return;
+  const remaining = pom.paused || pom.awaitingStart ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
+  const fresh = pom.phase === 'work' && !pom.awaitingStart ? Math.max(0, pom.workSecs - remaining - (pom.banked || 0)) : 0;
+  const credit = fresh > 30 ? fresh : 0;
+  const { endsAt, paused, taskId, ...keep } = pom;
+  const parked = { ...keep, remaining, banked:(pom.banked || 0) + credit, awaitingStart:!!pom.awaitingStart, parkedAt:Date.now() };
+  update('tasks', prev => (prev || []).map(t => t.id === task.id ? { ...t, timeSpent:(t.timeSpent || 0) + credit, parked, updated:Date.now() } : t));
+  if (credit) logStudy(pom, update, credit, false);
+  schedulePomodoroNotification(null);
+  setPom(null);
+  folioNotice(`Left “${task.title}” for later — ${fmtClock(remaining)} ${pom.phase === 'work' ? 'of focus' : 'of break'} left. Start it again to pick up from there.`);
+}
+/* the session a parked task picks up (cleared off the task as it resumes) */
+function pomResume(task, setPom, update) {
+  const p = task.parked; if (!p) return false;
+  const next = { ...p, taskId:task.id, paused:false, awaitingStart:false, endsAt:Date.now() + p.remaining * 1000 };
+  delete next.parkedAt;
+  setPom(next);
+  update('tasks', prev => (prev || []).map(t => t.id === task.id ? { ...t, parked:null, updated:Date.now() } : t));
+  schedulePomodoroNotification(buildPomNotif(next, task));
+  return true;
+}
 
 function DebriefPanel({ debrief, others = [], update, onClose, onSwitch, onText, isMobile }) {
   const [now, setNow] = useState(Date.now());
@@ -10697,7 +10780,7 @@ function DebriefPanel({ debrief, others = [], update, onClose, onSwitch, onText,
 function pomStop(pom, setPom, tasks, update, task) {
   if (!pom.awaitingStart && pom.phase === 'work') {
     const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
-    const partial = pom.workSecs - remaining;
+    const partial = pom.workSecs - remaining - (pom.banked || 0);
     if (task && partial > 30) update('tasks', prev => (prev || []).map(t => t.id === task.id
       ? { ...t, timeSpent: (t.timeSpent || 0) + partial } : t));
     logStudy(pom, update, partial, false);
@@ -10709,7 +10792,7 @@ function pomStop(pom, setPom, tasks, update, task) {
 function pomSkip(pom, setPom, tasks, update, task) {
   if (pom.phase === 'work') {
     const remaining = pom.paused ? pom.remaining : Math.max(0, Math.round((pom.endsAt - Date.now()) / 1000));
-    const partial = pom.workSecs - remaining;
+    const partial = pom.workSecs - remaining - (pom.banked || 0);
     if (task && partial > 30) update('tasks', prev => (prev || []).map(t => t.id === task.id
       ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + partial } : t));
     logStudy(pom, update, partial, true);
@@ -10721,7 +10804,7 @@ function pomSkip(pom, setPom, tasks, update, task) {
   const nextSecs  = finishingWork ? brk.secs : pom.workSecs;
   const endsAt = Date.now() + nextSecs * 1000;
   const next = { ...pom, phase: nextPhase, remaining: nextSecs, endsAt, paused: false, awaitingStart: false,
-    sessionsDone, long: finishingWork ? brk.isLong : false };
+    sessionsDone, long: finishingWork ? brk.isLong : false, banked: 0 };
   setPom(next);
   schedulePomodoroNotification(buildPomNotif(next, task));
 }
@@ -10806,21 +10889,21 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
     showPomodoroEndedHere(buildPomNotif(pom, task));
     if (pom.mode === 'cap') {
       if (task) update('tasks', tasks.map(t => t.id === task.id
-        ? { ...t, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
+        ? { ...t, timeSpent: (t.timeSpent || 0) + pom.workSecs - (pom.banked || 0) } : t));
       setPom(null);
       return;
     }
     const finishedWork = pom.phase === 'work';
     if (finishedWork && task) {
       update('tasks', tasks.map(t => t.id === task.id
-        ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + pom.workSecs } : t));
+        ? { ...t, pomDone: (t.pomDone || 0) + 1, timeSpent: (t.timeSpent || 0) + pom.workSecs - (pom.banked || 0) } : t));
     }
-    if (finishedWork) logStudy(pom, update, pom.workSecs, true);
+    if (finishedWork) logStudy(pom, update, pom.workSecs - (pom.banked || 0), true);
     const brk       = finishedWork ? pomBreakAfter(pom, pom.sessionsDone + 1) : null;
     const nextPhase = finishedWork ? 'break' : 'work';
     const nextSecs  = finishedWork ? brk.secs : pom.workSecs;
     setPom(prev => prev ? {
-      ...prev, phase: nextPhase, remaining: nextSecs, endsAt: null,
+      ...prev, phase: nextPhase, remaining: nextSecs, endsAt: null, banked: 0,
       paused: true, awaitingStart: true,
       sessionsDone: finishedWork ? prev.sessionsDone + 1 : prev.sessionsDone,
       long: finishedWork ? brk.isLong : false,
@@ -10847,7 +10930,7 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
   /* what Skip would move to — a long break if that focus session completes the cycle */
   const skipLabel = isWork ? (pomBreakAfter(pom, pom.sessionsDone + 1).isLong ? 'Skip to long break' : 'Skip to break') : 'Skip to focus';
 
-  const partialSecs = isWork && !pom.awaitingStart ? (pom.workSecs - pom.remaining) : 0;
+  const partialSecs = isWork && !pom.awaitingStart ? Math.max(0, pom.workSecs - pom.remaining - (pom.banked || 0)) : 0;
   const totalSpentSecs = (task?.timeSpent || 0) + partialSecs;
   const totalSpentMins = totalSpentSecs / 60;
   const hasTimeBlock = !!task?.timeBlock && !isCap;
@@ -10965,6 +11048,13 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
             </button>
           )}
         </div>
+      )}
+
+      {task && !task.done && (
+        <button type="button" className="pom-leave" onClick={()=>pomPark(pom,setPom,update,task)}
+          title="Put this session on hold on the task — its focus so far is kept; start the task again to pick up where you left off">
+          Leave for later
+        </button>
       )}
 
       {/* time cap bar */}
@@ -11124,7 +11214,7 @@ const studyableCourses = courses => courses.filter(c => (c.status || 'active') =
    render, so it never double-counts. */
 function courseStudySecsOf(state, pom, id) {
   const running = pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
-    ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+    ? Math.max(0, pom.workSecs - pom.remaining - (pom.banked || 0)) : 0;
   return Object.values(state.studyLog || {}).reduce((s, d) => s + (d.byCourse?.[id] || 0), 0) + running;
 }
 
@@ -11160,7 +11250,7 @@ const studyGoalOf = state => {
 };
 const studyWeekDays = (now = new Date()) => { const m = getMondayOfWeek(now.getTime()); return Array.from({ length:7 }, (_, i) => { const d = new Date(m); d.setDate(m.getDate() + i); return fmtKey(d); }); };
 const pomStudyRunningSecs = pom => pom?.study && (pom.courseId || pom.general) && pom.phase === 'work' && !pom.awaitingStart
-  ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+  ? Math.max(0, pom.workSecs - pom.remaining - (pom.banked || 0)) : 0;
 /* { total, byDay:[7], byKey:{courseId|'_general': secs} } for the week containing `now` */
 function studyWeekOf(state, pom, now = new Date()) {
   const days = studyWeekDays(now), log = state.studyLog || {}, today = fmtKey(now);
@@ -11261,7 +11351,7 @@ function WeeklyStudyCard({ state, update, pom }) {
 function courseWeekSecsOf(state, pom, id) {
   const since = fmtKey(new Date(Date.now() - 6 * 86400000));
   const running = pom?.study && pom.courseId === id && pom.phase === 'work' && !pom.awaitingStart
-    ? Math.max(0, pom.workSecs - pom.remaining) : 0;
+    ? Math.max(0, pom.workSecs - pom.remaining - (pom.banked || 0)) : 0;
   return Object.entries(state.studyLog || {}).reduce((s, [day, d]) => day >= since ? s + (d.byCourse?.[id] || 0) : s, 0) + running;
 }
 
@@ -11643,6 +11733,7 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId, fo
     if (pom) pomStop(pom, setPom, state.tasks, update, pomTask);
     const course   = courses.find(c => c.id === courseId);
     const task     = taskId ? (state.tasks || []).find(t => t.id === taskId) : null;
+    if (task?.parked && pomResume(task, setPom, update)) return;   /* left for later: pick it up */
     const workSecs = timerPreset.work * 60;
     const next = {
       study:true, courseId:course?.id || null, taskId:task?.id || null, general:!course && !task && !focus,
@@ -11800,9 +11891,13 @@ function StudyTimerCard({ state, update, pom, setPom, compact, fixedCourseId, fo
     <button type="button" className="cafe-icon-btn" style={!compact && isCap ? { gridColumn:'1 / -1' } : undefined}
       onClick={() => pomStop(pom, setPom, state.tasks, update, pomTask)} title="End session">End</button>
   );
+  const leaveBtn = pomTask && !pomTask.done && (
+    <button type="button" className="cafe-icon-btn" style={compact ? undefined : { gridColumn:'1 / -1' }}
+      onClick={() => pomPark(pom, setPom, update, pomTask)} title="Put this session on hold on the task — pick it up later">Leave for later</button>
+  );
   const controls = compact
-    ? <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>{primaryBtn}{skipBtn}{endBtn}</div>
-    : <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, width:'100%' }}>{primaryBtn}{skipBtn}{endBtn}</div>;
+    ? <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>{primaryBtn}{skipBtn}{endBtn}{leaveBtn}</div>
+    : <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, width:'100%' }}>{primaryBtn}{skipBtn}{endBtn}{leaveBtn}</div>;
   const cups = !isCap && pom.sessionsDone > 0 && (
     <div style={{ display:'flex', gap:3, justifyContent:compact ? 'flex-start' : 'center', fontSize:12 }}
       title={`${pom.sessionsDone} focus session${pom.sessionsDone !== 1 ? 's' : ''} this sitting`}>
@@ -15368,7 +15463,7 @@ function App() {
       const onThis = !!p && p.taskId === t.id;
       const focus = (t.timeSpent || 0) + (onThis ? pomPartialSecs(p) : 0);
       if (onThis) pomStop(p, setPom, tasks, update, t);
-      update('tasks', prev => (prev || []).map(x => x.id === t.id ? { ...x, focusAtDone:focus } : x));
+      update('tasks', prev => (prev || []).map(x => x.id === t.id ? { ...x, focusAtDone:focus, parked:null } : x));
       const d = { id:uid(), taskId:t.id, title:t.title, focus, sessions:t.pomDone || 0, stopped:onThis, endsAt:Date.now() + DEBRIEF_SECS * 1000, text:'' };
       setDebriefs(prev => [...prev.filter(x => x.taskId !== t.id), d].slice(-6));
       setDebriefOn(d.id);

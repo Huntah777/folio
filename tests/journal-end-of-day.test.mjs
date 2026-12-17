@@ -46,9 +46,36 @@ d = await day();
 check('still one entry, with each check-in in order', d.length === 1 && /Morning · 08:40[\s\S]*Calm start[\s\S]*Midday · 12:40[\s\S]*Payments bug[\s\S]*Afternoon · 14:40/.test(d[0].body), d[0].body);
 check('it counts the check-ins', /3 check-ins so far/.test(await page.textContent('.main')));
 
-console.log('--- evening');
+console.log('--- mood through the day');
+/* still in the afternoon check-in: pick a mood */
+await page.click('.je-edit ~ div button[title="Okay"], .card button[title="Okay"] >> nth=-1');
+await page.waitForTimeout(150);
+let dm = (await day())[0];
+check('picking a mood fills the empty Feeling: of this check-in', /Afternoon · 14:40\*\*\nThinking: \nDoing: \nFeeling: Okay 😐/.test(dm.body), dm.body.slice(-80));
+check('…and logs it with the time', dm.moods?.length === 1 && dm.moods[0].mood === 'okay' && dm.mood === 'okay');
+await page.click('.card button[title="Low"] >> nth=-1'); await page.waitForTimeout(100);
+dm = (await day())[0];
+check('changing it within 10 minutes corrects the last one', dm.moods.length === 1 && dm.moods[0].mood === 'low');
 await page.click('button:text-is("Done")');
-await page.clock.runFor(4 * 60 * MIN);   /* 18:40 */
+await page.clock.runFor(60 * MIN);   /* 15:40 */
+await page.click('.eod-btn.checkin');
+await page.click('.card button[title="Good"] >> nth=-1'); await page.waitForTimeout(100);
+dm = (await day())[0];
+check('a later check-in adds to the trail', dm.moods.length === 2 && dm.moods.map(x => x.mood).join('>') === 'low>good' && dm.mood === 'good');
+check('the trail shows while writing', /14:40[\s\S]*15:40/.test(await page.textContent('.mood-trail')));
+await page.click('.card button[title="Good"] >> nth=-1'); await page.waitForTimeout(100);
+check('clicking the current mood again keeps it (no double entry within 10 minutes)', (await day())[0].mood === 'good' && (await day())[0].moods.length === 2);
+await page.click('button:text-is("Done")');
+await page.clock.runFor(30 * MIN);   /* 16:10: still feeling good */
+await page.click('.eod-btn.checkin');
+await page.click('.card button[title="Good"] >> nth=-1'); await page.waitForTimeout(100);
+dm = (await day())[0];
+check('"still good" at a later check-in is logged and fills Feeling', dm.moods.length === 3 && /Afternoon · 16:10\*\*\nThinking: \nDoing: \nFeeling: Good 🙂/.test(dm.body), JSON.stringify(dm.moods));
+await page.click('button:text-is("Done")');
+check('the day entry shows the trail in the feed', (await page.$$('.mood-trail-step')).length === 3);
+
+console.log('--- evening');
+await page.clock.runFor(150 * MIN);   /* 18:40 */
 check('End of day is lit up in the evening', /\blit\b/.test(await page.getAttribute('.eod-btn:not(.checkin)', 'class')));
 await page.click('.eod-btn:not(.checkin)');
 d = await day();
