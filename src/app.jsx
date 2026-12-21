@@ -13736,6 +13736,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const [editAssign, setEditAssign]       = useState(null);            /* assignment id being edited */
   const [renamingMod, setRenamingMod]     = useState(null);            /* { id, title } */            /* assignment id asking "this one or all?" */
   const [openSeries, setOpenSeries]       = useState(() => new Set()); /* series showing every upcoming occurrence */
+  const [allRevisions, setAllRevisions]   = useState(false);           /* show revisions due more than a week out */
   const [assignForm, setAssignForm] = useState({});
   const [cardsModal, setCardsModal] = useState(null);   /* { courseId, lessonId|null } */
   const [session, setSession] = useState(null);         /* { title, ids } */
@@ -14161,6 +14162,19 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     const doneC  = doneLessons(selected);
     const totalC = totalLessons(selected);
     const upcoming   = (selected.assignments || []).filter(a => !a.done).sort((a, b) => (a.due||'').localeCompare(b.due||''));
+    const revAssigns = (() => {
+      if (selected.status === 'completed') return [];
+      const out = revisionPlan(state).lessons.filter(x => x.course.id === selected.id).map(x => ({
+        kind:'lesson', id:'rev-' + x.lesson.id, title:`Revise: ${x.lesson.title}`, due:x.key, lesson:x.lesson, mod:x.mod, n:(Number(x.lesson.revisions) || 0) + 1 }));
+      const cc = (state.flashcards || []).filter(c => c.courseId === selected.id);
+      if (cc.length) {
+        const nDue = cc.filter(c => isCardDue(c)).length;
+        const next = cc.filter(c => !isCardDue(c)).reduce((m, c) => Math.min(m, cardDueMs(c)), Infinity);
+        if (nDue || next < Infinity) out.push({ kind:'cards', id:'rev-cards', n:nDue, due:nDue ? todayKey() : fmtKey(new Date(next)),
+          title:nDue ? `Review flashcards — ${nDue} due` : `Review flashcards (${cc.length} card${cc.length !== 1 ? 's' : ''})` });
+      }
+      return out.sort((a, b) => a.due.localeCompare(b.due));
+    })();
     const doneAssigns = (selected.assignments || []).filter(a => a.done);
 
     return shell(
@@ -14328,16 +14342,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 {due === 0 && cc.length > 0 && <button type="button" className="cafe-icon-btn" onClick={() => startSession(selected.id, null, 'all')}>Review all anyway</button>}
                 <button type="button" className="cafe-icon-btn" onClick={() => setCardsModal({ courseId:selected.id, lessonId:null })}>{cc.length ? 'Manage cards' : 'Add cards'}</button>
               </div>
-              {revLessons.filter(x => x.key <= todayKey()).length > 0 && (
-                <div style={{ width:'100%', borderTop:'1px solid var(--border)', paddingTop:8, display:'flex', flexDirection:'column', gap:4 }}>
-                  {revLessons.filter(x => x.key <= todayKey()).map(x => (
-                    <div key={x.lesson.id} style={{ display:'flex', alignItems:'center', gap:8, fontSize:12.5 }}>
-                      <span style={{ flex:1, minWidth:0, color:'var(--text-primary)', wordBreak:'break-word' }}>Revise: {x.lesson.title}</span>
-                      <button type="button" className="fc-mini" onClick={() => markLessonRevised(update, selected.id, x.lesson.id)}>Mark revised</button>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           );
         })()}
@@ -14635,7 +14639,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
               </div>
             )}
 
-            {upcoming.length===0 && !showAddAssign && (
+            {upcoming.length===0 && revAssigns.length===0 && !showAddAssign && (
               <div style={{ color:'var(--text-muted)', fontSize:13, padding:'12px 0' }}>No upcoming assignments.</div>
             )}
 
@@ -14657,7 +14661,52 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                   </div>
                 );
               };
-              return rows.map(a => {
+              /* Revision comes in as assignments on its own: each lesson's next
+                 revision on the day it's due, and the course's flashcards on
+                 their next review. Ticking one marks it revised and the next
+                 one takes its place. Revisions more than a week out wait
+                 behind "show". */
+              const soon = addDaysKey(todayKey(), 7);
+              const revShown = allRevisions ? revAssigns : revAssigns.filter(r => r.kind === 'cards' || r.due <= soon);
+              const revLater = revAssigns.length - revShown.length;
+              const dueTxt = k => parseKey(k).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+              const revRow = r => {
+                const isOver = r.due < todayKey(), isToday = r.due === todayKey();
+                const when = <span style={{ fontSize:11, color:isOver?'var(--danger)':isToday?'var(--warning)':'var(--text-secondary)', display:'inline-flex', alignItems:'center', gap:4 }}>{isOver && CAFE_ALERT}{isToday ? 'Today' : dueTxt(r.due)}</span>;
+                if (r.kind === 'cards') return (
+                  <div key={r.id} className="card assign-rev" style={{ padding:'10px 14px', marginBottom:8 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                      <span aria-hidden="true" style={{ width:15, flexShrink:0, textAlign:'center', fontSize:12, color:'var(--accent)' }}>◆</span>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div className="assign-title" style={{ cursor:'default' }}>{r.title}</div>
+                        <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap', alignItems:'center' }}>{when}<span className="assign-series">Revision</span></div>
+                      </div>
+                      <button type="button" className="fc-mini" onClick={() => startSession(selected.id, null, r.n > 0 ? 'due' : 'all')}>{r.n > 0 ? 'Study' : 'Review'}</button>
+                    </div>
+                  </div>
+                );
+                return (
+                  <div key={r.id} className="card assign-rev" style={{ padding:'10px 14px', marginBottom:8 }}>
+                    <div style={{ display:'flex', alignItems:'flex-start', gap:10 }}>
+                      <span className="tick" role="checkbox" aria-checked="false" aria-label={`Mark ${r.lesson.title} revised`} tabIndex={0}
+                        onClick={() => markLessonRevised(update, selected.id, r.lesson.id)}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); markLessonRevised(update, selected.id, r.lesson.id); } }}
+                        style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer', marginTop:2 }}/>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div className="assign-title" style={{ cursor:'default' }}>{r.title}</div>
+                        <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap', alignItems:'center' }}>
+                          {when}
+                          <span className="assign-series" title="Revised on a spreading schedule: 1, 3, 7, 14 and 30 days apart">Revision {r.n} of {LESSON_REVISE_DAYS.length}</span>
+                          {r.mod?.title && <span style={{ fontSize:11, color:'var(--text-muted)' }}>{r.mod.title}</span>}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              };
+              const all = [...rows.map(a => ({ a, due:a.due || '9999' })), ...revShown.map(r => ({ r, due:r.due }))]
+                .sort((x, y) => x.due.localeCompare(y.due) || (x.r ? 1 : 0) - (y.r ? 1 : 0));
+              return (<>{all.map(({ a, r }) => r ? revRow(r) : (() => {
                 const isOver = a.due && a.due < todayKey();
                 const more = a.seriesId && !openSeries.has(a.seriesId) ? upcoming.filter(x => x.seriesId === a.seriesId).length - 1 : 0;
                 return (
@@ -14686,7 +14735,13 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                     {assignDelAsk === a.id && delAsk(a)}
                   </div>
                 );
-              });
+              })())}
+              {(revLater > 0 || (allRevisions && revAssigns.some(r => r.kind !== 'cards' && r.due > soon))) && (
+                <button type="button" className="lesson-link" style={{ fontSize:11.5 }} onClick={() => setAllRevisions(v => !v)}>
+                  {allRevisions ? 'Hide revisions more than a week away' : `+${revLater} revision${revLater !== 1 ? 's' : ''} later — show`}
+                </button>
+              )}
+              </>);
             })()}
 
             {doneAssigns.length>0 && (

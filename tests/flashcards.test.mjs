@@ -118,8 +118,8 @@ check('session completes with a summary', true);
 await page.click('.fc-session button:has-text("Done")');
 
 check('course has a Flashcards & revision panel', !!(await page.$('.fc-course-card')));
-check('Membranes is due for revision today in the course panel', !!(await page.$('.fc-course-card >> text=Revise: Membranes')));
-await page.click('.fc-course-card button:has-text("Mark revised")');
+check('Membranes is due for revision today, listed with the assignments', !!(await page.$('.assign-rev >> text=Revise: Membranes')));
+await page.click('[aria-label="Mark Membranes revised"]');
 s = await st();
 const mem = s.courses.find(c => c.id === 'bio').modules[0].lessons.find(l => l.id === 'l2');
 check('marking revised moves it to the next interval', mem.revisions === 1 && mem.lastRevised > 0);
