@@ -2,7 +2,7 @@
    empty gap from blank lines or a five-line minimum), a one-line block is one
    line tall, and inline code — `git init` inside a sentence — can be added
    from the toolbar or with Ctrl/⌘+E and reads as code in the preview. */
-import { chromium, BASE } from './lib/env.mjs';
+import { chromium, BASE, OUTDIR } from './lib/env.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const body = 'After you have initialised a local git repo with\n\n```bash\ngit init\n```\n\nThen make your first commit.';
@@ -80,7 +80,7 @@ const pg = await page.evaluate(() => {
   return cw.getBoundingClientRect().top - v.getBoundingClientRect().bottom;
 });
 check('in preview the block sits close under the sentence', pg < 48, `${pg}px`);
-await page.screenshot({ path: 'tests/.output/note-inline-code.png' });
+await page.screenshot({ path: OUTDIR + '/note-inline-code.png' });
 check('no page errors', !errors.length, errors.join('|'));
 await b.close();
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);
