@@ -25,6 +25,8 @@ await page.route('**/api/files**', async r => {
 remote = { notes: [{ id: 'n1', emoji: '📝', title: 'Synced note', body: 'Intro.', tags: [], links: [], images: [], files: [], created: 1, updated: 1 }], tasks: [], meetings: [], journal: [], folders: [], tags: [], courses: [], ui: { view: 'notes', noteId: 'n1' } };
 await ctx.addInitScript(() => { localStorage.setItem('folio_token', 't'); localStorage.setItem('folio_theme_cafe_intro', '1'); });
 await page.goto(BASE); await page.waitForSelector('text=Synced note');
+/* the note open on the "other device" is offered, not opened — open it */
+await page.click('.notes-elsewhere button:has-text("Open it")');
 const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_v1')));
 const scribble = async n => {
   const r = await page.locator('.ink-block .ink-canvas').boundingBox();

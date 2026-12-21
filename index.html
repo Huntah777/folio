@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=30386b58c7"></script>
+<script src="/boot.js?v=5d2c99dffb"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=30386b58c7"></script>
+<script src="/tw-config.js?v=5d2c99dffb"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -746,6 +746,19 @@ button.tick.on{background:var(--accent)}
 .path-move{align-self:flex-start;max-width:100%;background:var(--fill);border:1px solid var(--border);border-radius:9px;color:var(--text-primary);font-family:'Manrope',sans-serif;font-size:12.5px;padding:6px 10px}
 .course-pace{font-size:12.5px;color:var(--text-secondary);margin:-8px 0 20px;padding:9px 14px;border-radius:10px;background:var(--fill);border:1px solid var(--border)}
 .course-pace b{color:var(--text-primary)}
+.note-tab-x{flex-shrink:0;display:flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:none;border-radius:4px;background:transparent;color:inherit;opacity:.55;font-size:14px;line-height:1;cursor:pointer;font-family:inherit}
+.note-tab-x:hover{opacity:1;background:var(--border-strong)}
+/* phones and touch screens: a round 34px button, easy to hit with a thumb */
+.note-tab-x.big{width:34px;height:34px;margin:-7px -6px -7px 0;border-radius:99px;background:var(--fill);opacity:.85;font-size:20px}
+@media (pointer:coarse){.note-tab-x{width:34px;height:34px;margin:-7px -6px -7px 0;border-radius:99px;background:var(--fill);opacity:.85;font-size:20px}}
+.note-close-btn{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--border);background:var(--fill);color:var(--text-primary);font:600 14px Manrope,sans-serif;cursor:pointer}
+.note-close-btn svg{width:16px;height:16px}
+.notes-elsewhere{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:8px 8px 8px 12px;border-radius:12px;background:var(--fill);border:1px solid var(--border);font-size:12.5px;color:var(--text-primary)}
+.notes-elsewhere .ne-text{flex:1;min-width:0;line-height:1.35}
+.notes-elsewhere .ne-open{font-size:12px;padding:6px 12px;flex-shrink:0;min-height:32px}
+.notes-elsewhere .ne-x{flex-shrink:0;width:32px;height:32px;border:none;border-radius:99px;background:transparent;color:var(--text-secondary);font-size:18px;cursor:pointer}
+.notes-elsewhere .ne-x:hover{background:var(--fill-hover)}
+.note-close-btn:active{background:var(--fill-hover)}
 .lesson-row.flash{box-shadow:0 0 0 2px var(--accent);border-radius:8px;transition:box-shadow 300ms}
 .lesson-rev-due{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--warning) 14%,transparent);font-size:12.5px;color:var(--text-primary)}
 .course-pace{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
@@ -1101,7 +1114,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=30386b58c7"></script>
+<script src="/app.js?v=5d2c99dffb"></script>
 
 </body>
 </html>

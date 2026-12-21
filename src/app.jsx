@@ -1049,6 +1049,15 @@ const FULLVIEW_KEY = 'folio_note_fullview';
 /* A cap, because tabs are opened implicitly (any note you view becomes one) and
    an unbounded strip would eventually be unusable. Oldest is evicted first. */
 const MAX_NOTE_TABS = 12;
+/* This device's id — tells "a note I opened" from "a note opened on my other
+   device" when ui comes back from sync. Never synced itself. */
+const DEVICE_ID = (() => {
+  try {
+    let id = localStorage.getItem('folio_device_id');
+    if (!id) { id = 'd' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem('folio_device_id', id); }
+    return id;
+  } catch { return 'd-nostore'; }
+})();
 const NoteTabsPref = {
   get() {
     try {
@@ -1075,6 +1084,25 @@ const FullViewPref = {
 const isNotesFullView = (fullView, state, isMobile) =>
   !isMobile && !!fullView && state?.ui?.view === 'notes' && !!state?.ui?.noteId
   && (state?.notes || []).some(n => n.id === state.ui.noteId);
+
+/* Which notes are open is per device: syncing must never open a note (or a
+   tab) here just because it was opened on another device. The open note and
+   tabs stay as they were on this device; what the other device has open is
+   kept as an offer (ui.notesElsewhere) that the Notes list shows with an
+   "Open" button. Each device stamps ui.noteDevice when it opens or closes
+   notes, so an offer is only ever about another device. */
+function notesUiAfterSync(localUi, remoteUi) {
+  const l = localUi || {}, r = remoteUi || {};
+  const out = { noteId: l.noteId ?? null, noteDevice: l.noteDevice, noteAt: l.noteAt, openTabs: l.openTabs };
+  const fromOther = r.noteDevice ? r.noteDevice !== DEVICE_ID : (r.noteId && r.noteId !== l.noteId);
+  if (fromOther) {
+    const ids = [...new Set([...(Array.isArray(r.openTabs) ? r.openTabs : []), ...(r.noteId ? [r.noteId] : [])])];
+    const prev = l.notesElsewhere;
+    const same = prev && prev.at === (r.noteAt || 0) && prev.ids?.join() === ids.join();
+    out.notesElsewhere = ids.length ? (same ? prev : { ids, active: r.noteId || null, at: r.noteAt || 0 }) : null;
+  } else out.notesElsewhere = l.notesElsewhere || null;
+  return out;
+}
 
 /* ── background image/gif (device-local — never synced through Sync/Cache/SEED) ── */
 const BG_KEY = 'folio_background';
@@ -3636,10 +3664,9 @@ function NoteTabs({ notes, openIds, activeId, onSelect, onClose, fullView, onTog
               <span style={{fontSize:12,fontWeight:active?600:500,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0}}>
                 {n.title || 'Untitled'}
               </span>
-              <span onClick={e=>{e.stopPropagation();onClose(n.id);}} title="Close tab"
-                style={{flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',width:15,height:15,borderRadius:4,opacity:.55,fontSize:14,lineHeight:1}}
-                onMouseEnter={e=>{e.currentTarget.style.opacity=1;e.currentTarget.style.background='var(--border-strong)';}}
-                onMouseLeave={e=>{e.currentTarget.style.opacity=.55;e.currentTarget.style.background='transparent';}}>×</span>
+              {/* A finger-sized target on phones and touch screens (see .note-tab-x). */}
+              <button type="button" className={`note-tab-x${isMobile ? ' big' : ''}`} aria-label={`Close ${n.title || 'Untitled'}`} title="Close tab"
+                onClick={e=>{e.stopPropagation();onClose(n.id);}}>×</button>
             </div>
           );
         })}
@@ -3700,6 +3727,35 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
   }, [noteId, state.notes]);
 
   const openNote = id => update('ui', { ...state.ui, noteId: id });
+
+  /* Tell other devices which tabs are open here — only as an offer they can
+     take up (see notesUiAfterSync); it never opens anything there by itself. */
+  useEffect(() => {
+    if ((state.ui.openTabs || []).join() === openIds.join()) return;
+    update('ui', u => ({ ...u, openTabs: openIds, noteDevice: DEVICE_ID, noteAt: Date.now() }), { lazy: true });
+  }, [openIds]);
+
+  /* Notes open on another device that aren't open here: offered, not opened. */
+  const elsewhere = state.ui.notesElsewhere;
+  const offerIds = elsewhere && !elsewhere.dismissed
+    ? (elsewhere.ids || []).filter(id => state.notes.some(n => n.id === id) && !openIds.includes(id)) : [];
+  const openElsewhere = () => {
+    setOpenIds(prev => [...prev, ...offerIds.filter(id => !prev.includes(id))].slice(-MAX_NOTE_TABS));
+    const target = elsewhere.active && state.notes.some(n => n.id === elsewhere.active) ? elsewhere.active : offerIds[offerIds.length - 1];
+    update('ui', u => ({ ...u, noteId: target, notesElsewhere: { ...elsewhere, dismissed: true } }));
+  };
+  const dismissElsewhere = () => update('ui', u => ({ ...u, notesElsewhere: { ...elsewhere, dismissed: true } }));
+  const elsewhereJsx = offerIds.length > 0 && (
+    <div className="notes-elsewhere" role="status">
+      <span className="ne-text">
+        {offerIds.length === 1
+          ? <>“{state.notes.find(n => n.id === offerIds[0])?.title || 'Untitled'}” is open on your other device</>
+          : <>{offerIds.length} notes are open on your other device</>}
+      </span>
+      <button type="button" className="btn-primary ne-open" onClick={openElsewhere}>{offerIds.length === 1 ? 'Open it' : 'Open them'}</button>
+      <button type="button" className="ne-x" aria-label="Not now" title="Not now" onClick={dismissElsewhere}>×</button>
+    </div>
+  );
 
   /* Computed from the current list rather than inside a setOpenIds updater:
      updaters can run during the render phase, and calling update() (which sets
@@ -3843,6 +3899,11 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
             <svg style={{width:18,height:18}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
             Notes
           </button>
+          {/* A big, obvious way to close the note — the tab's × is small to hit. */}
+          <button type="button" className="note-close-btn" aria-label="Close note" onClick={()=>closeTab(noteId)}>
+            Close
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+          </button>
         </div>
         <NoteTabs notes={state.notes} openIds={openIds} activeId={noteId}
           onSelect={openNote} onClose={closeTab}
@@ -3891,6 +3952,7 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
             </button>
           )}
         </div>
+        {elsewhereJsx}
         <div style={{display:'flex',gap:8,marginBottom:dateFilter?6:10}}>
           <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search notes…" style={{flex:1,borderRadius:'var(--r-pill)',minWidth:0}}/>
           {/* calendar date-filter button */}
@@ -15356,6 +15418,7 @@ function App() {
     merged.tags = liveTagList([...new Set([...(remote?.tags||[]), ...(local?.tags||[])])], tagTombs, merged);
     const studyLog = mergeStudyLog(local?.studyLog, remote?.studyLog);
     if (studyLog) merged.studyLog = studyLog;
+    merged.ui = { ...merged.ui, ...notesUiAfterSync(local?.ui, remote?.ui) };
     return merged;
   };
 
@@ -15579,9 +15642,13 @@ function App() {
 
   const update = useCallback((key, val, opts) => {
     setStateRaw(prev => {
-      const next = typeof val === 'function'
+      let next = typeof val === 'function'
         ? { ...prev, [key]: val(prev[key]) }
         : { ...prev, [key]: val };
+      /* a note opened or closed on this device — say so, so other devices
+         offer it rather than open it (see notesUiAfterSync) */
+      if (key === 'ui' && (next.ui?.noteId ?? null) !== (prev.ui?.noteId ?? null))
+        next = { ...next, ui: { ...next.ui, noteDevice: DEVICE_ID, noteAt: Date.now() } };
       Cache.write(next);
       if (Sync.configured()) {
         pendingFlush.current = next;
