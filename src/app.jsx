@@ -14247,9 +14247,30 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             : studyDays === 2 ? `today and tomorrow to ${flex ? 'your aim' : 'the end date'}`
             : studyDays > 90 ? `~${Math.round(studyDays / 30.44)} months to ${flex ? 'your aim' : 'the end date'}`
             : `${studyDays} days to ${flex ? 'your aim' : 'the end date'}, today included`;
+          /* On track? Spread the course evenly from its start to its end date:
+             by the end of today you'd have done total × (day / days) lessons.
+             Today's share still counts as doable today, so you're only behind
+             once you're short of where yesterday should have left you. */
+          const startKey = (selected.startDate || '').slice(0, 10);
+          const endKey = courseDueKey(selected);
+          let verdict = null;
+          if (/^\d{4}-\d{2}-\d{2}$/.test(startKey) && endKey && startKey <= todayKey()) {
+            const dd = (a, b) => Math.round((parseKey(b) - parseKey(a)) / DAY_MS);
+            const totalDays = dd(startKey, endKey) + 1, dayN = Math.min(totalDays, dd(startKey, todayKey()) + 1);
+            if (totalDays >= 1) {
+              const byToday = Math.ceil(totalC * dayN / totalDays - 1e-9);
+              const byYesterday = Math.ceil(totalC * (dayN - 1) / totalDays - 1e-9);
+              verdict = doneC > byToday ? { kind:'ahead', label:'Ahead', note:`${pl(doneC - byToday, 'lesson')} ahead of pace` }
+                : doneC === byToday ? { kind:'on', label:'On track', note:'today\'s lessons done' }
+                : doneC >= byYesterday ? { kind:'on', label:'On track', note:`${byToday - doneC} more today keeps you on pace` }
+                : { kind:'behind', label:'Behind', note:`${pl(byYesterday - doneC, 'lesson')} behind schedule` };
+            }
+          }
           return (
-            <div className="course-pace">
-              <b>Pace:</b> {perTxt} — {studyDays === 1 ? '' : `${pl(left, 'lesson')} left, `}{spanTxt}
+            <div className={`course-pace${verdict ? ' pace-' + verdict.kind : ''}`}>
+              {verdict && <span className="pace-status" title={`Spread evenly from the start to ${flex ? 'your aim' : 'the end date'}, about ${Math.round(totalC / Math.max(1, Math.round((parseKey(endKey) - parseKey(startKey)) / DAY_MS) + 1) * 10) / 10} lessons a day`}>{verdict.label}</span>}
+              <span className="pace-text"><b>Pace:</b> {perTxt} — {studyDays === 1 ? '' : `${pl(left, 'lesson')} left, `}{spanTxt}</span>
+              {verdict && <span className="pace-note">{verdict.note}</span>}
             </div>
           );
         })()}
