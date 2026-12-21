@@ -4,7 +4,8 @@
 import { chromium, BASE } from './lib/env.mjs';
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
-const now = Date.now(), H = 3600000;
+/* a fixed Wednesday afternoon, so 'earlier this week' is still this week whatever day the suite runs */
+const now = new Date('2026-12-16T15:00:00').getTime(), H = 3600000;
 const T = (id, title, extra) => ({ id, title, priority: 'medium', due: '', tags: [], subtasks: [], created: 1, updated: 1, ...extra });
 const seed = { notes: [{ id: 'x', title: 'x', body: 'x', tags: [], updated: 1, created: 1 }], journal: [], folders: [], tags: [], meetings: [], courses: [], worklog: [], ui: { view: 'tasks' },
   tasks: [T('old', 'Done this morning', { done: true, completedAt: now - 5 * H, updated: now - 5 * H }), T('new', 'Done just now', { done: true, completedAt: now - 60000, updated: now - 60000 }),
@@ -14,6 +15,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message));
+await page.clock.install({ time: new Date(now) });
 await ctx.addInitScript(s => { if (sessionStorage.getItem('s')) return; localStorage.setItem('folio_v1', JSON.stringify(s)); localStorage.setItem('folio_theme_cafe_intro', '1'); sessionStorage.setItem('s', '1'); }, seed);
 await page.goto(BASE); await page.waitForSelector('.cafe-taskcard');
 /* the cards after the "Done · N" heading, in page order */

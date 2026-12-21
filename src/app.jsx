@@ -12865,6 +12865,14 @@ function plannedLessons(state, key = todayKey()) {
     if (!lesson.done && lesson.planDate && lesson.planDate <= key) out.push({ course, mod, lesson });
   return out.sort((a, b) => (a.lesson.planDate + (a.lesson.planTime || '99')).localeCompare(b.lesson.planDate + (b.lesson.planTime || '99')));
 }
+/* Notes made from a lesson are tagged with its course and module, e.g.
+   #Learn-Git-The-Hard-Way #Branching-and-Merging (a tag can't hold spaces). */
+const tagFromName = name => {
+  const t = String(name || '').trim().replace(/\s*&\s*/g, ' and ').replace(/[^\p{L}\p{N}\s-]+/gu, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+  return t ? '#' + t : '';
+};
+const lessonNoteTags = (course, mod) => [...new Set([tagFromName(course?.title), tagFromName(mod?.title)].filter(Boolean))];
+const lessonModuleOf = (course, lessonId) => (course?.modules || []).find(m => (m.lessons || []).some(l => l.id === lessonId)) || null;
 const lessonNoteOf = (state, courseId, lessonId) => (state.notes || []).find(n => n.courseId === courseId && n.lessonId === lessonId);
 
 function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClose }) {
@@ -13800,10 +13808,13 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const openLessonNote = (courseId, lessonId) => {
     const existing = lessonNoteOf(state, courseId, lessonId);
     if (existing) { setLessonModal(null); setNoteModal(existing.id); return; }
-    const lesson = (courses.find(c => c.id === courseId)?.modules || []).flatMap(m => m.lessons || []).find(l => l.id === lessonId);
-    const n = { id:uid(), emoji:'📝', title:lesson?.title || 'Lesson notes', body:'', tags:[], links:[], images:[], files:[],
-      folderId:null, courseId, lessonId, created:Date.now(), updated:Date.now() };
+    const course = courses.find(c => c.id === courseId), mod = lessonModuleOf(course, lessonId);
+    const lesson = (mod?.lessons || []).find(l => l.id === lessonId);
+    const tags = lessonNoteTags(course, mod);
+    const n = { id:uid(), emoji:'📝', title:lesson?.title || 'Lesson notes', body:'', tags, links:[], images:[], files:[],
+      folderId:null, courseId, lessonId, autoTagged:true, created:Date.now(), updated:Date.now() };
     update('notes', prev => [n, ...(prev || [])]);
+    if (tags.some(t => !(state.tags || []).includes(t))) update('tags', prev => [...new Set([...(prev || []), ...tags])]);
     setLessonModal(null); setNoteModal(n.id);
   };
   /* Opening a course lands on the module you're up to. */
@@ -15437,6 +15448,24 @@ function App() {
     update('tasks', prev => (prev || []).map(t => autoArchivable(t, now) ? { ...t, archived:true, archivedAt:now, updated:now } : t));
     folioNotice(due.length === 1 ? `Week done — “${due[0].title}” moved to the Archive.` : `Week done — ${due.length} finished tasks moved to the Archive.`);
   }, [state?.tasks, weekTick]);
+
+  /* Lesson notes made before auto-tagging get their course and module tags
+     once (autoTagged marks it, so a tag you remove later stays removed). */
+  useEffect(() => {
+    if (!state?.notes || !state.courses) return;
+    const todo = state.notes.filter(n => n.courseId && n.lessonId && !n.autoTagged);
+    if (!todo.length) return;
+    const tagsFor = new Map();
+    for (const n of todo) {
+      const course = state.courses.find(c => c.id === n.courseId);
+      tagsFor.set(n.id, course ? lessonNoteTags(course, lessonModuleOf(course, n.lessonId)) : []);
+    }
+    const now = Date.now();
+    update('notes', prev => (prev || []).map(n => tagsFor.has(n.id) && !n.autoTagged
+      ? { ...n, tags:[...new Set([...(n.tags || []), ...tagsFor.get(n.id)])], autoTagged:true, updated:now } : n));
+    const added = [...new Set([...tagsFor.values()].flat())].filter(t => !(state.tags || []).includes(t));
+    if (added.length) update('tags', prev => [...new Set([...(prev || []), ...added])]);
+  }, [state?.notes, state?.courses]);
 
   /* Daily routines (see ROUTINES): checked on load, as tasks change and each minute. */
   useEffect(() => {
