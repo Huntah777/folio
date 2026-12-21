@@ -1737,7 +1737,7 @@ function entriesOnThisDay(entries, date = new Date()) {
 }
 
 /* ── MarkdownView ── */
-function MarkdownView({ content, onCheckboxToggle }) {
+function MarkdownView({ content, onCheckboxToggle, compact=false }) {
   const html = useMemo(() => renderMd(content), [content]);
   const ref = useRef(null);
   const handleClick = e => {
@@ -1749,7 +1749,7 @@ function MarkdownView({ content, onCheckboxToggle }) {
     if (idx !== -1) onCheckboxToggle(idx);
   };
   return (
-    <div ref={ref} className="md-view" dangerouslySetInnerHTML={{__html: html || ''}} onClick={handleClick}/>
+    <div ref={ref} className={compact?'md-view md-compact':'md-view'} dangerouslySetInnerHTML={{__html: html || ''}} onClick={handleClick}/>
   );
 }
 
@@ -1760,7 +1760,7 @@ function CodeBlock({ value='', lang='javascript', onChange, onLangChange, bare=f
   const gutRef = useRef(null);
   const lines  = value.split('\n');
   const lineCount = Math.max(lines.length, 1);
-  const h = Math.max(80, lineCount * 21 + 28);
+  const h = lineCount * 21 + 28;   /* a one-liner stays one line tall */
   const gutW = Math.max(36, String(lineCount).length * 9 + 20);
 
   const langSafe = safeLang(lang);
@@ -2676,7 +2676,33 @@ function fitTextarea(el) {
   while (sp && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
   const top = sp ? sp.scrollTop : 0;
   el.style.height = 'auto';
-  el.style.height = el.scrollHeight + 'px';
+  let h = el.scrollHeight, lift = 0;
+  /* Blank lines that only separate this text from a code block, image or other
+     block next to it are hidden — they'd show as a big empty gap. It's purely
+     visual: the text keeps them, and they show again once the caret goes there. */
+  const lead = el.dataset.trimLead === '1', tail = el.dataset.trimTail === '1';
+  if (lead || tail) {
+    const v = el.value;
+    const a = lead ? (v.match(/^\s*\n/) || [''])[0].length : 0;
+    const t = tail ? v.length - v.replace(/\n\s*$/, '').length : 0;
+    const focused = el === document.activeElement;
+    const ss = el.selectionStart, se = el.selectionEnd, dir = el.selectionDirection;
+    const blank = !v.trim();
+    const inGap = focused && (blank || ss < a || se > v.length - t);
+    if ((a || t) && !inGap) {
+      if (blank) { el.value = ''; h = el.scrollHeight; }
+      else {
+        el.value = v.slice(0, v.length - t);
+        const withLead = el.scrollHeight;
+        el.value = v.slice(a, v.length - t);
+        h = el.scrollHeight; lift = withLead - h;
+      }
+      el.value = v;
+      if (focused) el.setSelectionRange(ss, se, dir);
+    }
+  }
+  el.style.height = h + 'px';
+  el.scrollTop = lift;
   if (sp && sp.scrollTop !== top) sp.scrollTop = top;
 }
 
@@ -2799,6 +2825,33 @@ function NoteEditor({ note, state, update, isMobile }) {
     setTimeout(() => { el.focus(); el.selectionStart = el.selectionEnd = Math.max(lineStart, pos + cursorDelta); }, 0);
   };
 
+  /* Inline code: wraps the selection in backticks (or unwraps it), so a command
+     can sit inside a sentence — `git init` — rather than as its own block. With
+     nothing selected it drops in `code` with the word selected, ready to type over. */
+  const toggleInlineCode = () => {
+    if (!activeTA.current) return;
+    const { el, partIdx } = activeTA.current;
+    if (!el.isConnected) return;
+    const val = el.value, s = el.selectionStart, e = el.selectionEnd;
+    const sel = val.slice(s, e);
+    let newVal, a, b;
+    if (sel.length >= 2 && sel[0] === '`' && sel[sel.length-1] === '`') {
+      newVal = val.slice(0, s) + sel.slice(1, -1) + val.slice(e); a = s; b = e - 2;
+    } else if (val[s-1] === '`' && val[e] === '`' && val[s-2] !== '`') {
+      newVal = val.slice(0, s-1) + sel + val.slice(e+1); a = s - 1; b = e - 1;
+    } else if (sel) {
+      const lead = sel.match(/^\s*/)[0], trail = sel.match(/\s*$/)[0];
+      const core = sel.slice(lead.length, sel.length - trail.length) || sel;
+      newVal = val.slice(0, s) + lead + '`' + core + '`' + trail + val.slice(e);
+      a = s + lead.length + 1; b = a + core.length;
+    } else {
+      newVal = val.slice(0, s) + '`code`' + val.slice(e); a = s + 1; b = s + 5;
+    }
+    const np = [...bodyParts]; np[partIdx] = {...np[partIdx], content: newVal};
+    upNote({body: rebuildBody(np)});
+    setTimeout(() => { el.focus(); el.setSelectionRange(a, b); }, 0);
+  };
+
   const FMT = [
     {label:'H1', title:'Heading 1', fn:()=>toggleLinePrefix('# ')},
     {label:'H2', title:'Heading 2', fn:()=>toggleLinePrefix('## ')},
@@ -2809,6 +2862,8 @@ function NoteEditor({ note, state, update, isMobile }) {
       title:'Todo item', fn:()=>toggleLinePrefix('- [ ] ')},
     {icon:(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="6" y1="4" x2="6" y2="20"/><line x1="10.5" y1="8" x2="20" y2="8"/><line x1="10.5" y1="13" x2="20" y2="13"/><line x1="10.5" y1="18" x2="16" y2="18"/></svg>),
       title:'Quote', fn:()=>toggleLinePrefix('> ')},
+    {label:(<span style={{fontFamily:'"JetBrains Mono",monospace',letterSpacing:'-.02em'}}>`x`</span>),
+      title:'Inline code — `like this` inside a sentence (Ctrl/⌘+E)', aria:'Inline code', fn:toggleInlineCode},
     {icon:(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="20" y2="12"/></svg>),
       title:'Divider', fn:()=>insertLinePrefix('---\n')},
   ];
@@ -2883,6 +2938,13 @@ function NoteEditor({ note, state, update, isMobile }) {
     const line = val.slice(lineStart, lineEndPos);
     // matches: (indent)(bullet char) (optional todo prefix)(content)
     const bm = line.match(/^(\s*)([-*]) (\[[ xX]\] )?(.*)$/);
+
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'e' || e.key === 'E')) {
+      e.preventDefault();
+      activeTA.current = { el, partIdx, pos };
+      toggleInlineCode();
+      return;
+    }
 
     const apply = (newContent, newPos) => {
       const np = [...bodyParts]; np[partIdx] = {...np[partIdx], content: newContent};
@@ -3191,7 +3253,7 @@ function NoteEditor({ note, state, update, isMobile }) {
       <div style={{padding:isMobile?'6px 12px':'6px 32px',borderBottom:'1px solid var(--border)',display:'flex',gap:6,alignItems:'center',flexShrink:0,flexWrap:'wrap'}}>
         {!previewMode && (<>
         {FMT.map((f,i)=>(
-          <button key={i} onClick={f.fn} title={f.title} style={f.icon?tbIconBtn:tbBtn}
+          <button key={i} onClick={f.fn} title={f.title} aria-label={f.aria||f.title} style={f.icon?tbIconBtn:tbBtn}
             onMouseEnter={e=>{e.currentTarget.style.background='var(--fill-hover)';e.currentTarget.style.color='var(--text-primary)';}}
             onMouseLeave={e=>{e.currentTarget.style.background='var(--fill)';e.currentTarget.style.color='var(--text-secondary)';}}>
             {f.icon ? React.cloneElement(f.icon,{style:{width:14,height:14}}) : f.label}
@@ -3399,12 +3461,14 @@ function NoteEditor({ note, state, update, isMobile }) {
                 }}/>;
               })()
             : previewMode
-            ? <MarkdownView key={i} content={part.content} onCheckboxToggle={idx=>handleCheckboxToggle(i,idx)}/>
+            ? <MarkdownView key={i} compact={bodyParts.length>1} content={part.content.replace(i>0?/^\s*\n/:/^(?!)/,'').replace(i<bodyParts.length-1?/\n\s*$/:/(?!)$/,'')} onCheckboxToggle={idx=>handleCheckboxToggle(i,idx)}/>
             : <textarea key={i} className="editor-body" value={part.content}
-                rows={Math.max(5,(part.content.match(/\n/g)||[]).length+2)}
-                onFocus={e=>{ activeTA.current={el:e.target,partIdx:i,pos:e.target.selectionStart}; }}
-                onBlur={e=>{ if(activeTA.current?.el===e.target) activeTA.current.pos=e.target.selectionStart; }}
-                onSelect={e=>{ if(activeTA.current?.el===e.target) activeTA.current.pos=e.target.selectionStart; }}
+                rows={bodyParts.length===1 ? Math.max(5,(part.content.match(/\n/g)||[]).length+2) : 1}
+                data-trim-lead={i>0?'1':undefined}
+                data-trim-tail={i<bodyParts.length-1?'1':undefined}
+                onFocus={e=>{ activeTA.current={el:e.target,partIdx:i,pos:e.target.selectionStart}; fitTextarea(e.target); }}
+                onBlur={e=>{ if(activeTA.current?.el===e.target) activeTA.current.pos=e.target.selectionStart; const el=e.target; setTimeout(()=>fitTextarea(el),0); }}
+                onSelect={e=>{ if(activeTA.current?.el===e.target) activeTA.current.pos=e.target.selectionStart; fitTextarea(e.target); }}
                 onChange={e=>handleBodyChange(e,i)}
                 onKeyDown={e=>handleBodyKeyDown(e,i)}
                 placeholder={i===0?'Start writing… (click toolbar buttons to format)':part.content===''?'Continue writing…':''}/>

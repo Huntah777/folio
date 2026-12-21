@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <meta name="theme-color" content="var(--bg-app)"/>
 <meta name="format-detection" content="telephone=no"/>
-<script src="/boot.js?v=3b3b25c791"></script>
+<script src="/boot.js?v=c6bc2ba87a"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="/vendor/prism-tomorrow.min.css"/>
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=3b3b25c791"></script>
+<script src="/tw-config.js?v=c6bc2ba87a"></script>
 <style>
 /* ── theme tokens ── */
 :root{
@@ -1053,6 +1053,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
    stays legible instead of being squashed to nothing. */
 .mermaid-view svg{max-width:100%;height:auto;display:inline-block}
 .md-view{font-family:'Manrope',sans-serif;font-size:14.5px;color:var(--text-quaternary);line-height:1.75;cursor:text;min-height:60px;padding:2px 0;width:100%}
+.md-view.md-compact{min-height:0}   /* text between code blocks/images: no tall empty box */
 .md-view:empty::before{content:'Start writing…';color:var(--text-muted)}
 .md-view .md-h1{font-family:'Fraunces',serif;font-size:26px;font-weight:600;color:var(--text-primary);margin:20px 0 8px;line-height:1.2}
 .md-view .md-h2{font-family:'Fraunces',serif;font-size:21px;font-weight:600;color:var(--text-primary);margin:18px 0 6px;line-height:1.25}
@@ -1091,7 +1092,7 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 <script src="/vendor/ts-fsrs.umd.js"></script>
 <script src="/vendor/perfect-freehand.min.js"></script>
 
-<script src="/app.js?v=3b3b25c791"></script>
+<script src="/app.js?v=c6bc2ba87a"></script>
 
 </body>
 </html>
