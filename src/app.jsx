@@ -14216,14 +14216,26 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           ))}
         </div>
         {(() => {
-          /* the pace that gets you there: lessons left over the weeks left */
+          /* the pace that gets you there: lessons left over the days left — by
+             the day, since a course can be over in days rather than weeks. Today
+             and the end date both count as study days. */
           const left = totalC - doneC;
-          if (selected.status === 'completed' || days === null || days <= 0 || left <= 0) return null;
-          const weeks = Math.max(1, days / 7), per = left / weeks;
-          const perTxt = per >= 1 ? `about ${Math.ceil(per)} lesson${Math.ceil(per) !== 1 ? 's' : ''} a week` : `about 1 lesson every ${Math.round(1 / per)} weeks`;
+          if (selected.status === 'completed' || days === null || days < 0 || left <= 0) return null;
+          const studyDays = days + 1, per = left / studyDays;
+          const pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
+          const gap = studyDays / left;
+          const perTxt = studyDays === 1 ? `${left === 1 ? 'the last lesson' : `all ${left} lessons`} today`
+            : per >= 1 ? `about ${pl(Math.ceil(per), 'lesson')} a day`
+            : Math.round(gap) < 7 ? `about 1 lesson every ${Math.round(gap)} days`
+            : per * 7 >= 1 ? `about ${pl(Math.round(per * 7), 'lesson')} a week`
+            : `about 1 lesson every ${Math.round(gap / 7)} weeks`;
+          const spanTxt = studyDays === 1 ? `${flex ? 'your aim' : 'the end date'} is today`
+            : studyDays === 2 ? `today and tomorrow to ${flex ? 'your aim' : 'the end date'}`
+            : studyDays > 90 ? `~${Math.round(studyDays / 30.44)} months to ${flex ? 'your aim' : 'the end date'}`
+            : `${studyDays} days to ${flex ? 'your aim' : 'the end date'}, today included`;
           return (
             <div className="course-pace">
-              <b>Pace:</b> {perTxt} — {left} lesson{left !== 1 ? 's' : ''} left, {days > 90 ? `~${Math.round(days / 30.44)} months` : `${Math.ceil(weeks)} week${Math.ceil(weeks) !== 1 ? 's' : ''}`} to {flex ? 'your aim' : 'the end date'}
+              <b>Pace:</b> {perTxt} — {studyDays === 1 ? '' : `${pl(left, 'lesson')} left, `}{spanTxt}
             </div>
           );
         })()}
