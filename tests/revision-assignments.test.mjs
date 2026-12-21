@@ -51,12 +51,34 @@ check('…and show when asked (Git config, 4th revision on 29 Dec)', r.some(x =>
 check('"No upcoming assignments" isn\'t shown', !(await page.$('text=No upcoming assignments')));
 
 await page.locator('.assign-rev').first().scrollIntoViewIfNeeded(); await page.screenshot({ path: OUTDIR + '/revision-assignments.png' });
-await page.click('[aria-label="Mark What is Source Control? revised"]');
+console.log('--- a revision opens its lesson');
+await page.click('button[aria-label="Open Installing Git"]');
+await page.waitForSelector('input[aria-label="Lesson title"]');
+check('clicking a revision opens that lesson', (await page.inputValue('input[aria-label="Lesson title"]')) === 'Installing Git');
+check('…with when its next revision is', /Next revision/.test(await page.textContent('.modal-bg')) && !(await page.$('.lesson-rev-due')));
+await page.waitForTimeout(600);
+check('…and behind it the lesson is scrolled to in its module, flashed', await page.$eval('[data-lesson="l2"]', el => { const b = el.getBoundingClientRect(); return el.classList.contains('flash') && b.top >= 0 && b.bottom <= innerHeight; }));
+await page.mouse.click(4, 4); await page.waitForTimeout(100);
+check('the window closes', !(await page.$('input[aria-label="Lesson title"]')));
+
+await page.click('button[aria-label="Open What is Source Control?"]');
+await page.waitForSelector('.lesson-rev-due');
+check('a revision due today says so in the lesson', /Revision 1 of 5 is due today/.test(await page.textContent('.lesson-rev-due')));
+await page.click('.lesson-rev-due button:has-text("Mark revised")');
 await page.waitForTimeout(150);
 const l1 = (await st()).courses[0].modules[0].lessons[0];
-check('ticking it marks the lesson revised', l1.revisions === 1 && l1.lastRevised > 0);
+check('"Mark revised" there marks the lesson revised', l1.revisions === 1 && l1.lastRevised > 0);
+check('…and the lesson now shows its next revision', !(await page.$('.lesson-rev-due')) && /Next revision/.test(await page.textContent('.modal-bg')));
+await page.mouse.click(4, 4); await page.waitForTimeout(100);
 r = await rows();
-check('…and its next revision takes its place (Thu 24 Dec, 2 of 5)', r.some(x => /^Revise: What is Source Control\?.*Thu, 24 Dec.*Revision 2 of 5/.test(x)), r.join(' | '));
+check('…and its next revision takes its place in Assignments (Thu 24 Dec, 2 of 5)', r.some(x => /^Revise: What is Source Control\?.*Thu, 24 Dec.*Revision 2 of 5/.test(x)), r.join(' | '));
+
+await page.click('[aria-label="Mark Installing Git revised"]');
+await page.waitForTimeout(150);
+const l2 = (await st()).courses[0].modules[0].lessons[1];
+check('ticking a revision\'s box marks it revised too', l2.revisions === 2);
+r = await rows();
+check('…next one a week on (Mon 28 Dec, 3 of 5)', r.some(x => /^Revise: Installing Git.*Mon, 28 Dec.*Revision 3 of 5/.test(x)), r.join(' | '));
 check('the summary line in Flashcards & revision still counts', /next:/.test(await page.textContent('.fc-course-card')));
 await page.click('.assign-rev button:has-text("Review")');
 check('the flashcards row starts a review', !!(await page.waitForSelector('.fc-session', { timeout: 3000 }).catch(() => null)));

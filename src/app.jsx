@@ -13014,8 +13014,15 @@ function LessonModal({ course, lessonId, state, update, onCards, onNotes, onClos
             {lesson.done && (
               <div style={{ fontSize:11.5, color:'var(--text-secondary)', marginTop:6 }}>
                 {cards.length ? 'Revision follows its flashcards.'
+                  : rev && rev <= todayKey() ? null
                   : rev ? `Next revision: ${fmtLessonWhen(rev)} — worked out from when you finished it.`
                   : 'Revision schedule complete.'}
+              </div>
+            )}
+            {lesson.done && !cards.length && rev && rev <= todayKey() && (
+              <div className="lesson-rev-due">
+                <span>Revision {(Number(lesson.revisions) || 0) + 1} of {LESSON_REVISE_DAYS.length} is due {rev < todayKey() ? `since ${fmtLessonWhen(rev)}` : 'today'}.</span>
+                <button type="button" className="btn-primary" style={{ fontSize:12, padding:'5px 12px' }} onClick={() => markLessonRevised(update, course.id, lesson.id)}>Mark revised</button>
               </div>
             )}
           </div>
@@ -13953,6 +13960,20 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     setCardsModal(null);
     setSession({ title: lesson ? `${lesson.title} · ${course.title}` : course.title, ids });
   };
+  /* A revision in Assignments → that lesson: its window opens, and behind it
+     the module opens (completed lessons showing) with the lesson scrolled
+     to and flashed, so it's right there when the window closes. */
+  const openRevLesson = r => {
+    setExpandedMods(p => new Set([...p, r.mod.id]));
+    setShowDoneIn(p => new Set([...p, r.mod.id]));
+    setLessonModal(r.lesson.id);
+    setTimeout(() => {
+      const el = document.querySelector(`[data-lesson="${CSS.escape(r.lesson.id)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block:'center', behavior:'smooth' });
+      el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2000);
+    }, 80);
+  };
   /* Arrived from Today / Calendar with "revise this" */
   useEffect(() => {
     if (!pendingStudy) return;
@@ -14714,7 +14735,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); markLessonRevised(update, selected.id, r.lesson.id); } }}
                         style={{ width:15, height:15, borderRadius:4, flexShrink:0, cursor:'pointer', marginTop:2 }}/>
                       <div style={{ flex:1, minWidth:0 }}>
-                        <div className="assign-title" style={{ cursor:'default' }}>{r.title}</div>
+                        <button type="button" className="assign-title" aria-label={`Open ${r.lesson.title}`} title="Open this lesson" onClick={() => openRevLesson(r)}>{r.title}</button>
                         <div style={{ display:'flex', gap:8, marginTop:3, flexWrap:'wrap', alignItems:'center' }}>
                           {when}
                           <span className="assign-series" title="Revised on a spreading schedule: 1, 3, 7, 14 and 30 days apart">Revision {r.n} of {LESSON_REVISE_DAYS.length}</span>

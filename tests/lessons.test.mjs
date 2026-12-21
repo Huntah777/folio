@@ -84,7 +84,7 @@ s = await st();
 const l7 = s.courses[0].modules.find(m => m.id === 'm1').lessons.find(l => l.id === 'b6');
 const d7 = new Date(l7.doneAt);
 check('completed date and time saved', l7.done && `${d7.getHours()}:${d7.getMinutes()}` === '9:30' && d7.getDate() === new Date(Date.now() - DAY).getDate(), new Date(l7.doneAt).toString());
-check('revision is worked out from the completion date', !!(await page.$('.modal >> text=Next revision: Today')));
+check('revision is worked out from the completion date (due today, ready to mark revised)', /Revision 1 of 5 is due today/.test((await page.textContent('.modal .lesson-rev-due').catch(() => '')) || ''));
 await page.keyboard.press('Escape');
 await go(page, 'Calendar');
 await page.click('.cal-views button:has-text("Month")');
