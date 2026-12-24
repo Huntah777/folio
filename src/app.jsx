@@ -419,10 +419,106 @@ async function activatePush() {
   return registerPush();
 }
 
+/* >>> study-notify — keep this block IDENTICAL in src/app.jsx and
+   push-worker/src/index.js (tests/study-notify.test.mjs checks they match).
+   What study reminders to send today: lessons and flashcards due a revision,
+   and courses whose end date (or aim) is close. Pure: `today` is the user's
+   YYYY-MM-DD and keyOf(ms) turns a timestamp into theirs, so the app and the
+   push Worker agree to the letter — same ids, so a locally timed alert and a
+   pushed one collapse onto one notification. The caller decides the time. */
+const STUDY_NOTIFY_DEFAULT = { on: true, time: '09:00', revise: true, deadlines: true };
+const STUDY_REVISE_GAPS = [1, 3, 7, 14, 30];         /* = LESSON_REVISE_DAYS in the app */
+const STUDY_DEADLINE_DAYS = [14, 7, 3, 1, 0, -1];   /* days to go when a course gets a reminder */
+function studyNotifyConfig(state) {
+  const cfg = { ...STUDY_NOTIFY_DEFAULT, ...((state && state.studyNotify) || {}) };
+  if (!/^\d{2}:\d{2}$/.test(cfg.time || '')) cfg.time = STUDY_NOTIFY_DEFAULT.time;
+  return cfg;
+}
+function studyNotifications(state, today, keyOf) {
+  const cfg = studyNotifyConfig(state);
+  if (!cfg.on) return [];
+  const DAY = 86400000;
+  const kMs = k => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10));
+  const addK = (k, n) => new Date(kMs(k) + n * DAY).toISOString().slice(0, 10);
+  const diff = (a, b) => Math.round((kMs(b) - kMs(a)) / DAY);
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const isKey = k => /^\d{4}-\d{2}-\d{2}$/.test(k || '');
+  const courses = (state && state.courses) || [];
+  const cards = (state && state.flashcards) || [];
+  const out = [];
+
+  if (cfg.revise) {
+    /* lessons with flashcards are revised through their cards instead */
+    const withCards = new Set(cards.filter(c => c.lessonId).map(c => c.lessonId));
+    const lessons = [];
+    for (const c of courses) for (const m of c.modules || []) for (const l of m.lessons || []) {
+      if (!l.done || withCards.has(l.id) || (!l.doneAt && !l.lastRevised)) continue;
+      const n = Number(l.revisions) || 0;
+      if (n >= STUDY_REVISE_GAPS.length) continue;
+      const base = keyOf(l.lastRevised || l.doneAt);
+      let due = addK(base, STUDY_REVISE_GAPS[n]);
+      if (isKey(c.endDate)) {
+        const last = addK(c.endDate, -1);
+        if (due > last && base < last) due = addK(base, Math.max(1, Math.ceil(diff(base, last) / 2)));
+      }
+      if (due <= today) lessons.push(l.title || 'Untitled lesson');
+    }
+    const dueCards = cards.filter(c =>
+      (c.srs ? keyOf(Number(c.srs.due) || 0) : addK(keyOf(Number(c.created) || 0), 1)) <= today).length;
+    if (lessons.length || dueCards) {
+      const parts = [];
+      if (lessons.length) parts.push(`${pl(lessons.length, 'lesson')} to revise: ${lessons.slice(0, 2).join(', ')}${lessons.length > 2 ? ` +${lessons.length - 2} more` : ''}`);
+      if (dueCards) parts.push(`${pl(dueCards, 'flashcard')} due`);
+      out.push({ id: `study-revise-${today}`, title: 'Time to revise', body: parts.join(' · '), url: '/?view=student' });
+    }
+  }
+
+  if (cfg.deadlines) for (const c of courses) {
+    if (c.status === 'completed' || c.status === 'paused') continue;
+    const flex = c.timing === 'flex' && isKey(c.aimDate);
+    const end = isKey(c.endDate) ? c.endDate : flex ? c.aimDate : '';
+    if (!end) continue;
+    const all = (c.modules || []).flatMap(m => m.lessons || []);
+    const left = all.filter(l => !l.done).length;
+    if (!left) continue;
+    const days = diff(today, end);
+    if (!STUDY_DEADLINE_DAYS.includes(days)) continue;
+    const name = c.title || 'Your course';
+    const title = days < 0 ? `${name} ${flex ? 'passed its aim' : 'was due'} yesterday`
+      : flex ? `${name}: ${days === 0 ? 'your aim is today' : days === 1 ? 'your aim is tomorrow' : `${days} days to your aim`}`
+      : `${name} ends ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}`;
+    let body = days < 0
+      ? `${pl(left, 'lesson')} left — keep going, or move ${flex ? 'your aim' : 'the end date'} in the course.`
+      : `${pl(left, 'lesson')} left — ${days === 0 ? (left === 1 ? 'finish it today' : 'all of them today') : `about ${pl(Math.ceil(left / (days + 1)), 'lesson')} a day`}`;
+    /* behind the even pace from the start date? (same rule as the course page) */
+    const start = String(c.startDate || '').slice(0, 10);
+    if (days >= 0 && isKey(start) && start <= today) {
+      const span = diff(start, end) + 1, dayN = Math.min(span, diff(start, today) + 1);
+      const byYesterday = Math.ceil(all.length * (dayN - 1) / span - 1e-9);
+      const done = all.length - left;
+      if (span >= 1 && done < byYesterday) body += ` · ${pl(byYesterday - done, 'lesson')} behind schedule`;
+    }
+    out.push({ id: `study-course-${c.id}-${today}`, title, body, url: `/?view=student&course=${encodeURIComponent(c.id)}` });
+  }
+  return out;
+}
+/* <<< study-notify */
+
+/* Today's study reminders for this device's local timers (the push Worker
+   sends the same ones, same ids, when the app isn't open). */
+function studyScheduleLocal(state) {
+  const [hh, mm] = studyNotifyConfig(state).time.split(':').map(Number);
+  const at = new Date(); at.setHours(hh, mm, 0, 0);
+  return studyNotifications(state, fmtKey(new Date()), ms => fmtKey(new Date(ms)))
+    .map(n => ({ ...n, fireAt: at.getTime(), type: 'study' }));
+}
+
 async function scheduleNotifications(state) {
   /* Local timers for while the page is open… */
   if (('Notification' in window) && Notification.permission === 'granted' && navigator.serviceWorker?.controller) {
-    const schedule = await buildSchedule(state?.meetings || [], state?.salah);
+    const now = Date.now();
+    const schedule = [...await buildSchedule(state?.meetings || [], state?.salah),
+      ...studyScheduleLocal(state).filter(n => n.fireAt > now)];
     navigator.serviceWorker.controller.postMessage({ type: 'SCHEDULE_NOTIFICATIONS', notifications: schedule });
   }
   /* …and make sure the server still knows about this device. */
@@ -9390,7 +9486,7 @@ function SyncSettings({ onConnected, onSync, syncStatus }) {
    SERVER has on file — they can disagree for weeks with no error, see the
    GET handler in functions/api/push.js) + a local test notification, plus a
    view of what's coming up and what's actually fired recently. */
-function NotificationsSettings({ state }) {
+function NotificationsSettings({ state, update }) {
   const [notifPerm, setNotifPerm] = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
   const [enabling, setEnabling]   = useState(false);
   const [deviceSub, setDeviceSub] = useState(null);   /* null=checking, false=none, PushSubscription */
@@ -9429,12 +9525,12 @@ function NotificationsSettings({ state }) {
     (async () => {
       if (!state?.meetings) { setUpcoming([]); return; }
       try {
-        const all = await buildSchedule(state.meetings, state.salah);
+        const all = [...await buildSchedule(state.meetings, state.salah), ...studyScheduleLocal(state)];
         const now = Date.now();
         setUpcoming(all.filter(n => n.fireAt > now).sort((a,b) => a.fireAt - b.fireAt).slice(0, 10));
       } catch { setUpcoming([]); }
     })();
-  }, [state?.meetings, state?.salah]);
+  }, [state?.meetings, state?.salah, state?.courses, state?.flashcards, state?.studyNotify]);
 
   useEffect(() => { readNotificationLog().then(setHistory); }, []);
 
@@ -9496,7 +9592,7 @@ function NotificationsSettings({ state }) {
         <div style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:10,padding:'14px 16px',display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}>
           <div>
             <div style={{fontSize:13,fontWeight:600}}>Notifications are off</div>
-            <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:2}}>Enable them for meeting and prayer-time alerts, even when Folio isn't open.</div>
+            <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:2}}>Enable them for meeting, prayer-time and study reminders, even when Folio isn't open.</div>
           </div>
           <button className="btn-primary" onClick={enableNotifications} disabled={enabling}>{enabling ? 'Requesting…' : 'Enable notifications'}</button>
         </div>
@@ -9532,6 +9628,49 @@ function NotificationsSettings({ state }) {
           </div>
         </div>
       )}
+
+      <div className="divider"/>
+
+      {(() => {
+        /* Study reminders: what's due to revise, and courses running out of
+           time. Synced (state.studyNotify), so the push Worker sends them too. */
+        const cfg = studyNotifyConfig(state);
+        const set = patch => update && update('studyNotify', { ...cfg, ...patch });
+        const today = studyScheduleLocal({ ...state, studyNotify: { ...cfg, on: true } });
+        const passed = (() => { const [h, m] = cfg.time.split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0); return d.getTime() <= Date.now(); })();
+        return (
+          <div className="study-notify">
+            <div style={{fontSize:11,fontWeight:700,letterSpacing:'.06em',color:'var(--text-muted)',textTransform:'uppercase',marginBottom:10}}>Study reminders</div>
+            <label className="sn-row">
+              <input type="checkbox" checked={cfg.on} onChange={e => set({ on: e.target.checked })} aria-label="Study reminders"/>
+              <span style={{flex:1}}>Remind me about study every day at</span>
+              <input type="time" aria-label="Study reminder time" value={cfg.time} disabled={!cfg.on} onChange={e => e.target.value && set({ time: e.target.value })} className="input" style={{width:136}}/>
+            </label>
+            <div style={{display:'flex',flexDirection:'column',gap:6,marginTop:8,opacity:cfg.on?1:.5}}>
+              <label className="sn-row sub">
+                <input type="checkbox" checked={cfg.revise} disabled={!cfg.on} onChange={e => set({ revise: e.target.checked })}/>
+                <span>Lessons and flashcards due a revision</span>
+              </label>
+              <label className="sn-row sub">
+                <input type="checkbox" checked={cfg.deadlines} disabled={!cfg.on} onChange={e => set({ deadlines: e.target.checked })}/>
+                <span>Courses running out of time — 2 weeks, 1 week, 3 days and 1 day before the end date (or aim), on the day, and the day after if lessons are left</span>
+              </label>
+            </div>
+            <div style={{fontSize:11.5,color:'var(--text-secondary)',margin:'12px 0 6px'}}>
+              {!cfg.on ? 'Off — nothing study-related will be sent.'
+                : !today.length ? 'Nothing to remind you about today.'
+                : `Today${passed ? ` (${cfg.time} has passed — these were due then)` : ` at ${cfg.time}`}:`}
+            </div>
+            {cfg.on && today.map(n => (
+              <div key={n.id} className="sn-preview" data-testid="study-preview">
+                <div style={{fontWeight:600,color:'var(--text-primary)'}}>{n.title}</div>
+                <div style={{color:'var(--text-secondary)'}}>{n.body}</div>
+              </div>
+            ))}
+            {notifPerm !== 'granted' && cfg.on && <div style={{fontSize:11.5,color:'var(--warning)',marginTop:6}}>Turn notifications on above to get these.</div>}
+          </div>
+        );
+      })()}
 
       <div className="divider"/>
 
@@ -10536,7 +10675,7 @@ function AdminView({ state, update, hydrate, replaceState, theme, changeTheme, g
           ))}
         </div>
 
-        {tab==='notifications' && <NotificationsSettings state={state}/>}
+        {tab==='notifications' && <NotificationsSettings state={state} update={update}/>}
         {tab==='prayer'        && <PrayerSettings state={state} update={update}/>}
         {tab==='appearance'    && <AppearanceSettings theme={theme} onChangeTheme={changeTheme} glass={glass} onChangeGlass={changeGlass} background={background} onChangeBackground={changeBackground}/>}
         {tab==='sync'          && <SyncSettings onConnected={onConnected} onSync={onSync} syncStatus={syncStatus}/>}
@@ -12215,6 +12354,11 @@ function markLessonRevised(update, courseId, lessonId) {
 /* Today / Calendar → Student Hub hand-off: open a course and start revising.
    Device-local on purpose (state.ui syncs). */
 let pendingStudy = null;
+/* A study reminder's tap: /?view=student&course=<id> opens that course. */
+try {
+  const q = new URLSearchParams(location.search);
+  if (q.get('view') === 'student' && q.get('course')) pendingStudy = { courseId: q.get('course'), lessonId: null, study: false };
+} catch {}
 const goRevise = (update, state, courseId, lessonId = null, study = true) => {
   pendingStudy = { courseId, lessonId, study };
   update('ui', { ...state.ui, view:'student' });
@@ -15371,7 +15515,7 @@ function App() {
   }, [fullView, state?.ui?.view, state?.ui?.noteId, state?.notes, isMobile]);
 
   /* Respect ?view= from manifest shortcuts */
-  const VALID_VIEWS = ['today','notes','journal','work','tasks','calendar','tags','folders','admin','ink'];
+  const VALID_VIEWS = ['today','notes','journal','work','tasks','calendar','tags','folders','admin','ink','student'];
   const urlView = new URLSearchParams(location.search).get('view');
   const startView = VALID_VIEWS.includes(urlView) ? urlView : null;
 
@@ -15484,6 +15628,13 @@ function App() {
   useEffect(() => {
     if (state?.meetings) scheduleNotifications(state);
   }, [state?.meetings, state?.salah]);
+  /* …and when what's due to revise or a course's dates change (debounced:
+     ticking through lessons shouldn't reschedule on every click) */
+  useEffect(() => {
+    if (!state?.courses) return;
+    const t = setTimeout(() => scheduleNotifications(stateRef.current || state), 3000);
+    return () => clearTimeout(t);
+  }, [state?.courses, state?.flashcards, state?.studyNotify]);
 
   /* Back-fills the SW-readable token cache for devices that connected before
      mirrorTokenToSW existed (it's normally kept current by Sync.setToken). */
@@ -15526,7 +15677,7 @@ function App() {
   /* ── reschedule notifications when app comes back to foreground ── */
   useEffect(() => {
     if (!state?.meetings) return;
-    const onVisible = () => { if (document.visibilityState === 'visible') scheduleNotifications(state); };
+    const onVisible = () => { if (document.visibilityState === 'visible') scheduleNotifications(stateRef.current || state); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [state?.meetings, state?.salah]);

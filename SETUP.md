@@ -123,10 +123,17 @@ change.
 
 ### How it works
 
-The Worker re-derives the whole notification plan (meetings + salah) from the
-shared D1 `state` row **on every tick**, and tracks what it has already
+The Worker re-derives the whole notification plan (meetings + salah + study
+reminders) from the shared D1 `state` row **on every tick**, and tracks what it has already
 delivered in `push_subs.sent`. The app does not need to be open — or ever
 opened again — for notifications to keep arriving on every device.
+
+Study reminders (Settings → Notifications → Study reminders) are a daily
+"Time to revise" — lessons due a revision and flashcards due — and course
+deadline reminders, sent at the time picked there (09:00 by default). Their
+logic is a block of code kept identical in `src/app.jsx` and
+`push-worker/src/index.js` (between the `>>> study-notify` / `<<< study-notify`
+markers); `tests/study-notify.test.mjs` fails if the two drift apart.
 
 This replaced a design where the client computed a 14-day schedule, POSTed it,
 and the Worker drained it as it sent. That went permanently silent whenever the
