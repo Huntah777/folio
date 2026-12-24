@@ -1,6 +1,6 @@
 /* BUILD is written by scripts/stamp.mjs on every `npm run build` — each deploy
    is a new service worker with its own cache. Don't edit it by hand. */
-const BUILD = '5d2c99dffb';
+const BUILD = 'bef356786e';
 const CACHE = 'folio-' + BUILD;
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
@@ -62,9 +62,9 @@ const SHELL = [
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
   /* the app, compiled ahead of time — no in-browser Babel any more */
-  '/app.js?v=5d2c99dffb',
-  '/boot.js?v=5d2c99dffb',
-  '/tw-config.js?v=5d2c99dffb',
+  '/app.js?v=bef356786e',
+  '/boot.js?v=bef356786e',
+  '/tw-config.js?v=bef356786e',
   '/vendor/tailwind.min.js',
   '/vendor/prism-tomorrow.min.css',
   '/vendor/prism.min.js',
@@ -226,12 +226,14 @@ self.addEventListener('message', (event) => {
   pendingTimers.forEach(t => clearTimeout(t));
   pendingTimers.clear();
   const now = Date.now();
-  (event.data.notifications || []).forEach(({ id, title, body, fireAt }) => {
+  (event.data.notifications || []).forEach(({ id, title, body, fireAt, type, url }) => {
     const delay = fireAt - now;
     if (delay <= 0 || delay > 7 * 24 * 60 * 60 * 1000) return;
+    /* same-origin path only, as for pushes — a study reminder opens Study */
+    const link = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') ? url : null;
     const timer = setTimeout(() => {
       if (!alreadyShown(id)) {
-        swNotify(title, body, id, false);
+        swNotify(title, body, id, false, link ? { data: { type, url: link } } : undefined);
         logNotification({ id, title, body, firedAt: Date.now(), source: 'local' });
       }
       pendingTimers.delete(id);

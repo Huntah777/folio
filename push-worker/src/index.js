@@ -6,7 +6,7 @@
  *   crons = ["* * * * *"]
  *
  * Every tick is a single idempotent pass:
- *   1. Re-derive the notification plan (meetings + salah) from the shared D1
+ *   1. Re-derive the notification plan (meetings + salah + study reminders) from the shared D1
  *      state row, for today and tomorrow in the user's timezone.
  *   2. Send anything now due that this device has not already been sent.
  *
@@ -220,6 +220,107 @@ function zonedHmToUtcMs(y, mo, d, hh, mm, tz) {
   return guess - tzOffsetMs(new Date(guess), tz);
 }
 
+/* >>> study-notify — keep this block IDENTICAL in src/app.jsx and
+   push-worker/src/index.js (tests/study-notify.test.mjs checks they match).
+   What study reminders to send today: lessons and flashcards due a revision,
+   and courses whose end date (or aim) is close. Pure: `today` is the user's
+   YYYY-MM-DD and keyOf(ms) turns a timestamp into theirs, so the app and the
+   push Worker agree to the letter — same ids, so a locally timed alert and a
+   pushed one collapse onto one notification. The caller decides the time. */
+const STUDY_NOTIFY_DEFAULT = { on: true, time: '09:00', revise: true, deadlines: true };
+const STUDY_REVISE_GAPS = [1, 3, 7, 14, 30];         /* = LESSON_REVISE_DAYS in the app */
+const STUDY_DEADLINE_DAYS = [14, 7, 3, 1, 0, -1];   /* days to go when a course gets a reminder */
+function studyNotifyConfig(state) {
+  const cfg = { ...STUDY_NOTIFY_DEFAULT, ...((state && state.studyNotify) || {}) };
+  if (!/^\d{2}:\d{2}$/.test(cfg.time || '')) cfg.time = STUDY_NOTIFY_DEFAULT.time;
+  return cfg;
+}
+function studyNotifications(state, today, keyOf) {
+  const cfg = studyNotifyConfig(state);
+  if (!cfg.on) return [];
+  const DAY = 86400000;
+  const kMs = k => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10));
+  const addK = (k, n) => new Date(kMs(k) + n * DAY).toISOString().slice(0, 10);
+  const diff = (a, b) => Math.round((kMs(b) - kMs(a)) / DAY);
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const isKey = k => /^\d{4}-\d{2}-\d{2}$/.test(k || '');
+  const courses = (state && state.courses) || [];
+  const cards = (state && state.flashcards) || [];
+  const out = [];
+
+  if (cfg.revise) {
+    /* lessons with flashcards are revised through their cards instead */
+    const withCards = new Set(cards.filter(c => c.lessonId).map(c => c.lessonId));
+    const lessons = [];
+    for (const c of courses) for (const m of c.modules || []) for (const l of m.lessons || []) {
+      if (!l.done || withCards.has(l.id) || (!l.doneAt && !l.lastRevised)) continue;
+      const n = Number(l.revisions) || 0;
+      if (n >= STUDY_REVISE_GAPS.length) continue;
+      const base = keyOf(l.lastRevised || l.doneAt);
+      let due = addK(base, STUDY_REVISE_GAPS[n]);
+      if (isKey(c.endDate)) {
+        const last = addK(c.endDate, -1);
+        if (due > last && base < last) due = addK(base, Math.max(1, Math.ceil(diff(base, last) / 2)));
+      }
+      if (due <= today) lessons.push(l.title || 'Untitled lesson');
+    }
+    const dueCards = cards.filter(c =>
+      (c.srs ? keyOf(Number(c.srs.due) || 0) : addK(keyOf(Number(c.created) || 0), 1)) <= today).length;
+    if (lessons.length || dueCards) {
+      const parts = [];
+      if (lessons.length) parts.push(`${pl(lessons.length, 'lesson')} to revise: ${lessons.slice(0, 2).join(', ')}${lessons.length > 2 ? ` +${lessons.length - 2} more` : ''}`);
+      if (dueCards) parts.push(`${pl(dueCards, 'flashcard')} due`);
+      out.push({ id: `study-revise-${today}`, title: 'Time to revise', body: parts.join(' · '), url: '/?view=student' });
+    }
+  }
+
+  if (cfg.deadlines) for (const c of courses) {
+    if (c.status === 'completed' || c.status === 'paused') continue;
+    const flex = c.timing === 'flex' && isKey(c.aimDate);
+    const end = isKey(c.endDate) ? c.endDate : flex ? c.aimDate : '';
+    if (!end) continue;
+    const all = (c.modules || []).flatMap(m => m.lessons || []);
+    const left = all.filter(l => !l.done).length;
+    if (!left) continue;
+    const days = diff(today, end);
+    if (!STUDY_DEADLINE_DAYS.includes(days)) continue;
+    const name = c.title || 'Your course';
+    const title = days < 0 ? `${name} ${flex ? 'passed its aim' : 'was due'} yesterday`
+      : flex ? `${name}: ${days === 0 ? 'your aim is today' : days === 1 ? 'your aim is tomorrow' : `${days} days to your aim`}`
+      : `${name} ends ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}`;
+    let body = days < 0
+      ? `${pl(left, 'lesson')} left — keep going, or move ${flex ? 'your aim' : 'the end date'} in the course.`
+      : `${pl(left, 'lesson')} left — ${days === 0 ? (left === 1 ? 'finish it today' : 'all of them today') : `about ${pl(Math.ceil(left / (days + 1)), 'lesson')} a day`}`;
+    /* behind the even pace from the start date? (same rule as the course page) */
+    const start = String(c.startDate || '').slice(0, 10);
+    if (days >= 0 && isKey(start) && start <= today) {
+      const span = diff(start, end) + 1, dayN = Math.min(span, diff(start, today) + 1);
+      const byYesterday = Math.ceil(all.length * (dayN - 1) / span - 1e-9);
+      const done = all.length - left;
+      if (span >= 1 && done < byYesterday) body += ` · ${pl(byYesterday - done, 'lesson')} behind schedule`;
+    }
+    out.push({ id: `study-course-${c.id}-${today}`, title, body, url: `/?view=student&course=${encodeURIComponent(c.id)}` });
+  }
+  return out;
+}
+/* <<< study-notify */
+
+/* "YYYY-MM-DD" for a timestamp, in tz */
+function zonedKey(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/* Today's study reminders (see the shared block above), at the time the user
+   picked in Settings → Notifications. */
+export function buildStudySchedule(state, tz, today) {
+  if (!state) return [];
+  const [hh, mm] = studyNotifyConfig(state).time.split(':').map(Number);
+  const fireAt = zonedHmToUtcMs(today.y, today.mo, today.d, hh, mm, tz);
+  return studyNotifications(state, today.key, ms => zonedKey(ms, tz))
+    .map(n => ({ ...n, fireAt, type: 'study' }));
+}
+
 // ─── Server-side replica of index.html's buildSchedule ────────────────────────
 /* These mirrors must agree with index.html: the notification has to land on
    the same minute the app displays, and the ids must match so a locally
@@ -369,6 +470,9 @@ export async function buildSchedule(state, tz, days) {
     });
   }
 
+  /* Study reminders — revision due, course deadlines (today only). */
+  schedule.push(...buildStudySchedule(state, tz, days[0]));
+
   return { schedule, ok: salahOk };
 }
 
@@ -448,6 +552,7 @@ async function tick(env) {
           id:     n.id,
           type:   n.type   ?? 'meeting',
           prayer: n.prayer ?? null,
+          ...(n.url ? { url: n.url } : {}),
         }, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT, staleAfter(n.id));
       }));
 
