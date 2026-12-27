@@ -6347,6 +6347,47 @@ function CalendarView({ state, update, isMobile }) {
 }
 
 /* ── TodayView ── */
+/* The day as the sun draws it: the curve crosses the line at sunrise and
+   sunset, and the sun (or the moon, below the line) sits at the time it is
+   now. Meetings and prayers are marked where they fall. */
+const ARC_W = 380, ARC_H = 104;
+const hmMins = hm => { const m = /^(\d{1,2}):(\d{2})/.exec(hm || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const fmtGap = m => m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+const DayArc = React.memo(function DayArc({ now, dayKey, lat, lng, events }) {
+  const { curve, line, at, up } = useMemo(() => {
+    const s = FolioScenes.sun(parseKey(dayKey), lat, lng);
+    const level = Math.cos(s.half / 1440 * 2 * Math.PI);
+    const y = m => 50 - (Math.cos((m - s.noon) / 1440 * 2 * Math.PI) - level) * 33;
+    const x = m => 8 + m / 1440 * (ARC_W - 16);
+    /* keep the whole curve in the box whatever the season */
+    const lift = Math.min(0, 88 - y(s.noon + 720)) + Math.max(0, 12 - y(s.noon));
+    const p = m => [x(m), y(m) + lift];
+    return { at:p, line:50 + lift, up:m => y(m) < 50,
+      curve:Array.from({ length:49 }, (_, i) => p(i * 30).map(v => v.toFixed(1)).join(' ')).join('L') };
+  }, [dayKey, lat, lng]);
+  const [sx, sy] = at(now), day = up(now);
+  const next = events.find(e => e.at > now);
+  const label = next ? `${next.label} in ${fmtGap(next.at - now)}` : 'Nothing more on the clock today';
+  return (
+    <div className="day-arc" role="img" aria-label={`Your day. ${label}`}>
+      <svg viewBox={`0 0 ${ARC_W} ${ARC_H}`} aria-hidden="true">
+        <defs><clipPath id="arc-gone"><rect x="0" y="0" width={sx} height={ARC_H}/></clipPath></defs>
+        <line x1="0" x2={ARC_W} y1={line} y2={line} className="arc-line"/>
+        <path d={'M' + curve} className="arc-path"/>
+        <path d={'M' + curve} className="arc-path gone" clipPath="url(#arc-gone)"/>
+        {events.map(e => { const [x, y] = at(e.at); return e.prayer
+          ? <line key={e.id} x1={x} x2={x} y1={y - 5} y2={y + 5} className={`arc-prayer${e.at < now ? ' past' : ''}`}><title>{e.title}</title></line>
+          : <circle key={e.id} cx={x} cy={y} r="4.5" className={`arc-meet${e.at < now ? ' past' : ''}`}><title>{e.title}</title></circle>; })}
+        <g className={`arc-sun${day ? '' : ' moon'}`} style={{ transform:`translate(${sx}px,${sy}px)` }}>
+          <circle r="17" className="arc-halo"/><circle r="7.5" className="arc-disc"/>
+          {!day && <circle cx="3.2" cy="-2" r="6" className="arc-bite"/>}
+        </g>
+      </svg>
+      <div className="arc-label">{label}</div>
+    </div>
+  );
+}, (a, b) => a.now === b.now && a.dayKey === b.dayKey && a.lat === b.lat && a.lng === b.lng && JSON.stringify(a.events) === JSON.stringify(b.events));
+
 function TodayView({ state, update, isMobile, pom, setPom }) {
   const today = todayKey();
   const todayMeetings = state.meetings.filter(m=>occursOnDay(m,new Date())).sort((a,b)=>a.time.localeCompare(b.time));
@@ -6358,9 +6399,18 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
   const revNow = revisionDue(state);
   const revisionToday = revNow.courses.length + revNow.lessons.length + plannedLessons(state, today).length > 0;
 
+  /* A task ticked on the board is done at once; its line stays a moment to be
+     struck through in chalk. `struck` remembers where it was. */
+  const [struck, setStruck] = useState([]);
+  const struckTimers = useRef([]);
+  useEffect(() => () => struckTimers.current.forEach(clearTimeout), []);
   const toggleTask = id => {
     const cur = state.tasks.find(t=>t.id===id);
     if (taskLocked(cur)) { folioNotice(lockedNotice(cur)); return; }
+    if (cur && !cur.done) {
+      setStruck(prev => [...prev.filter(s => s.t.id !== id), { t:cur, i:menu.findIndex(x => x.key === `t-${id}`) }]);
+      struckTimers.current.push(setTimeout(() => setStruck(prev => prev.filter(s => s.t.id !== id)), 900));
+    }
     update('tasks',state.tasks.map(t=>t.id===id?{...t,done:!t.done,completedAt:t.done?null:Date.now(),updated:Date.now()}:t));
     if (cur && !cur.done) announceTaskDone(cur.id);
   };
@@ -6376,6 +6426,14 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
     ...overdueTasks.map(t => ({ kind:'task', key:`t-${t.id}`, t, over:true })),
     ...todayTasks.map(t => ({ kind:'task', key:`t-${t.id}`, t })),
   ];
+  for (const s of [...struck].sort((a, b) => a.i - b.i))
+    if (!menu.some(x => x.key === `t-${s.t.id}`)) menu.splice(s.i, 0, { kind:'struck', key:`t-${s.t.id}`, t:s.t });
+
+  const dayEvents = [
+    ...todayMeetings.map(m => ({ id:'m-' + m.id, at:hmMins(m.time), label:m.title, title:`${m.time} ${m.title}` })),
+    ...(state.salah?.enabled && todaySalahTimes ? PRAYER_NAMES.filter(p => state.salah.prayers?.[p] !== false).map(p => ({
+      id:'p-' + p, prayer:true, at:hmMins(todaySalahTimes[p]), label:PRAYER_LABELS[p].replace(/ \(.*/, ''), title:`${todaySalahTimes[p]} ${PRAYER_LABELS[p]}` })) : []),
+  ].filter(e => e.at !== null).sort((a, b) => a.at - b.at);
 
   const stats = [
     { n:todayTasks.length,    label:'Due today' },
@@ -6426,13 +6484,17 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
           eyebrow={<GreetingEyebrow state={state} update={update} isMobile={isMobile}/>}
           title="Today"
           subtitle="Your day at a glance — one cup at a time."
-          actions={<AmbienceButton/>}/>
+          actions={<>
+            <DayArc now={hmMins(nowHM)} dayKey={today} events={dayEvents}
+              lat={state.salah?.lat == null ? undefined : Number(state.salah.lat)} lng={state.salah?.lng == null ? undefined : Number(state.salah.lng)}/>
+            <AmbienceButton/>
+          </>}/>
 
         <div className="cafe-top">
-          <div className="cafe-stats">
+          <div className="cafe-stats three">
             {stats.map(s => (
               <div key={s.label} className="card cafe-stat">
-                <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:'var(--text-primary)', lineHeight:1.1 }}>{s.n}</span>
+                <span style={{ fontFamily:'Fraunces,serif', fontSize:22, fontWeight:600, color:'var(--text-primary)', lineHeight:1.1 }}><Roll v={s.n}/></span>
                 <span style={{ fontSize:10.5, fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text-secondary)' }}>{s.label}</span>
               </div>
             ))}
@@ -6452,6 +6514,12 @@ function TodayView({ state, update, isMobile, pom, setPom }) {
                 </span>
                 <span className="cafe-board-leader"/>
                 <span style={{ flexShrink:0, fontSize:12, fontFamily:'"JetBrains Mono",monospace', color:item.m.time < nowHM ? 'rgba(243,239,230,.5)' : '#f3cf7a' }}>{item.m.time}</span>
+              </div>
+            ) : item.kind === 'struck' ? (
+              <div key={item.key} className="cafe-board-row struck" aria-hidden="true">
+                <span className="cafe-chalk-tick"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg></span>
+                <span className="cafe-board-title" style={{ minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{item.t.title}</span>
+                <span className="cafe-board-leader"/>
               </div>
             ) : (
               <div key={item.key} className="cafe-board-row" onClick={() => go('tasks')} title="Open tasks">
@@ -11505,7 +11573,7 @@ const STUDY_SCENES = [
   { id:'matcha',   name:'Matcha corner',css:'radial-gradient(ellipse at 80% 8%,rgba(240,235,200,.38),transparent 45%),radial-gradient(ellipse at 10% 100%,rgba(30,40,25,.5),transparent 55%),linear-gradient(150deg,#7d9268,#55684a 50%,#36432f)' },
   { id:'night',    name:'Late-night desk', css:'radial-gradient(circle at 18% 10%,rgba(255,184,92,.48),transparent 38%),radial-gradient(ellipse at 50% 120%,rgba(90,60,30,.5),transparent 60%),linear-gradient(170deg,#1b2033,#121524 60%,#0b0d16)' },
 ];
-const STUDY_CAFE_DEFAULT = { scene:{ type:'preset', id:'espresso' }, dim:0, blur:0, style:'paper', showUpNext:true, timerPreset:'classic', weekMin:9, weekMax:20 };
+const STUDY_CAFE_DEFAULT = { scene:{ type:'preset', id:'espresso' }, dim:0, blur:0, style:'paper', showUpNext:true, timerPreset:'classic', weekMin:9, weekMax:20, motion:true };
 /* `long` is the long-break length (minutes), taken after every STUDY_LONG_EVERY focus sessions. */
 const STUDY_LONG_EVERY = 4;
 const STUDY_TIMER_PRESETS = [
@@ -11766,7 +11834,29 @@ function courseWeekSecsOf(state, pom, id) {
 
 const AMB_LABEL = { fontSize:11, fontWeight:700, letterSpacing:'.06em', color:'var(--text-muted)', textTransform:'uppercase', marginBottom:8 };
 
-function CafeFrame({ state, update, section, isMobile, children }) {
+/* A built-in scene, painted (src/scenes.js). The preset's CSS stays behind it
+   for the instant before it's drawn. `light` steps every ten minutes, so the
+   sky outside moves on with the day. */
+const SceneRoom = React.memo(function SceneRoom({ id, motion, light, lat, lng }) {
+  const host = useRef(null), room = useRef(null), moving = useRef(null), run = useRef(null);
+  useEffect(() => {
+    run.current = FolioScenes.mount(host.current, room.current, moving.current);
+    return () => run.current.destroy();
+  }, []);
+  useEffect(() => { run.current.set({ id, motion, light, lat, lng }); }, [id, motion, light, lat, lng]);
+  return <div ref={host} className="scene-room"><canvas ref={room}/><canvas ref={moving}/></div>;
+});
+/* The same painting, small, for the Ambience picker. */
+const SceneThumb = React.memo(function SceneThumb({ id, i }) {
+  const ref = useRef(null);
+  /* one after another, so the panel opens without a hitch */
+  useEffect(() => { const t = setTimeout(() => FolioScenes.paint(ref.current, id, 760, 475, .4, {}), 60 + i * 40); return () => clearTimeout(t); }, [id, i]);
+  return <canvas ref={ref} aria-hidden="true" className="scene-thumb"/>;
+});
+/* Sections where the page itself covers the scene, so nothing needs to move behind it. */
+const SCENE_COVERED = ['notes', 'calendar', 'ink'];
+
+function CafeFrame({ state, update, section, isMobile, focusing, children }) {
   const cafe = studyCafePrefs(state);
   const amb  = sectionAmbience(cafe, section);
   const hasOwnScene = section !== 'student' && !!cafe.scenes?.[section];
@@ -11829,8 +11919,17 @@ function CafeFrame({ state, update, section, isMobile, children }) {
         style={{ position:'relative', flex:1, minHeight:0, display:'flex', flexDirection:'column', overflow:'hidden' }}>
         {onScene && (
           <div aria-hidden="true" className="cafe-scene"
-            style={{ inset:blur ? -blur * 2 : 0, backgroundImage:sceneCss, filter:blur ? `blur(${blur}px)` : 'none' }}/>
+            style={{ inset:blur ? -blur * 2 : 0, backgroundImage:sceneCss, filter:blur ? `blur(${blur}px)` : 'none' }}>
+            {amb.scene.type === 'preset' && (
+              <SceneRoom id={amb.scene.id} light={Math.floor(Date.now() / 600000)}
+                lat={state.salah?.lat == null ? undefined : Number(state.salah.lat)} lng={state.salah?.lng == null ? undefined : Number(state.salah.lng)}
+                /* soft focus and frosted cards re-blur whatever moves behind them, which is slow: those stay still */
+                motion={cafe.motion !== false && !blur && cafe.style !== 'frosted' && !SCENE_COVERED.includes(section)}/>
+            )}
+          </div>
         )}
+        {/* the lights go down while a focus session is running */}
+        {onScene && <div aria-hidden="true" className={`cafe-scene cafe-lights${focusing ? ' low' : ''}`}/>}
         {onScene && dim > 0 && (
           <div aria-hidden="true" className="cafe-scene" style={{ inset:0, background:`rgba(18,12,8,${dim / 100})` }}/>
         )}
@@ -11866,10 +11965,11 @@ function CafeFrame({ state, update, section, isMobile, children }) {
                 <div>
                   <div style={AMB_LABEL}>Scene</div>
                   <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(110px,1fr))', gap:8 }}>
-                    {STUDY_SCENES.map(s => (
+                    {STUDY_SCENES.map((s, i) => (
                       <div key={s.id} onClick={() => setAmb({ scene:{ type:'preset', id:s.id } })}
                         className={`cafe-tile${amb.scene?.type === 'preset' && amb.scene.id === s.id ? ' sel' : ''}`}
                         style={{ backgroundImage:s.css }}>
+                        <SceneThumb id={s.id} i={i}/>
                         <span className="cafe-tile-label">{s.name}</span>
                       </div>
                     ))}
@@ -11952,6 +12052,11 @@ function CafeFrame({ state, update, section, isMobile, children }) {
                     style={{ accentColor:'var(--accent)', width:16, height:16 }}/>
                   Show the “Up next” board on the Student Hub
                 </label>
+                <label style={{ display:'flex', alignItems:'center', gap:10, fontSize:13, color:'var(--text-primary)', cursor:'pointer', marginTop:-8 }}>
+                  <input type="checkbox" checked={cafe.motion !== false} onChange={e => setCafe({ motion:e.target.checked })}
+                    style={{ accentColor:'var(--accent)', width:16, height:16, flexShrink:0 }}/>
+                  <span>Living scene<span style={{ color:'var(--text-secondary)' }}>: rain, dust and stars move while you’re active (not with Soft focus or Frosted cards)</span></span>
+                </label>
 
                 <div style={{ display:'flex', justifyContent:'space-between', gap:8, paddingTop:4 }}>
                   <button type="button" className="btn-ghost" onClick={() => { setDraft(null); update('studyCafe', prev => ({ ...STUDY_CAFE_DEFAULT, timerPreset:(prev || {}).timerPreset || STUDY_CAFE_DEFAULT.timerPreset })); }}>Reset all sections</button>
@@ -11996,9 +12101,16 @@ function CafeHero({ eyebrow, title, subtitle, actions, isMobile, style }) {
         <div style={{ fontFamily:'Fraunces,serif', fontSize:isMobile ? 26 : 34, fontWeight:600, lineHeight:1.1, wordBreak:'break-word' }}>{title}</div>
         {subtitle && <div style={{ fontSize:13, opacity:.78, marginTop:5 }}>{subtitle}</div>}
       </div>
-      {actions && <div style={{ display:'flex', gap:8, flexShrink:0, flexWrap:'wrap' }}>{actions}</div>}
+      {actions && <div style={{ display:'flex', alignItems:'flex-end', gap:8, flexShrink:0, flexWrap:'wrap', maxWidth:'100%', width:isMobile ? '100%' : undefined }}>{actions}</div>}
     </div>
   );
+}
+
+/* A figure that rolls over when it changes (never on first showing). */
+function Roll({ v }) {
+  const first = useRef(v);
+  if (first.current !== v) first.current = null;
+  return <span key={String(v)} className={first.current === null ? 'roll' : undefined}>{v}</span>;
 }
 
 /* Small uppercase section label ("On the desk"), light when it sits on a scene. */
@@ -16244,7 +16356,8 @@ function App() {
         )}
         <div style={{flex:1,minHeight:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
           {cafeActive ? (
-            <CafeFrame state={state} update={update} section={section} isMobile={isMobile}>{viewEl}</CafeFrame>
+            <CafeFrame state={state} update={update} section={section} isMobile={isMobile}
+              focusing={!!pom && pom.phase === 'work' && !pom.paused && !pom.awaitingStart}>{viewEl}</CafeFrame>
           ) : viewEl}
         </div>
       </div>

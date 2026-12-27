@@ -1,5 +1,5 @@
 /* `npm run build`: everything the browser loads, compiled ahead of time.
-     src/app.jsx                  → app.js     (esbuild)
+     src/scenes.js + src/app.jsx  → app.js     (esbuild)
      prism theme + src/app.css    → app.css    (Tailwind 3.4.17, then minified)
      React, Prism, FSRS, freehand → vendor.js  (one request instead of eighteen)
    then stamps the build ids into index.html and sw.js (see stamp.mjs). */
@@ -16,13 +16,15 @@ const vendor = VENDOR.map(f => fs.readFileSync(f, 'utf8').replace(/^\/\/# source
 const src = fs.readFileSync('vendor/prism-tomorrow.min.css', 'utf8') + '\n' + fs.readFileSync('src/app.css', 'utf8');
 const css = await postcss([tailwind('./tailwind.config.cjs')]).process(src, { from: 'src/app.css', to: 'app.css' });
 
-const [js, min] = await Promise.all([
+const jsOpts = { minify: true, target: 'esnext', charset: 'utf8', legalComments: 'none' };
+const [scenes, js, min] = await Promise.all([
+  esbuild.transform(fs.readFileSync('src/scenes.js', 'utf8'), { ...jsOpts, sourcefile: 'src/scenes.js' }),
   esbuild.transform(fs.readFileSync('src/app.jsx', 'utf8'), { loader: 'jsx', jsxFactory: 'React.createElement', jsxFragment: 'React.Fragment',
-    target: 'esnext', minify: true, charset: 'utf8', legalComments: 'none', sourcefile: 'src/app.jsx' }),
+    ...jsOpts, sourcefile: 'src/app.jsx' }),
   esbuild.transform(css.css, { loader: 'css', minify: true, charset: 'utf8', legalComments: 'none' }),
 ]);
-for (const w of [...js.warnings, ...min.warnings]) console.warn('warning:', w.text, w.location ? `(${w.location.file}:${w.location.line})` : '');
-fs.writeFileSync('app.js', js.code);
+for (const w of [...scenes.warnings, ...js.warnings, ...min.warnings]) console.warn('warning:', w.text, w.location ? `(${w.location.file}:${w.location.line})` : '');
+fs.writeFileSync('app.js', scenes.code + js.code);
 fs.writeFileSync('app.css', min.code);
 fs.writeFileSync('vendor.js', vendor);
 await import('./stamp.mjs');

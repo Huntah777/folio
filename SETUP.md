@@ -8,12 +8,13 @@ on Cloudflare's side).
 
 ## 0. Editing the app
 
-The app's source is `src/app.jsx`. The page loads the compiled `/app.js`, so
+The app's source is `src/app.jsx`, with the painted Ambience scenes in
+`src/scenes.js` and the styles in `src/app.css`. The page loads the compiled `/app.js`, so
 after any change:
 
 ```
 npm install        # once
-npm run build      # src/app.jsx → app.js (esbuild: JSX only, nothing else changes)
+npm run build      # src/scenes.js + src/app.jsx → app.js, src/app.css → app.css
 ```
 
 and commit what it changes: `app.js`, plus `index.html` and `sw.js`, which the
@@ -26,6 +27,11 @@ Installed copies check for a new deploy whenever the app comes back to the
 front; when one has taken over, Folio shows *A new version of Folio is ready ·
 Reload*. The page itself is fetched network-first (the cached copy is only the
 offline fallback), so simply reopening the app also picks a deploy up.
+
+The scenes move only while you're using Folio and stop about 12 seconds after
+(`tests/living-scene.test.mjs` checks that an idle page asks for no frames at
+all). Keep it that way: no endless CSS animations, and don't use the canvas
+`filter` property, which is very slow in Chrome and missing in Safari.
 
 Why it's compiled rather than turned into JS in the browser: the
 Content-Security-Policy in `_headers` allows scripts only from Folio's own
@@ -55,6 +61,9 @@ times from the previous run (kept in `tests/.output/timings.json`). Layout
 screenshots are taken at 1× — `FOLIO_SHOT_SCALE=3` for crisp ones. Keep
 optional clicks short (`{ timeout: 1500 }`): a click on something that isn't
 there waits the full 30-second default.
+
+Tests run with Reduce Motion on, so ones that skip the clock ahead stay quick;
+`FOLIO_TEST_MOTION=1 npm test` runs them with the scenes moving.
 
 `tests/run.mjs` starts a local server (`tests/lib/server.mjs`, which applies
 `_headers` like Cloudflare does) and prints a pass/fail line per file;
