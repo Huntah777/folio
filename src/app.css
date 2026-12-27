@@ -1093,6 +1093,74 @@ body.pwa-install-banner #app{padding-top:calc(52px + var(--safe-top))}
 .md-view em{color:var(--text-tertiary);font-style:italic}
 .md-view del{color:var(--text-muted);text-decoration:line-through}
 
+/* ── the living room ──
+   Movement here is transforms and opacity only, plays once in answer to
+   something, and then stops: nothing below runs while a page sits open. */
+.scene-room,.scene-room canvas{position:absolute;inset:0;width:100%;height:100%}
+.scene-room{animation:fadeIn 420ms var(--ease) backwards}
+.scene-thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cafe-lights{inset:0;opacity:0;background:radial-gradient(ellipse at 74% 0%,rgba(8,4,2,.3),rgba(8,4,2,.8) 75%);transition:opacity 1.6s var(--ease)}
+.cafe-lights.low{opacity:.72}
+
+/* a page's parts settle into place as it opens */
+@keyframes settle{from{opacity:.25;transform:translateY(12px)}to{opacity:1;transform:none}}
+.cafe-scroll>div>*{animation:settle 340ms var(--ease) backwards}
+.cafe-scroll>div>:nth-child(2){animation-delay:35ms}
+.cafe-scroll>div>:nth-child(3){animation-delay:65ms}
+.cafe-scroll>div>:nth-child(n+4){animation-delay:90ms}
+
+@keyframes rollIn{from{opacity:0;transform:translateY(.55em)}to{opacity:1;transform:none}}
+.roll{display:inline-block;animation:rollIn 320ms var(--ease) backwards}
+
+/* the current section's marker */
+@keyframes markIn{from{transform:scaleY(0)}to{transform:none}}
+.sidebar .nav-item.active{position:relative}
+.sidebar .nav-item.active::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--accent);animation:markIn 260ms var(--ease) backwards}
+@keyframes tabIn{from{transform:translateY(3px) scale(.86)}to{transform:none}}
+.mnav-tab.on .mnav-ico{animation:tabIn 260ms var(--ease) backwards}
+
+/* day arc */
+.day-arc{width:380px;max-width:100%;margin-right:14px;color:inherit}
+.day-arc svg{display:block;width:100%;height:auto;overflow:visible}
+.arc-line{stroke:currentColor;stroke-width:1;stroke-dasharray:2 5;opacity:.45}
+.arc-path{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;opacity:.38}
+.arc-path.gone{stroke:#f3cf7a;stroke-width:2.5;opacity:1}
+.arc-meet{fill:#f3cf7a;stroke:rgba(20,12,6,.75);stroke-width:2}
+.arc-prayer{stroke:currentColor;stroke-width:2.5;stroke-linecap:round}
+.arc-meet.past,.arc-prayer.past{opacity:.55}
+.arc-sun{transition:transform 1s var(--ease)}
+.arc-disc{fill:#ffd98a}.arc-halo{fill:#ffc862;opacity:.28}
+.arc-sun.moon .arc-disc{fill:#eef0fb}.arc-sun.moon .arc-halo{fill:#b9c6ff;opacity:.24}.arc-bite{fill:#39405f}
+.arc-label{font-size:12.5px;font-weight:600;text-align:right;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root[data-theme="ghibli"] .arc-path.gone{stroke:#c98a2e}
+:root[data-theme="ghibli"] .arc-meet{fill:#c98a2e;stroke:var(--bg-app)}
+:root[data-theme="ghibli"] .arc-disc{fill:#e5a53d}
+:root[data-theme="ghibli"] .arc-sun.moon .arc-disc{fill:#6d7599}:root[data-theme="ghibli"] .arc-bite{fill:var(--bg-app)}
+@container (max-width:880px){.day-arc{width:260px}}
+@container (max-width:600px){.day-arc{width:180px;margin-right:4px}}
+@media(max-width:768px){.day-arc{width:100%;max-width:420px;margin:0}}
+@container (max-width:600px){.cafe-top .cafe-stats.three{grid-template-columns:repeat(3,minmax(0,1fr))}.cafe-stats.three .cafe-stat{padding:11px 12px}}
+
+/* chalk: a finished line on the board */
+@keyframes chalkLine{from{transform:scaleX(0)}to{transform:none}}
+@keyframes chalkTick{from{stroke-dashoffset:16}to{stroke-dashoffset:0}}
+@keyframes chalkGone{0%,72%{opacity:1}100%{opacity:0}}
+.cafe-board-row.struck{pointer-events:none;animation:chalkGone 900ms linear forwards}
+.cafe-board-row.struck .cafe-board-title{position:relative;text-decoration:none!important}
+.cafe-board-row.struck .cafe-board-title::after{content:'';position:absolute;left:0;right:0;top:54%;height:2px;border-radius:2px;background:#f3efe6;transform-origin:left;animation:chalkLine 280ms var(--ease) 60ms backwards}
+.cafe-board-row.struck .cafe-chalk-tick svg{display:block;width:100%;height:100%;fill:none;stroke:#f3cf7a;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:16;animation:chalkTick 220ms ease-out backwards}
+
+/* charts grow to their figures */
+@keyframes growX{from{transform:scaleX(0)}to{transform:none}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:none}}
+.wk-fill{transform-origin:left;animation:growX 700ms var(--ease) 120ms backwards}
+.wk-day-bar>span{transform-origin:bottom;animation:growY 520ms var(--ease) 160ms backwards}
+
+@media (prefers-reduced-motion:reduce){
+  .scene-room,.cafe-scroll>div>*,.roll,.sidebar .nav-item.active::before,.mnav-tab.on .mnav-ico,.wk-fill,.wk-day-bar>span,.cafe-board-row.struck *,.cafe-board-row.struck .cafe-board-title::after{animation:none}
+  .arc-sun,.cafe-lights{transition:none}
+}
+
 /* Tailwind goes last: that is where its in-browser version used to put it,
    and the order decides which rule wins. */
 @tailwind base;

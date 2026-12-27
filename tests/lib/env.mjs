@@ -18,4 +18,20 @@ async function loadPlaywright() {
   try { return await import('/opt/node-tools/node_modules/playwright/index.mjs'); } catch {}
   throw new Error('Playwright not found — run `npm install` (it is a devDependency), then `npx playwright install chromium`.');
 }
-export const { chromium } = await loadPlaywright();
+const { chromium: base } = await loadPlaywright();
+
+/* Tests run with Reduce Motion unless they ask otherwise. Many skip hours ahead
+   on a fake clock, which stops for a real few milliseconds at every animation
+   frame, so a moving scene would triple their time. living-scene.test.mjs covers
+   motion itself; FOLIO_TEST_MOTION=1 runs everything with it on. */
+const calm = o => process.env.FOLIO_TEST_MOTION ? o : { reducedMotion: 'reduce', ...o };
+export const chromium = new Proxy(base, {
+  get(target, key) {
+    if (key !== 'launch') { const v = target[key]; return typeof v === 'function' ? v.bind(target) : v; }
+    return async opts => {
+      const browser = await target.launch(opts);
+      for (const m of ['newContext', 'newPage']) { const make = browser[m].bind(browser); browser[m] = o => make(calm(o)); }
+      return browser;
+    };
+  },
+});
