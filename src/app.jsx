@@ -5422,7 +5422,7 @@ function CalendarView({ state, update, isMobile }) {
       const day = at(k); day.cards.set(course.id, { course, n:(day.cards.get(course.id)?.n || 0) + 1 });
     }
     for (const l of lessons) at(l.key < today ? today : l.key).lessons.push(l);
-    for (const course of courses) for (const mod of course.modules || []) for (const lesson of mod.lessons || [])
+    for (const course of courses) if (course.status !== 'completed') for (const mod of course.modules || []) for (const lesson of mod.lessons || [])
       if (lesson.planDate && !lesson.done) at(lesson.planDate < today ? today : lesson.planDate).planned.push({ course, mod, lesson });
     for (const d of map.values()) d.planned.sort((a, b) => (a.lesson.planTime || '99').localeCompare(b.lesson.planTime || '99'));
     for (const course of courses) {
@@ -13128,10 +13128,11 @@ const fmtLessonWhen = (date, time) => {
   const day = date === t ? 'Today' : date === addDaysKey(t, 1) ? 'Tomorrow' : parseKey(date).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
   return time ? `${day} ${time}` : day;
 };
-/* Undone lessons planned for `key` or earlier (earlier = missed). */
+/* Undone lessons planned for `key` or earlier (earlier = missed). A completed
+   course's leftovers were let go, so they're never "missed". */
 function plannedLessons(state, key = todayKey()) {
   const out = [];
-  for (const course of state.courses || []) for (const mod of course.modules || []) for (const lesson of mod.lessons || [])
+  for (const course of state.courses || []) if (course.status !== 'completed') for (const mod of course.modules || []) for (const lesson of mod.lessons || [])
     if (!lesson.done && lesson.planDate && lesson.planDate <= key) out.push({ course, mod, lesson });
   return out.sort((a, b) => (a.lesson.planDate + (a.lesson.planTime || '99')).localeCompare(b.lesson.planDate + (b.lesson.planTime || '99')));
 }
@@ -14008,6 +14009,28 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   const updateCourse = (id, patch) =>
     update('courses', prev => (prev || []).map(c => c.id === id ? { ...c, ...patch, updated: Date.now() } : c));
 
+  /* Close a course (or a path, with the courses still open in it) whatever the
+     dates say and whatever is left in it. Nothing inside changes: lessons left
+     stay unticked, and what's done keeps coming up for revision. Reopening a
+     path reopens only the courses that were closed along with it. */
+  const completeCourse = c => {
+    const now = Date.now();
+    const kids = isPath(c) ? childrenOf(c.id).filter(k => k.status !== 'completed').map(k => k.id) : [];
+    update('courses', prev => (prev || []).map(x => x.id === c.id ? { ...x, status:'completed', completedAt:now, updated:now }
+      : kids.includes(x.id) ? { ...x, status:'completed', completedAt:now, completedWith:c.id, statusBefore:x.status || 'active', updated:now } : x));
+    const ids = new Set(treeIds(c));
+    const left = totalLessons(c) - doneLessons(c);
+    const plan = revisionPlan(state);
+    const revising = plan.lessons.some(x => ids.has(x.course.id)) || plan.cards.some(x => ids.has(x.courseId));
+    folioNotice(`“${c.title}” completed${left ? ` with ${left} lesson${left !== 1 ? 's' : ''} left` : ''}${revising ? ' — revision carries on' : ''}`);
+  };
+  const reopenCourse = c => {
+    const now = Date.now();
+    update('courses', prev => (prev || []).map(x => x.id === c.id ? { ...x, status:'active', completedAt:null, completedWith:null, statusBefore:null, updated:now }
+      : x.completedWith === c.id && x.status === 'completed' ? { ...x, status:x.statusBefore || 'active', completedAt:null, completedWith:null, statusBefore:null, updated:now } : x));
+    folioNotice(`“${c.title}” reopened`);
+  };
+
   /* Uploads made in the course form are only kept if the form is saved, and
      removals only hit R2 once it is — so Cancel really means cancel. */
   const formUploads  = useRef([]);
@@ -14034,7 +14057,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           aimDate:addMonthsKey(form.startDate || todayKey(), Number(form.aimMonths)) }
       : { timing:'fixed', aimMonths:null, aimDate:'' };
     if (editingId) {
-      updateCourse(editingId, { ...form, ...timing, title: form.title.trim() });
+      const closed = form.status === 'completed';
+      updateCourse(editingId, { ...form, ...timing, title: form.title.trim(),
+        completedAt: closed ? form.completedAt || Date.now() : null, ...(closed ? {} : { completedWith:null, statusBefore:null }) });
     } else {
       const c = { ...form, ...timing, id: uid(), title: form.title.trim(), modules: [], assignments: [], notes: '', created: Date.now(), updated: Date.now() };
       update('courses', prev => [c, ...(prev || [])]);
@@ -14218,10 +14243,11 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
   };
 
   const effectiveStatusInfo = c => {
+    if (c.status === 'completed') return STATUS_INFO.completed;   /* closed is closed, whatever the dates */
     const phase = coursePhase(c);
     if (phase === 'upcoming')
       return { label:'Not started', color:'var(--text-secondary)', bg:'rgba(148,163,184,.12)' };
-    if (phase === 'overdue' && c.status !== 'completed')
+    if (phase === 'overdue')
       return { label:'Reschedule', color:'var(--danger)', bg:'rgba(239,68,68,.12)' };
     return STATUS_INFO[c.status] || STATUS_INFO.active;
   };
@@ -14390,7 +14416,6 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
     const totalC = totalLessons(selected);
     const upcoming   = (selected.assignments || []).filter(a => !a.done).sort((a, b) => (a.due||'').localeCompare(b.due||''));
     const revAssigns = (() => {
-      if (selected.status === 'completed') return [];
       const out = revisionPlan(state).lessons.filter(x => x.course.id === selected.id).map(x => ({
         kind:'lesson', id:'rev-' + x.lesson.id, title:`Revise: ${x.lesson.title}`, due:x.key, lesson:x.lesson, mod:x.mod, n:(Number(x.lesson.revisions) || 0) + 1 }));
       const cc = (state.flashcards || []).filter(c => c.courseId === selected.id);
@@ -14414,6 +14439,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{parentOf(selected) ? parentOf(selected).title : 'Courses'}</span>
           </button>
           <div style={{ flex:1 }}/>
+          {selected.status === 'completed'
+            ? <button type="button" className="course-reopen" onClick={() => reopenCourse(selected)}>Reopen</button>
+            : <button type="button" className="course-complete" title="Close it, whatever is left — revision carries on" aria-label="Mark completed" onClick={() => completeCourse(selected)}>✓ {isMobile ? 'Complete' : 'Mark completed'}</button>}
           <button onClick={() => openEdit(selected)}
             style={{ background:'var(--fill)', border:'1px solid var(--border)', borderRadius:7, color:'var(--text-secondary)', cursor:'pointer', padding:'5px 12px', fontSize:12, fontFamily:'Manrope,sans-serif' }}>Edit</button>
           <button onClick={() => deleteCourse(selected.id)}
@@ -14442,7 +14470,9 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
             flex
               ? { label:'Aim', val:<span>Within {aimLabel(selected.aimMonths)}<span style={{ display:'block', fontSize:11.5, color:'var(--text-secondary)' }}>by {parseKey(selected.aimDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span></span> }
               : { label:'Target date',  val:selected.endDate   ? new Date(selected.endDate).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : '—' },
-            { label:days===null?'Progress':flex?(days<0?'Past aim':'To aim'):days<0?'Overdue':days===0?'Deadline':'Days left',
+            selected.status === 'completed'
+              ? { label:'Completed', val:selected.completedAt ? new Date(selected.completedAt).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) : `${pct}%` }
+              : { label:days===null?'Progress':flex?(days<0?'Past aim':'To aim'):days<0?'Overdue':days===0?'Deadline':'Days left',
               val:days===null ? `${pct}%`
                 : flex ? <span style={{ color:days<0?'var(--warning)':'var(--text-primary)', fontWeight:600 }}>{days<0 ? `${-days}d` : days > 90 ? `~${Math.round(days/30.44)} months` : `${days}d`}</span>
                 : days<0  ? <span style={{ color:'var(--danger)',   fontWeight:600 }}>{Math.abs(days)}d overdue</span>
@@ -14611,7 +14641,7 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
                 const ld = lc.filter(c => isCardDue(c)).length;
                 const rk = lc.length ? null : lessonRevisionKey(lesson, selected);
                 const hasNote = !!lessonNoteOf(state, selected.id, lesson.id);
-                const missed = !lesson.done && lesson.planDate && lesson.planDate < todayKey();
+                const missed = !lesson.done && lesson.planDate && lesson.planDate < todayKey() && selected.status !== 'completed';
                 return (
                   <div key={lesson.id} className="lesson-row" data-lesson={lesson.id}
                     draggable={!isMobile && !q}
@@ -15194,7 +15224,15 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
           </span>
           {stamp && <span className="cafe-stamp" style={{ color:stamp.color }}>{stamp.text}</span>}
         </div>
+        {!done && days !== null && days < 0 && (
+          <button type="button" className="course-complete card-complete" aria-label={`Mark ${c.title} completed`}
+            onClick={e => { e.stopPropagation(); completeCourse(c); }}>✓ Mark completed</button>
+        )}
         {focusLine(c)}
+        {done && (() => {
+          const ids = treeIds(c), n = revDueNow.lessons.filter(x => ids.includes(x.course.id)).length;
+          return n > 0 && <div className="card-revise">{n} lesson{n !== 1 ? 's' : ''} to revise</div>;
+        })()}
         {(() => {
           const cc = treeIds(c).flatMap(id => cardsFor(id)); const due = cc.filter(x => isCardDue(x)).length;
           return cc.length > 0 && (
