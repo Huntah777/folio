@@ -1,6 +1,6 @@
 /* BUILD is written by scripts/stamp.mjs on every `npm run build` — each deploy
    is a new service worker with its own cache. Don't edit it by hand. */
-const BUILD = 'c5db398ed1';
+const BUILD = '736874ef66';
 const CACHE = 'folio-' + BUILD;
 /* Libraries and fonts: megabytes that hardly ever change. Their cache is named
    after their contents, so it lives on through deploys that don't touch them
@@ -66,9 +66,9 @@ const SHELL = [
   '/icons/icon-maskable-512.png',
   '/icons/apple-touch-icon.png',
   /* the app, compiled ahead of time */
-  '/app.js?v=c5db398ed1',
-  '/app.css?v=c5db398ed1',
-  '/boot.js?v=c5db398ed1',
+  '/app.js?v=736874ef66',
+  '/app.css?v=736874ef66',
+  '/boot.js?v=736874ef66',
 ];
 const STATIC_SHELL = [
   '/vendor.js?v=45456ef5d4',

@@ -1016,10 +1016,12 @@ button.tick.on{background:var(--accent)}
 .cafe-seg button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 8px;border-radius:var(--r-md);border:1.5px solid var(--border);background:var(--fill);color:var(--text-secondary);font-family:'Manrope',sans-serif;font-size:12px;font-weight:600;cursor:pointer}
 .cafe-seg button.sel{border-color:var(--accent);color:var(--text-primary);box-shadow:0 0 0 3px var(--accent-ring)}
 .cafe-range{width:100%;accent-color:var(--accent)}
-.cafe-cup .steam{opacity:0;transform-box:fill-box;transform-origin:center;animation:cafeSteam 2.8s ease-in-out infinite}
+/* Rises for four breaths after a page opens, then rests: endless, it kept the
+   screen redrawing (and the battery draining) for as long as Folio was open. */
+.cafe-cup .steam{opacity:.7;transform-box:fill-box;transform-origin:center;animation:cafeSteam 12s ease-in-out backwards}
 .cafe-cup .steam.s2{animation-delay:.7s}
 .cafe-cup .steam.s3{animation-delay:1.4s}
-@keyframes cafeSteam{0%{opacity:0;transform:translateY(2px)}40%{opacity:.9}100%{opacity:0;transform:translateY(-3px)}}
+@keyframes cafeSteam{0%{opacity:0;transform:translateY(2px)}9%{opacity:.9}23%{opacity:0;transform:translateY(-3px)}23.5%{opacity:0;transform:translateY(2px)}32.5%{opacity:.9}46.5%{opacity:0;transform:translateY(-3px)}47%{opacity:0;transform:translateY(2px)}56%{opacity:.9}70%{opacity:0;transform:translateY(-3px)}70.5%{opacity:0;transform:translateY(2px)}79.5%{opacity:.9}93.5%{opacity:0;transform:translateY(-3px)}94%{opacity:0;transform:none}100%{opacity:.7;transform:none}}
 @media (prefers-reduced-motion:reduce){.cafe-cup .steam{animation:none;opacity:.7}}
 .divider{border-top:1px solid var(--hairline)}
 /* resize handle */
