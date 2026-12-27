@@ -30,7 +30,7 @@ async function clientRun(label, localLog, remoteLog) {
   await page.route('**/api/state*', async route => {
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', headers: { ETag: '"v1"' }, body: JSON.stringify({ notes: [note], courses: [], studyLog: remoteLog, ui: { view: 'student' } }) });
-    if (req.method() === 'PUT') { putBody = JSON.parse(req.postData()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); }
+    if (req.method() === 'PUT') { putBody = { ...putBody, ...JSON.parse(req.postData()) }; return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); }
     return route.continue();
   });
   await page.route('**/api/push*', r => r.fulfill({ status: 200, body: '{}' }));

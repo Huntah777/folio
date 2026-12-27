@@ -1,7 +1,13 @@
 /* BUILD is written by scripts/stamp.mjs on every `npm run build` — each deploy
    is a new service worker with its own cache. Don't edit it by hand. */
-const BUILD = '3618367f35';
+const BUILD = '736874ef66';
 const CACHE = 'folio-' + BUILD;
+/* Libraries and fonts: megabytes that hardly ever change. Their cache is named
+   after their contents, so it lives on through deploys that don't touch them
+   (diagrams and PDFs too, once used) instead of downloading again each time. */
+const STATIC_ID = '45456ef5d4';
+const STATIC = 'folio-static-' + STATIC_ID;
+const isStatic = (path) => path === '/vendor.js?v=45456ef5d4' || path.startsWith('/vendor/') || path.startsWith('/fonts/');
 
 /* Caches used as cross-context storage rather than HTTP caching — a SW has no
    localStorage, so the sync token (needed to re-register a subscription with
@@ -59,38 +65,28 @@ const SHELL = [
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
   '/icons/apple-touch-icon.png',
-  '/vendor/react.min.js',
-  '/vendor/react-dom.min.js',
-  /* the app, compiled ahead of time — no in-browser Babel any more */
-  '/app.js?v=3618367f35',
-  '/boot.js?v=3618367f35',
-  '/tw-config.js?v=3618367f35',
-  '/vendor/tailwind.min.js',
-  '/vendor/prism-tomorrow.min.css',
-  '/vendor/prism.min.js',
-  '/vendor/prism-javascript.min.js',
-  '/vendor/prism-typescript.min.js',
-  '/vendor/prism-python.min.js',
-  '/vendor/prism-rust.min.js',
-  '/vendor/prism-go.min.js',
-  '/vendor/prism-bash.min.js',
-  '/vendor/prism-powershell.min.js',
-  '/vendor/prism-sql.min.js',
-  '/vendor/prism-json.min.js',
-  '/vendor/prism-yaml.min.js',
-  '/vendor/prism-css.min.js',
-  '/vendor/prism-jsx.min.js',
-  '/vendor/prism-csharp.min.js',
-  '/vendor/ts-fsrs.umd.js',
-  '/vendor/perfect-freehand.min.js',
+  /* the app, compiled ahead of time */
+  '/app.js?v=736874ef66',
+  '/app.css?v=736874ef66',
+  '/boot.js?v=736874ef66',
+];
+const STATIC_SHELL = [
+  '/vendor.js?v=45456ef5d4',
+  '/fonts/manrope-latin.woff2',
+  '/fonts/fraunces-latin.woff2',
+  '/fonts/jetbrains-mono-latin.woff2',
 ];
 
 self.addEventListener('install', (event) => {
   /* cache: 'reload' — fill the new cache from the network, never from the
      browser's HTTP cache, or a deploy could be cached with yesterday's files. */
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
-  );
+  event.waitUntil(Promise.all([
+    caches.open(CACHE).then((cache) => cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))),
+    caches.open(STATIC).then(async (cache) => {
+      const have = new Set((await cache.keys()).map((r) => { const u = new URL(r.url); return u.pathname + u.search; }));
+      await cache.addAll(STATIC_SHELL.filter((u) => !have.has(u)).map((u) => new Request(u, { cache: 'reload' })));
+    }),
+  ]));
   self.skipWaiting();
 });
 
@@ -99,7 +95,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k !== CACHE && k !== AUTH_CACHE && k !== NOTIF_LOG_CACHE)
+          .filter((k) => k !== CACHE && k !== STATIC && k !== AUTH_CACHE && k !== NOTIF_LOG_CACHE)
           .map((k) => caches.delete(k))
       )
     )
@@ -117,21 +113,7 @@ self.addEventListener('fetch', (event) => {
   // API calls — never intercept, let them reach the network
   if (url.pathname.startsWith('/api/')) return;
 
-  // Google Fonts — stale-while-revalidate
-  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
-    event.respondWith(
-      caches.open(CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
-        const networkFetch = fetch(request)
-          .then((resp) => { cache.put(request, resp.clone()); return resp; })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
-    );
-    return;
-  }
-
-  // The page itself — network first, so a deploy shows up on the next open;
+  // The page itself (a few KB, and only a 304 when nothing changed) — network first, so a deploy shows up on the next open;
   // the cached copy is only the offline fallback. Its script URLs carry the
   // build id, so a fresh page always pulls the matching fresh scripts.
   if (request.mode === 'navigate') {
@@ -139,7 +121,7 @@ self.addEventListener('fetch', (event) => {
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 4000);   /* bad signal: fall back rather than hang */
-        const resp = await fetch(request, { cache: 'no-store', signal: ctrl.signal });
+        const resp = await fetch(request, { cache: 'no-cache', signal: ctrl.signal });
         clearTimeout(timer);
         if (resp.ok) {
           const copy = resp.clone();
@@ -155,16 +137,14 @@ self.addEventListener('fetch', (event) => {
 
   // Everything else (scripts, icons, vendor) — cache-first. The app's own
   // scripts are build-stamped (?v=…), so cache-first can't serve a stale one.
-  event.respondWith(
-    caches.match(request).then(
-      (cached) =>
-        cached ||
-        fetch(request).then((resp) => {
-          caches.open(CACHE).then((c) => c.put(request, resp.clone()));
-          return resp;
-        })
-    )
-  );
+  event.respondWith((async () => {
+    const cache = await caches.open(isStatic(url.pathname) ? STATIC : CACHE);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const resp = await fetch(request);
+    if (resp.ok && resp.type === 'basic') { const copy = resp.clone(); event.waitUntil(cache.put(request, copy).catch(() => {})); }
+    return resp;
+  })());
 });
 
 // Prevents double-buzz when a local timer and a server push fire within 5 min of each other

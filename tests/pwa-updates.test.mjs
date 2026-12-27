@@ -4,7 +4,7 @@ let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 import path from 'node:path';
 const SITE = path.join(OUTDIR, 'site');
-const FILES = 'index.html app.js boot.js tw-config.js sw.js manifest.json folio-icon.svg icons vendor _headers scripts';
+const FILES = 'index.html app.js app.css vendor.js boot.js sw.js manifest.json folio-icon.svg icons vendor fonts _headers scripts';
 /* A "deploy": copy the current build into a temp site, mark it with a version
    (window.__ver), and re-stamp it the way `npm run build` does. */
 const deploy = (_src, v) => {
@@ -61,6 +61,7 @@ console.log('--- a deploy reaches an installed copy');
   /* a desktop window that stays on screen never changes visibility: clicking
      back into it checks for a new deploy too */
   await page.reload(); await page.waitForSelector('.main');   /* installed again, as on a real device */
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 20000 });
   deploy('new', 'G');
   await page.waitForTimeout(5500);   /* checks are at most every 5s */
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));

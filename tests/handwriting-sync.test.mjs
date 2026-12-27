@@ -2,7 +2,8 @@
    lots of handwriting doesn't swell the synced notes: the note keeps only a
    key. Rewriting replaces the file and deletes the old one; it draws back
    from the file; removing the handwriting deletes it. */
-import { chromium, BASE } from './lib/env.mjs';
+import { chromium, BASE, fileUrl } from './lib/env.mjs';
+const { mergeState } = await import(fileUrl('functions/api/state.js'));
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const b = await chromium.launch();
@@ -12,7 +13,7 @@ const errors = []; page.on('pageerror', e => errors.push(e.message));
 const store = new Map(); const deleted = []; let n = 0; let remote = null;
 await page.route('**/api/state*', async r => {
   if (r.request().method() === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(remote) });
-  remote = JSON.parse(r.request().postData()); return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+  remote = mergeState(remote || {}, JSON.parse(r.request().postData())); return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
 });
 await page.route('**/api/push*', r => r.fulfill({ status: 200, body: '{}' }));
 await page.route('**/api/files**', async r => {

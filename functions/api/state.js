@@ -10,7 +10,8 @@
    Endpoints:
      GET  /api/state  → returns stored state JSON (or {} on first run)
                         Honours If-None-Match → 304 when unchanged.
-     PUT  /api/state  → MERGES the incoming state into the stored state
+     PUT  /api/state  → MERGES the incoming state into the stored state —
+                        which may be just the keys and items that changed
                         (see mergeState) and stores the result.
                         Add ?return=merged to get the merged blob back.
 
@@ -29,8 +30,8 @@ const TOMBSTONE_TTL_MS   = 90 * 24 * 60 * 60 * 1000; /* 90 days */
    save would silently drop items other devices added, and resurrect deletions. */
 const TOMBSTONED = ['notes', 'tasks', 'meetings', 'journal', 'courses', 'flashcards', 'worklog', 'people'];
 
-const json = (data, status = 200, extraHeaders = {}) =>
-  new Response(JSON.stringify(data), {
+const json = (data, status = 200, extraHeaders = {}, raw = null) =>
+  new Response(raw ?? JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -210,20 +211,25 @@ export async function onRequest({ request, env }) {
 
   try {
     if (request.method === 'GET') {
+      /* Version the row so a foreground refresh on unchanged state costs one
+         304 instead of re-downloading (and re-applying) the whole blob —
+         which matters on a phone waking a PWA on mobile data. The version is
+         read by itself first: usually that's the whole answer, and the
+         megabytes never leave the database. */
+      const known = (request.headers.get('If-None-Match') || '').replace(/^W\//, '');   /* weak once compressed at the edge */
+      if (known) {
+        const v = await env.DB.prepare('SELECT updated_at FROM state WHERE id = 1').first();
+        if (v && known === `"v${v.updated_at ?? 0}"`) {
+          return new Response(null, { status: 304, headers: { ETag: known, 'Cache-Control': 'no-store' } });
+        }
+      }
       const row = await env.DB.prepare(
         'SELECT data, updated_at FROM state WHERE id = 1'
       ).first();
-      if (!row || !row.data) return json({});
-
-      /* Version the row so a foreground refresh on unchanged state costs one
-         304 instead of re-downloading (and re-applying) the whole blob —
-         which matters on a phone waking a PWA on mobile data. */
-      const etag = `"v${row.updated_at ?? 0}"`;
-      if (request.headers.get('If-None-Match') === etag) {
-        return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'no-store' } });
-      }
-      try { return json(JSON.parse(row.data), 200, { ETag: etag }); }
-      catch { return json({}); }
+      /* Sent as stored — it was written by JSON.stringify below, so parsing it
+         only to write it out again would be wasted work. */
+      if (!row?.data || !/^\s*\{/.test(row.data)) return json({});
+      return json(null, 200, { ETag: `"v${row.updated_at ?? 0}"` }, row.data);
     }
 
     if (request.method === 'PUT') {
@@ -244,7 +250,11 @@ export async function onRequest({ request, env }) {
       /* The merged blob is only echoed back on request: a routine debounced
          save shouldn't pay to re-download several MB of notes-with-images it
          already has. The client asks for it on explicit/foreground syncs. */
-      const wantMerged = new URL(request.url).searchParams.get('return') === 'merged';
+      const params = new URL(request.url).searchParams;
+      const wantMerged = params.get('return') === 'merged';
+      /* `have`: the version the sender is up to date with. If nobody has
+         written since, merging gives back what it just sent — no need to. */
+      const have = Number(params.get('have')) || 0;
 
       /* Read → merge → conditional write, retrying if another device wrote in
          between (optimistic concurrency). */
@@ -266,7 +276,10 @@ export async function onRequest({ request, env }) {
            a client "unchanged" about state that did change. */
         const now = Math.max(Date.now(), existingUpdatedAt + 1);
         const ok  = () => json(
-          { ok: true, updated_at: now, ...(wantMerged ? { data: merged } : {}) },
+          /* prev_updated_at: the version this was merged onto, so the sender can
+             tell whether it has missed another device's write */
+          { ok: true, updated_at: now, prev_updated_at: existingUpdatedAt,
+            ...(wantMerged && !(have && have === existingUpdatedAt) ? { data: merged } : {}) },
           200,
           { ETag: `"v${now}"` },
         );

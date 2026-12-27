@@ -63,7 +63,8 @@ const pdfText = await page.evaluate(async b64 => {
   return typeof r === 'string' ? r : JSON.stringify(r);
 }, makePdf('Hello Folio PDF'));
 check('pdf.js reads a PDF (worker loads, no eval)', /Hello Folio PDF/.test(pdfText), pdfText.slice(0, 120));
-check('Tailwind runtime still works', await page.evaluate(() => !!window.tailwind && !!document.querySelector('style')));
+check('styles are compiled ahead of time (no Tailwind in the browser) and apply', await page.evaluate(() => !window.tailwind && !!document.querySelector('link[href^="/app.css?v="]') && getComputedStyle(document.body).margin === '0px'));
+check('fonts come from Folio itself', await page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].some(f => /Manrope/.test(f.family) && f.status === 'loaded') && !performance.getEntriesByType('resource').some(r => /google|gstatic/.test(r.name)); }));
 check('features ran with no CSP violations', (await csp()).length === 0, (await csp()).join(' | '));
 
 // the strict policy blocks injected script outright
