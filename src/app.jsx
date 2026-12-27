@@ -71,6 +71,19 @@ const DAY_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
    (0 = Sunday); WEEK_ORDER is just the order they're shown in. */
 const WEEK_ORDER = [1,2,3,4,5,6,0];
 const monIdx = d => (d + 6) % 7;     /* getDay() → position in a Monday-first week */
+/* Date.toLocaleDateString builds a new formatter on every call (~40 µs), and a
+   screen of notes or tasks asks for hundreds. Same output, formatters reused.
+   The UTC offset is part of the key so a change of time zone is picked up. */
+for (const name of ['toLocaleDateString', 'toLocaleTimeString']) {
+  const native = Date.prototype[name], made = new Map();
+  Date.prototype[name] = function (locale, opts) {
+    if (!opts || Number.isNaN(this.getTime()) || !(opts.weekday || opts.day || opts.month || opts.year || opts.hour || opts.minute)) return native.call(this, locale, opts);
+    const key = `${locale}|${this.getTimezoneOffset()}|${JSON.stringify(opts)}`;
+    let f = made.get(key);
+    if (!f) { if (made.size > 200) made.clear(); made.set(key, f = new Intl.DateTimeFormat(locale, opts)); }
+    return f.format(this);
+  };
+}
 const fmtKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const todayKey = () => fmtKey(new Date());
 const fmtBytes = n => {
@@ -546,6 +559,7 @@ async function showNotificationViaSW(title, body, tag) {
 /* ── storage + sync ── */
 const STORE     = 'folio_v1';
 const TOKEN_KEY = 'folio_token';
+const SYNC_META_KEY = 'folio_sync_meta';
 const ENDPOINT  = '/api/state';
 /* Upper bound on how long a {lazy:true} update (see App's update) may sit
    unsynced. localStorage has it immediately either way. */
@@ -554,14 +568,33 @@ const LAZY_SAVE_MS = 20000;
 /* The server merges every PUT into the stored blob (functions/api/state.js), so
    a save can no longer clobber another device's concurrent edit. This client
    still merges too — on load, to reconcile the offline cache against remote. */
+/* Cloudflare marks a tag weak (W/"…") when it compresses the response. */
+const etagOf = r => (r.headers.get('ETag') || '').replace(/^W\//, '') || null;
 const Sync = {
   _etag: null,       /* last seen server version, for conditional GETs */
+  _base: null,       /* the state the server is known to hold — saves send only what differs */
+  /* Survives a restart: which server version this device's copy matches, and
+     whether it holds edits the server hasn't confirmed. Unknown counts as
+     unconfirmed, so the first start pushes everything once. */
+  _dirty: true,
+  restore() {
+    try { const m = JSON.parse(localStorage.getItem(SYNC_META_KEY) || 'null'); if (m) { this._etag = m.etag || null; this._dirty = m.dirty !== false; } } catch {}
+  },
+  _remember(etag) { try { localStorage.setItem(SYNC_META_KEY, JSON.stringify({ etag, dirty:this._dirty })); } catch {} },
+  markDirty() { if (!this._dirty) { this._dirty = true; this._remember(this._etag); } },
+  /* Only claim a version once the copy that matches it is safely stored: with
+     storage full, the next start must download rather than trust an old copy. */
+  commit({ clean = false } = {}) {
+    if (clean) this._dirty = false;
+    this._remember(Cache.flush() ? this._etag : null);
+  },
   getToken() { try { const t = localStorage.getItem(TOKEN_KEY); return t ? t.trim() : null; } catch { return null; } },
   /* Changing the token can point at a different store, so drop the cached
      version with it — otherwise a stale If-None-Match could draw a 304 for
      state this client has never actually seen. */
   setToken(t) {
-    this._etag = null;
+    this._etag = null; this._base = null; this._dirty = true;
+    try { localStorage.removeItem(SYNC_META_KEY); } catch {}
     try { const v = t ? String(t).trim() : ''; v ? localStorage.setItem(TOKEN_KEY,v) : localStorage.removeItem(TOKEN_KEY); mirrorTokenToSW(v || null); } catch {}
   },
   configured() { return !!this.getToken(); },
@@ -577,35 +610,106 @@ const Sync = {
     if (r.status === 401) throw new Error('UNAUTHORIZED');
     if (r.status === 304) return null;
     if (!r.ok) throw new Error(`HTTP_${r.status}`);
-    this._etag = r.headers.get('ETag') || this._etag;
-    return r.json();
+    const data = await r.json();
+    this._etag = etagOf(r);
+    return data;
   },
-  /* wantMerged asks the server to echo the merged blob back. Worth it on an
+  /* Sends what changed since the server last confirmed (everything when that
+     isn't known, or with `full`); the server merges it in. wantMerged asks the server to echo the merged blob back. Worth it on an
      explicit sync (it folds in whatever another device wrote without a second
      round-trip); wasteful on the routine debounced save, which would otherwise
      re-download every note-with-image on every keystroke pause. */
   async save(state, opts={}) {
     const token = this.getToken();
     if (!token) throw new Error('NO_TOKEN');
-    const url = ENDPOINT + (opts.wantMerged ? '?return=merged' : '');
+    const partial = !opts.full && !!this._base;
+    const changes = partial ? syncDelta(this._base, state) : state;
+    if (partial && !opts.wantMerged && !Object.keys(changes).length) { this._base = state; return {}; }
+    const body = JSON.stringify(changes);
+    const have = (this._etag || '').match(/^"v(\d+)"$/)?.[1];
+    const url = ENDPOINT + (opts.wantMerged ? '?return=merged' + (have ? '&have=' + have : '') : '');
     const r = await fetch(url, {
       method: 'PUT',
       headers: { Authorization:`Bearer ${token}`, 'Content-Type':'application/json' },
-      body: JSON.stringify(state),
-      ...(opts.keepalive ? { keepalive: true } : {}),
+      body,
+      /* browsers refuse a keepalive body over 64 KB outright */
+      ...(opts.keepalive && new Blob([body]).size < 60000 ? { keepalive: true } : {}),
     });
     if (r.status === 401) throw new Error('UNAUTHORIZED');
     if (!r.ok) throw new Error(`HTTP_${r.status}`);
-    /* Track the version we just created so the next conditional GET is accurate. */
-    this._etag = r.headers.get('ETag') || this._etag;
-    return r.json().catch(()=>({}));
+    const out = await r.json().catch(()=>({}));
+    this._base = state;
+    /* The new version is one this device has fully seen only if nobody else
+       wrote in between (or the merged result came back with it); otherwise keep
+       the old one, so the next check fetches what the other device did. */
+    const etag = etagOf(r);
+    if (etag && (out?.data || (out?.prev_updated_at != null && this._etag === `"v${out.prev_updated_at}"`))) this._etag = etag;
+    return out;
+  },
+  /* After merging a downloaded state: what the server holds is `remote`, so
+     only items it lacks or has differently still need sending. */
+  rebase(merged, remote) {
+    const same = (a, b) => a === b || (a !== undefined && JSON.stringify(a) === JSON.stringify(b));
+    const base = {};
+    for (const [k, v] of Object.entries(merged)) {
+      if (syncsById(k, v) && Array.isArray(remote?.[k])) {
+        const theirs = new Map(remote[k].map(x => [syncItemId(x), x]));
+        base[k] = v.filter(x => same(x, theirs.get(syncItemId(x))));
+      } else if (same(v, remote?.[k])) base[k] = v;
+    }
+    this._base = base;
+    return Object.keys(syncDelta(base, merged)).some(k => k !== 'ui' && remote?.[k] !== undefined);
   },
 };
+/* The server merges these item by item, so a save can carry just the items
+   that changed; anything else is sent whole when it changes. State is never
+   edited in place, so "changed" is simply "not the same object". */
+const syncItemId = x => x?.id ?? x?.tag;
+const syncsById = (k, v) => Array.isArray(v) && (TOMBSTONE_COLLECTIONS.includes(k) || k.endsWith('Deleted') || k === 'folders');
+function syncDelta(base, next) {
+  const out = {};
+  for (const [k, v] of Object.entries(next)) {
+    if (v === base[k]) continue;
+    if (syncsById(k, v) && Array.isArray(base[k])) {
+      const had = new Map(base[k].map(x => [syncItemId(x), x]));
+      const changed = v.filter(x => had.get(syncItemId(x)) !== x);
+      if (changed.length) out[k] = changed;
+    } else out[k] = v;
+  }
+  return out;
+}
 
+/* This device's copy. Turning everything into text and storing it takes long
+   enough to feel while typing once there's a lot of it, so edits go through
+   later(): stored at once while that's quick, otherwise just after the edit
+   and spaced out during a burst (by how long a write takes) — and always
+   before the page is hidden or closed. */
 const Cache = {
-  read() { try { const v=localStorage.getItem(STORE); return v?JSON.parse(v):null; } catch { return null; } },
-  write(s) { try { localStorage.setItem(STORE,JSON.stringify(s)); } catch {} },
+  _next: null, _timer: null, _last: -Infinity, _cost: 0, _took: 0, _ok: true,
+  read() { this.flush(); try { const v=localStorage.getItem(STORE); return v?JSON.parse(v):null; } catch { return null; } },
+  write(s) {
+    clearTimeout(this._timer); this._timer = null; this._next = null;
+    const t0 = performance.now();
+    try { localStorage.setItem(STORE,JSON.stringify(s)); this._ok = true; } catch { this._ok = false; }
+    this._last = performance.now();
+    const took = this._last - t0;
+    this._cost = Math.min(took, this._took); this._took = took;   /* one slow write is a hiccup, two is a lot of data */
+    return this._ok;
+  },
+  later(s) {
+    this._next = s;
+    if (this._timer) return;
+    if (this._cost < 8) { this.write(s); return; }   /* a small copy: nothing to gain by waiting */
+    const gap = Math.min(1500, this._cost * 20);
+    this._timer = setTimeout(() => this.flush(), Math.max(0, this._last + gap - performance.now()));
+  },
+  /* false when the last write failed (storage full) */
+  flush() { return this._next ? this.write(this._next) : this._ok; },
+  drop() { clearTimeout(this._timer); this._timer = null; this._next = null; },
 };
+window.addEventListener('pagehide', () => Cache.flush());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Cache.flush(); });
+Sync.restore();
 
 /* ── binary attachments (R2 via /api/files) ──
    Notes carry only { id, key, name, size, type } — the bytes live in R2 and
@@ -2793,9 +2897,19 @@ function FolderPickerDropdown({ value, folders, onChange }) {
 /* ── NoteEditor ── */
 /* Grow a note's text box to fit its text, so a long paragraph that wraps never
    gets its own little scrollbar inside the page. The page's scroll position is
-   kept while measuring. */
+   kept while measuring. Measuring makes the browser lay the page out several
+   times, and every keystroke asks more than once, so it's skipped when nothing
+   that affects the height has changed. */
+let fontsLoaded = 0;   /* a font arriving re-wraps the text */
+const fittedTo = new WeakMap();
 function fitTextarea(el) {
   if (!el) return;
+  const trims = el.dataset.trimLead === '1' || el.dataset.trimTail === '1';
+  const now = [el.value, el.clientWidth, el.dataset.trimLead, el.dataset.trimTail, fontsLoaded,
+    ...(trims ? [el === document.activeElement, el.selectionStart, el.selectionEnd] : [])];
+  const was = fittedTo.get(el);
+  if (was && was.length === now.length && now.every((v, i) => v === was[i])) return;
+  fittedTo.set(el, now);
   let sp = el.parentElement;
   while (sp && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement;
   const top = sp ? sp.scrollTop : 0;
@@ -2858,8 +2972,10 @@ function NoteEditor({ note, state, update, isMobile }) {
     const refit = () => editorRoot.current?.querySelectorAll('textarea.editor-body').forEach(fitTextarea);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(refit) : null;   /* width changes re-wrap the text */
     if (ro && editorRoot.current) ro.observe(editorRoot.current);
+    const onFonts = () => { fontsLoaded++; refit(); };
     window.addEventListener('resize', refit);
-    return () => { ro?.disconnect(); window.removeEventListener('resize', refit); };
+    document.fonts?.addEventListener?.('loadingdone', onFonts);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', refit); document.fonts?.removeEventListener?.('loadingdone', onFonts); };
   }, []);
   const pasteRef   = useRef(null);  /* latest addImages, for the listener below */
   /* Paste an image (Snipping Tool: Win+Shift+S, then Ctrl+V) anywhere in the
@@ -3784,6 +3900,51 @@ function NoteTabs({ notes, openIds, activeId, onSelect, onClose, fullView, onTog
 /* ── NotesView ── */
 /* fullView/setFullView are owned by App — full view also hides the sidebar and
    the cover banner, which live outside this component. */
+/* One note in the list. Drawn again only when that note (or its selection)
+   changes, so typing in one doesn't redraw the rest; `on` is a ref holding the
+   list's current handlers. */
+const NoteListCard = React.memo(function NoteListCard({ n, on, active, checked, folderName }) {
+  return (
+    <div 
+      className={`note-card card cafe-notecard fadeUp ${active&&!checked?'sel':''} ${checked?'checked':''}`}
+      style={{marginBottom:8,'--spine':spineFor(n.id)}}
+      onClick={()=>{ checked?on.current.toggleSelect({stopPropagation:()=>{}},n.id):on.current.openNote(n.id); }}
+      onContextMenu={e=>{e.preventDefault();on.current.setCtxMenu({x:e.clientX,y:e.clientY,id:n.id});}}>
+      {/* pin/favourite button — visible on hover, or always if pinned */}
+      <button className={`note-pin${n.pinned?' on':''}`} onClick={e=>on.current.togglePin(e,n.id)} title={n.pinned?'Unpin note':'Pin note'}>
+        <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill={n.pinned?'currentColor':'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+        </svg>
+      </button>
+      {/* trash button — visible on hover */}
+      <button className="note-del" onClick={e=>{e.stopPropagation();on.current.deleteNote(n.id);}} title="Delete note">
+        <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+      </button>
+      <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:5,paddingRight:56}}>
+        {/* select checkbox */}
+        <span className={`note-cb tick${checked?' on':''}`} onClick={e=>on.current.toggleSelect(e,n.id)} style={{width:15,height:15,borderRadius:4,flexShrink:0}}>
+          {checked&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
+        </span>
+        <span style={{fontSize:16,flexShrink:0}}>{n.emoji||'📝'}</span>
+        <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1}}>{n.title||'Untitled'}</span>
+        {folderName&&<span style={{fontSize:10,color:'var(--accent)',flexShrink:0,maxWidth:54,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>📁{folderName}</span>}
+      </div>
+      <div style={{fontSize:12,color:'var(--text-secondary)',overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',lineHeight:1.5,marginBottom:6,wordBreak:'break-word'}}>
+        {notePreview(n.body)}
+      </div>
+      {n.tags.length>0&&(
+        <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+          {n.tags.slice(0,3).map(t=>(
+            <span key={t} className="tag" style={{background:`${tagColor(t)}15`,color:tagColor(t),fontSize:10}}>{t}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+/* The note list draws this many to begin with, and more as you scroll. */
+const NOTE_LIST_PAGE = 60;
+
 function NotesView({ state, update, isMobile, fullView, setFullView }) {
   const [search, setSearch] = useState('');
   const [listWidth, setListWidth] = useState(280);
@@ -3871,7 +4032,7 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
   );
   const filtered = useMemo(() => state.notes.filter(n => {
     const q = search.toLowerCase();
-    const dateStr = n.created ? new Date(n.created).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}).toLowerCase() : '';
+    const dateStr = q && n.created ? new Date(n.created).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}).toLowerCase() : '';
     const matchQ = !q || n.title.toLowerCase().includes(q) || (n.body||'').toLowerCase().includes(q) || dateStr.includes(q)
       || (n.inks||[]).some(k => (k.text||'').toLowerCase().includes(q));
     const matchT = !filterTag || n.tags.includes(filterTag);
@@ -3894,6 +4055,22 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
     });
     return Object.entries(byKey).sort(([a],[b])=>b.localeCompare(a)).map(([,v])=>v);
   }, [filtered]);
+
+  const [listCap, setListCap] = useState(NOTE_LIST_PAGE);
+  const shownGroups = useMemo(() => {
+    let left = listCap; const out = [];
+    for (const g of grouped) { if (left <= 0) break; out.push(g.items.length <= left ? g : { ...g, items:g.items.slice(0, left) }); left -= g.items.length; }
+    return out;
+  }, [grouped, listCap]);
+  /* callback ref: the marker sits after the last card drawn; near it, draw more */
+  const moreIO = useRef(null);
+  const moreRef = useCallback(el => {
+    moreIO.current?.disconnect(); moreIO.current = null;
+    if (!el) return;
+    moreIO.current = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) setListCap(c => c + NOTE_LIST_PAGE); }, { root:el.parentElement, rootMargin:'0px 0px 1200px 0px' });
+    moreIO.current.observe(el);
+  }, [listCap, filtered.length > listCap]);
+  const folderNames = useMemo(() => new Map((state.folders||[]).map(f => [f.id, f.name])), [state.folders]);
 
   const newNote = () => {
     const n = { id:uid(), emoji:'📝', title:'', body:'', tags:[], links:[], images:[], files:[], folderId: filterFolder||null, created:Date.now(), updated:Date.now() };
@@ -3975,6 +4152,8 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
     if (selectedIds.has(noteId)) update('ui',{...state.ui,noteId:null});
     setSelectedIds(new Set());
   };
+  const rowOn = useRef(null);
+  rowOn.current = { openNote, toggleSelect, togglePin, deleteNote, setCtxMenu };
   const selectAll = () => setSelectedIds(new Set(filtered.map(n=>n.id)));
   const clearSel  = () => setSelectedIds(new Set());
 
@@ -4156,52 +4335,16 @@ function NotesView({ state, update, isMobile, fullView, setFullView }) {
       </div>
       <div style={{flex:1,overflow:'auto',padding:'0 10px 10px'}} className="scrollbar">
         {filtered.length===0 && <div style={{color:'var(--text-muted)',fontSize:13,padding:'20px 4px'}}>No notes found.</div>}
-        {grouped.map(g=>(
+        {shownGroups.map(g=>(
           <div key={g.label}>
             <div style={{fontSize:10,fontWeight:700,letterSpacing:'.07em',color:'var(--text-muted)',textTransform:'uppercase',padding:'10px 4px 6px'}}>{g.label}</div>
-            {g.items.map(n=>{
-              const folder = (state.folders||[]).find(f=>f.id===n.folderId);
-              const checked = selectedIds.has(n.id);
-              return (
-                <div key={n.id}
-                  className={`note-card card cafe-notecard fadeUp ${noteId===n.id&&!checked?'sel':''} ${checked?'checked':''}`}
-                  style={{marginBottom:8,'--spine':spineFor(n.id)}}
-                  onClick={()=>{ if(checked){toggleSelect({stopPropagation:()=>{}},n.id);}else{update('ui',{...state.ui,noteId:n.id});} }}
-                  onContextMenu={e=>{e.preventDefault();setCtxMenu({x:e.clientX,y:e.clientY,id:n.id});}}>
-                  {/* pin/favourite button — visible on hover, or always if pinned */}
-                  <button className={`note-pin${n.pinned?' on':''}`} onClick={e=>togglePin(e,n.id)} title={n.pinned?'Unpin note':'Pin note'}>
-                    <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill={n.pinned?'currentColor':'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-                    </svg>
-                  </button>
-                  {/* trash button — visible on hover */}
-                  <button className="note-del" onClick={e=>{e.stopPropagation();deleteNote(n.id);}} title="Delete note">
-                    <svg style={{width:12,height:12}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                  </button>
-                  <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:5,paddingRight:56}}>
-                    {/* select checkbox */}
-                    <span className={`note-cb tick${checked?' on':''}`} onClick={e=>toggleSelect(e,n.id)} style={{width:15,height:15,borderRadius:4,flexShrink:0}}>
-                      {checked&&<svg style={{width:8,height:8}} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg>}
-                    </span>
-                    <span style={{fontSize:16,flexShrink:0}}>{n.emoji||'📝'}</span>
-                    <span style={{fontSize:13,fontWeight:600,color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1}}>{n.title||'Untitled'}</span>
-                    {folder&&!filterFolder&&<span style={{fontSize:10,color:'var(--accent)',flexShrink:0,maxWidth:54,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>📁{folder.name}</span>}
-                  </div>
-                  <div style={{fontSize:12,color:'var(--text-secondary)',overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',lineHeight:1.5,marginBottom:6,wordBreak:'break-word'}}>
-                    {notePreview(n.body)}
-                  </div>
-                  {n.tags.length>0&&(
-                    <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
-                      {n.tags.slice(0,3).map(t=>(
-                        <span key={t} className="tag" style={{background:`${tagColor(t)}15`,color:tagColor(t),fontSize:10}}>{t}</span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {g.items.map(n=>(
+              <NoteListCard key={n.id} n={n} on={rowOn} active={noteId===n.id} checked={selectedIds.has(n.id)}
+                folderName={!filterFolder && folderNames.get(n.folderId) || ''}/>
+            ))}
           </div>
         ))}
+        {filtered.length>listCap&&<div ref={moreRef} style={{height:1}} aria-hidden="true"/>}
         {/* bulk action bar */}
         {selectedIds.size>0&&(
           <div className="bulk-bar">
@@ -9738,6 +9881,7 @@ function DataSettings({ state, hydrate, replaceState }) {
   };
 
   const clearLocalData = () => {
+    Cache.drop();
     localStorage.removeItem('folio_v1');
     window.location.reload();
   };
@@ -11126,7 +11270,7 @@ function PomodoroWidget({ pom, setPom, tasks, update, isMobile, hidden }) {
   const [mini, setMiniRaw] = useState(() => { try { return localStorage.getItem(POM_MINI_KEY) === '1'; } catch { return false; } });
   const setMini = v => { setMiniRaw(v); try { localStorage.setItem(POM_MINI_KEY, v ? '1' : '0'); } catch {} };
   const task = tasks.find(t => t.id === pom?.taskId);
-  const [notifPerm, setNotifPerm] = useState(('Notification' in window) ? Notification.permission : 'denied');
+  const [notifPerm, setNotifPerm] = useState(() => ('Notification' in window) ? Notification.permission : 'denied');
 
   /* recompute remaining from the wall-clock endsAt — resilient to throttled
      background tabs; also resyncs the instant the tab regains focus */
@@ -15401,6 +15545,28 @@ function StudentView({ state, update, isMobile, pom, setPom }) {
 }
 
 /* ── App ── */
+/* The app redraws for things most pages don't show: the focus timer's every
+   second, "Saving…/Synced", a notice. These pages skip those and redraw only
+   when something they use changed. `day` and
+   `minute` are passed so "Today"/"Overdue" and anything that goes by the time
+   of day still move on by themselves. A running timer is the same timer whatever its seconds —
+   everything reads the time left from endsAt. */
+const samePom = (a, b) => a === b || (!!a && !!b && !!a.endsAt && !a.paused && !a.awaitingStart
+  && Object.keys({ ...a, ...b }).every(k => k === 'remaining' || a[k] === b[k]));
+const redrawsFor = (C, ...keys) => React.memo(C, (a, b) => keys.every(k => k === 'pom' ? samePom(a.pom, b.pom) : a[k] === b[k]));
+const VIEWS = {
+  today:TodayView, student:StudentView, admin:AdminView,
+  notes:redrawsFor(NotesView, 'state', 'isMobile', 'fullView', 'day', 'minute'),
+  tasks:redrawsFor(TasksView, 'state', 'isMobile', 'pom', 'day', 'minute'),
+  journal:redrawsFor(JournalView, 'state', 'isMobile', 'day', 'minute'),
+  work:redrawsFor(WorkLogView, 'state', 'isMobile', 'day', 'minute'),
+  calendar:redrawsFor(CalendarView, 'state', 'isMobile', 'day', 'minute'),
+  tags:redrawsFor(TagsView, 'state', 'isMobile', 'day', 'minute'),
+  folders:redrawsFor(FoldersView, 'state', 'isMobile', 'day', 'minute'),
+  ink:redrawsFor(InkLabView, 'state', 'isMobile', 'minute'),
+};
+const SidebarBar = redrawsFor(Sidebar, 'state', 'syncStatus', 'collapsed');
+const MobileNavBar = redrawsFor(MobileNav, 'state', 'syncStatus', 'day', 'minute');
 function App() {
   const [state, setStateRaw]   = useState(null);
   const [syncStatus, setSyncStatus] = useState('idle'); /* idle|saving|synced|offline|unauth|local */
@@ -15604,45 +15770,85 @@ function App() {
     return merged;
   };
 
-  /* ── initial load ── */
+  /* A downloaded state folded into this device's. Where you are in the app
+     (section, folder, day) stays put. */
+  const applyRemote = (local, remote) => {
+    const merged = mergeState(local, remote);
+    const ui = local?.ui || {};
+    for (const k of ['view', 'folderId', 'filterTag', 'calDate', 'taskFocus']) if (k in ui) merged.ui[k] = ui[k];
+    return merged;
+  };
+  /* Opening from this device's copy means a note can be edited in the moment
+     before the first sync answers. If another device had changed it too, keep
+     both: theirs comes in as a copy instead of being overwritten. */
+  const keepBothNotes = (opened, current, remote) => {
+    const before = new Map((opened.notes || []).map(n => [n.id, n]));
+    const theirs = new Map((remote.notes || []).map(n => [n.id, n]));
+    const copies = [];
+    for (const n of current.notes || []) {
+      const b = before.get(n.id), t = theirs.get(n.id);
+      if (b && t && n !== b && (t.updated || 0) > (b.updated || 0) && t.body !== n.body && t.body !== b.body)
+        /* words only: its pictures and files stay with the original, so
+           deleting this copy can't delete them */
+        copies.push({ id:uid(), emoji:t.emoji, title:`${t.title || 'Untitled'} (from your other device)`,
+          body:(t.body || '').replace(/\[(?:img|pdf|ink):[^\]]+\]/g, ''), tags:t.tags || [], links:[], images:[], files:[],
+          folderId:t.folderId || null, created:Date.now(), updated:Date.now() });
+    }
+    return copies.length ? { ...current, notes:[...copies, ...current.notes] } : current;
+  };
+
+  /* ── initial load ──
+     This device's copy goes on screen straight away; the server is asked
+     whether it has anything newer (usually a tiny "no") and merged in if so.
+     `settled` holds back edits Folio makes by itself until that's done — made
+     to an old copy, they'd look newer than another device's real edit. */
+  const [settled, setSettled] = useState(false);
   useEffect(() => { (async () => {
     const cache = Cache.read();
     if (!Sync.configured()) {
       setStateRaw(hydrate(cache));
       setSyncStatus('local');
+      setSettled(true);
       return;
     }
+    const cacheHasData = cache?.notes?.length > 0;
+    const opened = cacheHasData ? hydrate(cache) : null;
+    if (opened) { setStateRaw(opened); setSyncStatus('syncing'); }
+    const now = () => stateRef.current || opened || hydrate(cache);
     try {
-      const remote = await Sync.load();
-      const remoteEmpty  = !remote?.notes || remote.notes.length === 0;
-      const cacheHasData = cache?.notes?.length > 0;
-      if (remoteEmpty && cacheHasData) {
-        const hydrated = hydrate(cache);
-        await Sync.save(hydrated);
-        setStateRaw(hydrated);
-      } else if (remoteEmpty) {
-        const seeded = hydrate(SEED());
-        await Sync.save(seeded);
-        setStateRaw(seeded);
+      const remote = await Sync.load({ conditional: cacheHasData });
+      if (!remote) {
+        /* nothing new: only edits the server never confirmed need sending */
+        if (Sync._dirty) await Sync.save(now(), { full:true });
+        else Sync._base = Sync._base || opened;
+      } else if (!remote.notes || remote.notes.length === 0) {
+        const mine = cacheHasData ? now() : hydrate(SEED());
+        await Sync.save(mine, { full:true });
+        if (!cacheHasData) { Cache.write(mine); setStateRaw(mine); }
       } else {
         // Per-item last-write-wins merge (with tombstones for deletes) between the local
-        // cache and the freshly-pulled remote copy
-        const merged = mergeState(cache, remote);
-        Sync.save(merged).catch(() => {});
+        // copy and the freshly-pulled remote one
+        const merged = opened ? applyRemote(keepBothNotes(opened, now(), remote), remote) : mergeState(cache, remote);
+        const full = Sync._dirty, push = Sync.rebase(merged, remote) || full;
+        Cache.write(merged);
         setStateRaw(merged);
+        if (push) { Sync.markDirty(); await Sync.save(merged, { full }); }
       }
-      setSyncStatus('synced');
+      if (!pendingFlush.current) Sync.commit({ clean:true }); else Sync.commit();
+      lastSyncRef.current = Date.now();
+      setSyncStatus(pendingFlush.current ? 'saving' : 'synced');
     } catch(e) {
       if (e.message === 'UNAUTHORIZED') {
         Sync.setToken(null);
-        const hydrated = hydrate(cache);
-        setStateRaw({ ...hydrated, ui: { ...hydrated.ui, view: 'admin' } });
+        const mine = now();
+        setStateRaw({ ...mine, ui: { ...mine.ui, view: 'admin' } });
         setSyncStatus('unauth');
       } else {
-        setStateRaw(hydrate(cache));
+        if (!stateRef.current) setStateRaw(hydrate(cache));
         setSyncStatus('offline');
       }
     }
+    setSettled(true);
   })(); }, []);
 
   /* ── reload state from server after token is saved in Admin → Sync ── */
@@ -15652,13 +15858,15 @@ function App() {
     const cacheHasData = cache?.notes?.length > 0;
     if (remoteEmpty && cacheHasData) {
       const hydrated = hydrate(cache);
-      await Sync.save(hydrated);
+      await Sync.save(hydrated, { full:true });
       setStateRaw(hydrated);
     } else if (!remoteEmpty) {
       const merged = mergeState(cache, remote);
-      await Sync.save(merged);
+      await Sync.save(merged, { full:true });
+      Cache.write(merged);
       setStateRaw(merged);
     }
+    Sync.commit({ clean:true });
     setSyncStatus('synced');
   }, []);
 
@@ -15684,11 +15892,11 @@ function App() {
      when it changes (travel, or the first load after this field was added) so
      reminders follow you instead of staying pinned to where you set it up. */
   useEffect(() => {
-    if (!state?.ui) return;
+    if (!settled || !state?.ui) return;
     let tz = null;
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
     if (tz && state.ui.timezone !== tz) update('ui', { ...state.ui, timezone: tz });
-  }, [state?.ui?.timezone]);
+  }, [settled, state?.ui?.timezone]);
 
   /* ── adhan: play audio when SW messages PLAY_ADHAN (app in foreground) ── */
   useEffect(() => {
@@ -15722,11 +15930,16 @@ function App() {
 
   /* ── flush pending D1 write before the page is hidden/unloaded ── */
   useEffect(() => {
+    let sent = null;   /* hiding and closing both land here; send each change once */
     const flush = () => {
-      if (!pendingFlush.current) return;
+      const snap = pendingFlush.current;
+      if (!snap || snap === sent) return;
       clearTimeout(saveTimer.current); saveTimer.current = null;
-      Sync.save(pendingFlush.current, { keepalive: true }).catch(() => {});
-      pendingFlush.current = null;
+      sent = snap;
+      Sync.save(snap, { keepalive: true }).then(() => {
+        if (pendingFlush.current !== snap) return;
+        pendingFlush.current = null; Sync.commit({ clean:true }); setSyncStatus('synced');
+      }).catch(() => { sent = null; });   /* stays pending: tried again on return, or at the next start */
     };
     const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
     document.addEventListener('visibilitychange', onVisibility);
@@ -15738,7 +15951,7 @@ function App() {
   }, []);
 
   /* ── manual / auto sync-now: pull remote, merge local extras, push if needed ── */
-  const syncNow = useCallback(async () => {
+  const syncNow = useCallback(async ({ quick } = {}) => {
     if (!Sync.configured()) {
       setStateRaw(prev => prev && ({ ...prev, ui: { ...prev.ui, view: 'admin' } }));
       return;
@@ -15755,11 +15968,17 @@ function App() {
          our GET and PUT was silently overwritten.
          Any pending debounced write is subsumed by this one: it's an older
          snapshot of the very state we're about to push. */
-      const res = await Sync.save(stateRef.current, { wantMerged: true });
+      const sent = stateRef.current;
+      /* the Sync button sends everything, as a repair; waking up sends changes */
+      const res = await Sync.save(sent, { wantMerged: true, full: quick !== true });
       if (pendingFlush.current === pending) pendingFlush.current = null;
-      const merged = hydrate(res?.data || stateRef.current);
-      Cache.write(merged);
-      setStateRaw(merged);
+      if (res?.data) {
+        const merged = applyRemote(stateRef.current, res.data);   /* keeps what was typed meanwhile */
+        Sync.rebase(merged, res.data);
+        Cache.write(merged);
+        setStateRaw(merged);
+      }
+      Sync.commit({ clean: !pendingFlush.current });
       lastSyncRef.current = Date.now();
       setSyncStatus('synced');
     } catch(e) {
@@ -15775,15 +15994,17 @@ function App() {
      are unsaved local edits or the server actually has something newer. */
   const pullIfChanged = useCallback(async () => {
     if (!Sync.configured() || syncingRef.current) return;
-    if (pendingFlush.current) { syncNow(); return; }
+    if (pendingFlush.current || Sync._dirty) { syncNow({ quick: true }); return; }
     syncingRef.current = true;
     try {
       const remote = await Sync.load({ conditional: true });
       lastSyncRef.current = Date.now();
       if (remote) {
-        const merged = mergeState(stateRef.current, remote);
+        const merged = applyRemote(stateRef.current, remote);
+        Sync.rebase(merged, remote);
         Cache.write(merged);
         setStateRaw(merged);
+        Sync.commit();
       }
       setSyncStatus('synced');
     } catch (e) {
@@ -15809,10 +16030,9 @@ function App() {
     };
   }, [pullIfChanged]);
 
-  /* ── update: write localStorage immediately, debounce D1 by 1.5s ──
-     {lazy:true} is for high-frequency writes (several a second): localStorage still gets every change at once, but the PUT — the
-     WHOLE state blob, several MB with images — goes out at most every 20s,
-     instead of after every card. A normal update in the meantime pulls the
+  /* ── update: store on this device (see Cache.later), send to the server 1.5s after the last change ──
+     {lazy:true} is for high-frequency writes (several a second): the save
+     goes out at most every 20s, instead of after every card. A normal update in the meantime pulls the
      save forward again. The timer always saves the latest pending snapshot. */
   const runSave = useCallback(async () => {
     saveTimer.current = null;
@@ -15822,6 +16042,7 @@ function App() {
       await Sync.save(snap);
       if (pendingFlush.current === snap) {
         pendingFlush.current = null;
+        Sync.commit({ clean:true });
         setSyncStatus('synced');
       }
     } catch(e) {
@@ -15838,8 +16059,9 @@ function App() {
          offer it rather than open it (see notesUiAfterSync) */
       if (key === 'ui' && (next.ui?.noteId ?? null) !== (prev.ui?.noteId ?? null))
         next = { ...next, ui: { ...next.ui, noteDevice: DEVICE_ID, noteAt: Date.now() } };
-      Cache.write(next);
+      Cache.later(next);
       if (Sync.configured()) {
+        Sync.markDirty();
         pendingFlush.current = next;
         setSyncStatus('saving');
         if (opts?.lazy) {
@@ -15870,18 +16092,18 @@ function App() {
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', bump); };
   }, []);
   useEffect(() => {
-    if (!state?.tasks) return;
+    if (!settled || !state?.tasks) return;
     const now = Date.now();
     const due = state.tasks.filter(t => autoArchivable(t, now));
     if (!due.length) return;
     update('tasks', prev => (prev || []).map(t => autoArchivable(t, now) ? { ...t, archived:true, archivedAt:now, updated:now } : t));
     folioNotice(due.length === 1 ? `Week done — “${due[0].title}” moved to the Archive.` : `Week done — ${due.length} finished tasks moved to the Archive.`);
-  }, [state?.tasks, weekTick]);
+  }, [settled, state?.tasks, weekTick]);
 
   /* Lesson notes made before auto-tagging get their course and module tags
      once (autoTagged marks it, so a tag you remove later stays removed). */
   useEffect(() => {
-    if (!state?.notes || !state.courses) return;
+    if (!settled || !state?.notes || !state.courses) return;
     const todo = state.notes.filter(n => n.courseId && n.lessonId && !n.autoTagged);
     if (!todo.length) return;
     const tagsFor = new Map();
@@ -15894,18 +16116,18 @@ function App() {
       ? { ...n, tags:[...new Set([...(n.tags || []), ...tagsFor.get(n.id)])], autoTagged:true, updated:now } : n));
     const added = [...new Set([...tagsFor.values()].flat())].filter(t => !(state.tags || []).includes(t));
     if (added.length) update('tags', prev => [...new Set([...(prev || []), ...added])]);
-  }, [state?.notes, state?.courses]);
+  }, [settled, state?.notes, state?.courses]);
 
   /* Daily routines (see ROUTINES): checked on load, as tasks change and each minute. */
   useEffect(() => {
-    if (!state?.tasks) return;
+    if (!settled || !state?.tasks) return;
     const add = routineTasksDue(state);
     if (!add.length) return;
     update('tasks', prev => { const ids = new Set((prev || []).map(t => t.id)); return [...add.filter(t => !ids.has(t.id)), ...(prev || [])]; });
     const tags = [...new Set(add.flatMap(t => t.tags))].filter(t => !(state.tags || []).includes(t));
     if (tags.length) update('tags', prev => [...new Set([...(prev || []), ...tags])]);
     folioNotice(add.length === 1 ? `Added for today: “${add[0].title}”` : `Added ${add.length} routine tasks for today.`);
-  }, [state?.tasks, state?.tasksDeleted, weekTick]);
+  }, [settled, state?.tasks, state?.tasksDeleted, weekTick]);
 
   /* A task ticked off anywhere: stop the focus timer wherever it is (its time
      is banked first), note the focus the task took, open the 5-minute debrief. */
@@ -15935,7 +16157,7 @@ function App() {
      minimum, going over the maximum, and (Friday onwards) being under half the
      minimum. In-app notice, plus a system notification when you're elsewhere. */
   useEffect(() => {
-    if (!state) return;
+    if (!settled || !state) return;
     const now = new Date();
     const goal = studyGoalOf(state);
     const wk = studyWeekOf(state, pom, now);
@@ -15957,6 +16179,7 @@ function App() {
       say('behind', 'Behind on study this week.', `${fmtStudy(wk.total) || '0m'} of your ${fmtHrs(goal.min)} minimum, ${fmtStudy(st.left)} to go with ${st.daysLeft} day${st.daysLeft !== 1 ? 's' : ''} left.`);
     } else return;
     try { localStorage.setItem(STUDY_ALERTS_KEY, JSON.stringify(seen)); } catch {}
+    /* `settled` isn't a trigger: opening the app shouldn't set this off by itself */
   }, [state?.studyLog, state?.studyCafe, pom?.remaining, pom?.phase, weekTick]);
 
   /* Whole-state replace for Admin → Data → Import, which restores a full
@@ -15966,6 +16189,7 @@ function App() {
     Cache.write(next);
     setStateRaw(next);
     if (Sync.configured()) {
+      Sync.markDirty();
       pendingFlush.current = next;
       setSyncStatus('saving');
       clearTimeout(saveTimer.current);
@@ -15980,14 +16204,13 @@ function App() {
     </div>
   );
 
-  const views = { today:TodayView, notes:NotesView, journal:JournalView, work:WorkLogView, tasks:TasksView, calendar:CalendarView, tags:TagsView, folders:FoldersView, student:StudentView, admin:AdminView, ink:InkLabView };
-  const View  = views[state.ui.view] || TodayView;
-  const section = views[state.ui.view] ? state.ui.view : 'today';
+  const View  = VIEWS[state.ui.view] || TodayView;
+  const section = VIEWS[state.ui.view] ? state.ui.view : 'today';
   /* The café frame (scene + Ambience) wraps every page in the Study Café theme,
      and the Student Hub in every theme, as it always had its own look. */
   const cafeActive = theme === 'cafe' || section === 'student';
   const viewEl = (
-    <View state={state} update={update} isMobile={isMobile} pom={pom} setPom={setPom}
+    <View state={state} update={update} isMobile={isMobile} pom={pom} setPom={setPom} day={todayKey()} minute={weekTick}
       fullView={fullView} setFullView={setFullView}
       hydrate={hydrate} replaceState={replaceState}
       theme={theme} changeTheme={changeTheme} glass={glass} changeGlass={changeGlass} background={background} changeBackground={changeBackground}
@@ -16010,7 +16233,7 @@ function App() {
       <div id="app-bg-image"/>
       <div id="app-bg-scrim"/>
       {!notesFullView && (
-        <Sidebar state={state} update={update} syncStatus={syncStatus}
+        <SidebarBar state={state} update={update} syncStatus={syncStatus}
           onSync={syncNow} collapsed={!sidebarOpen} onToggle={()=>setSidebarOpen(v=>!v)}/>
       )}
       <div className="main">
@@ -16026,7 +16249,7 @@ function App() {
         </div>
       </div>
       {!notesFullView && (
-        <MobileNav state={state} update={update} syncStatus={syncStatus} onSync={syncNow}/>
+        <MobileNavBar state={state} update={update} syncStatus={syncStatus} onSync={syncNow} day={todayKey()} minute={weekTick}/>
       )}
       {theme!=='cafe' && background?.source==='unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
       {installBanner && <InstallBanner/>}

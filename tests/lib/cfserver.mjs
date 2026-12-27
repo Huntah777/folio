@@ -2,7 +2,7 @@
 // "Cache-Control: public, max-age=0, must-revalidate", ETag and 304s.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 const ROOT = process.argv[2]; const PORT = +process.argv[3];
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const rules = () => { const out = []; let cur = null;
   for (const raw of fs.readFileSync(path.join(ROOT, '_headers'), 'utf8').split('\n')) {
     if (!raw.trim() || raw.trim().startsWith('#')) continue;

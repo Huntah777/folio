@@ -133,7 +133,7 @@ console.log('--- syncing after a rename against an out-of-date server copy');
   const local  = { notes: [{ ...note('n1', ['#work'], T0 + 1), body: 'x' }], tasks: [], journal: [], tags: ['#work'], tagsDeleted: [{ tag: '#wrok', deletedAt: NOW - 500 }], ui: { view: 'tags' } };
   await pg.route('**/api/state*', async r => {
     if (r.request().method() === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(remote) });
-    putBody = JSON.parse(r.request().postData()); return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    putBody = mergeState(putBody || remote, JSON.parse(r.request().postData())); return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   });
   await pg.route('**/api/push*', r => r.fulfill({ status: 200, body: '{}' }));
   await ctx2.addInitScript(l => { localStorage.setItem('folio_token', 't'); localStorage.setItem('folio_v1', JSON.stringify(l)); localStorage.setItem('folio_theme_cafe_intro', '1'); }, local);

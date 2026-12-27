@@ -3,11 +3,12 @@
    shows an offer above its note list — "2 notes are open on your other
    device · Open them" — and only opens them when you tap it. "Not now"
    hides the offer, and a device never offers its own notes back to itself. */
-import { chromium, BASE, OUTDIR } from './lib/env.mjs';
+import { chromium, BASE, OUTDIR, fileUrl } from './lib/env.mjs';
+const { mergeState } = await import(fileUrl('functions/api/state.js'));
 let fails = 0;
 const check = (l, ok, d) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + l + (!ok && d ? `  (${d})` : '')); };
 const N = (id, title) => ({ id, emoji: '📝', title, body: 'About ' + title, tags: [], links: [], images: [], files: [], created: 1, updated: 1 });
-/* one shared "server": ui merges shallowly, like functions/api/state.js */
+/* one shared "server", merging the way functions/api/state.js does */
 let remote = { notes: [N('n1', 'Git'), N('n2', 'Docker'), N('n3', 'Shopping')], tasks: [], meetings: [], journal: [], folders: [], tags: [], courses: [], ui: { view: 'notes', noteId: null } };
 const b = await chromium.launch();
 const errors = [];
@@ -16,7 +17,7 @@ const device = async () => {
   await ctx.route('**/api/state*', async r => {
     if (r.request().method() === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(remote) });
     const inc = JSON.parse(r.request().postData());
-    remote = { ...remote, ...inc, ui: { ...(remote.ui || {}), ...(inc.ui || {}) } };
+    remote = mergeState(remote, inc);
     return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   });
   await ctx.route('**/api/push*', r => r.fulfill({ status: 200, body: '{}' }));
